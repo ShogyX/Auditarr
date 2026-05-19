@@ -1,17 +1,22 @@
 /**
- * Stage 7 (audit follow-up) — SettingsPage layout tests.
+ * SettingsPage layout tests.
  *
- * Pins the three SettingsPage restructure changes:
- *   1. System tab now hosts a sub-tab strip; switching sub-tabs
- *      shows the matching panel.
- *   2. The Workspace tab has a Path-mappings summary card whose
- *      "Open" button jumps to the Integrations tab (without
- *      navigating).
- *   3. The Security tab has an Account-security card with a link
- *      to /account.
+ * Pre-Sprint-1: pinned the 3-tab × 4-sub-tab segmented structure.
+ *
+ * v1.9 UI/UX Sprint 1 (3a): the page is now driven by a single
+ * URL-backed left rail with grouped sections. These tests now pin
+ * the rail's behaviour:
+ *   1. The rail renders the three section groups (Workspace /
+ *      Server / Security) with their canonical members.
+ *   2. Clicking a rail item switches the active section and
+ *      reflects in aria-selected.
+ *   3. The Audit log rail item is a navigation link to
+ *      /settings/audit (the standalone page).
+ *   4. The Account-security section surfaces the existing
+ *      AccountSecurityCard with its /account link.
  *
  * Networking is mocked at apiClient so the page can render the
- * full sub-tab tree without 404s.
+ * full section tree without 404s.
  */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -79,13 +84,13 @@ vi.mock("@/lib/toast", () => ({ toast: vi.fn() }));
 
 import { SettingsPage } from "@/features/settings/SettingsPage";
 
-function wrap(child: ReactNode): ReactNode {
+function wrap(child: ReactNode, initialPath = "/settings"): ReactNode {
   const qc = new QueryClient({
     defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
   });
   return (
     <QueryClientProvider client={qc}>
-      <MemoryRouter>{child}</MemoryRouter>
+      <MemoryRouter initialEntries={[initialPath]}>{child}</MemoryRouter>
     </QueryClientProvider>
   );
 }
@@ -113,104 +118,94 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-describe("Stage 7 — SettingsPage restructure", () => {
-  it("renders the three top-level tabs (v1.9 dropped the Integrations sub-tab)", () => {
-    // v1.9 Stage 2.1 — the "Integrations" tab on /settings was
-    // retired; its content (PathMappingsPanel) moved to
-    // /integrations. The Settings tabstrip is now three buttons:
-    // Workspace, System, Security.
+describe("v1.9 UI/UX Sprint 1 (3a) — Settings flat rail", () => {
+  it("renders the three section groups in the rail", () => {
     render(wrap(<SettingsPage />));
-    const tablist = screen.getByRole("tablist", { name: /settings sections/i });
-    expect(
-      within(tablist).getByRole("tab", { name: /workspace/i }),
-    ).toBeInTheDocument();
-    expect(
-      within(tablist).getByRole("tab", { name: /system/i }),
-    ).toBeInTheDocument();
-    expect(
-      within(tablist).getByRole("tab", { name: /security/i }),
-    ).toBeInTheDocument();
-    // No Integrations tab inside the settings strip.
-    expect(
-      within(tablist).queryByRole("tab", { name: /integrations/i }),
-    ).toBeNull();
+    const rail = screen.getByRole("tablist", { name: /settings sections/i });
+    // Group headings are visible inside the rail
+    expect(within(rail).getByText(/^workspace$/i)).toBeInTheDocument();
+    expect(within(rail).getByText(/^server$/i)).toBeInTheDocument();
+    expect(within(rail).getByText(/^security$/i)).toBeInTheDocument();
   });
 
-  it("clicking System tab reveals the sub-tab strip", () => {
+  it("rail surfaces canonical workspace + server sections", () => {
     render(wrap(<SettingsPage />));
+    const rail = screen.getByRole("tablist", { name: /settings sections/i });
+    expect(
+      within(rail).getByRole("tab", { name: /^libraries$/i }),
+    ).toBeInTheDocument();
+    expect(
+      within(rail).getByRole("tab", { name: /^path mappings$/i }),
+    ).toBeInTheDocument();
+    expect(
+      within(rail).getByRole("tab", { name: /^runtime$/i }),
+    ).toBeInTheDocument();
+    expect(
+      within(rail).getByRole("tab", { name: /^secrets$/i }),
+    ).toBeInTheDocument();
+    expect(
+      within(rail).getByRole("tab", { name: /^housekeeping$/i }),
+    ).toBeInTheDocument();
+  });
+
+  it("defaults to the Libraries section (aria-selected=true)", () => {
+    render(wrap(<SettingsPage />));
+    const rail = screen.getByRole("tablist", { name: /settings sections/i });
+    const libsTab = within(rail).getByRole("tab", { name: /^libraries$/i });
+    expect(libsTab.getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("clicking a rail item flips aria-selected", () => {
+    render(wrap(<SettingsPage />));
+    const rail = screen.getByRole("tablist", { name: /settings sections/i });
     fireEvent.click(
-      screen.getByRole("tab", { name: /^system$/i }),
-    );
-    const subStrip = screen.getByRole("tablist", {
-      name: /system sub-sections/i,
-    });
-    expect(
-      within(subStrip).getByRole("tab", { name: /runtime/i }),
-    ).toBeInTheDocument();
-    expect(
-      within(subStrip).getByRole("tab", { name: /secrets/i }),
-    ).toBeInTheDocument();
-    expect(
-      within(subStrip).getByRole("tab", { name: /system config/i }),
-    ).toBeInTheDocument();
-    expect(
-      within(subStrip).getByRole("tab", { name: /housekeeping/i }),
-    ).toBeInTheDocument();
-  });
-
-  it("System sub-tab default is Runtime (aria-selected=true)", () => {
-    render(wrap(<SettingsPage />));
-    fireEvent.click(screen.getByRole("tab", { name: /^system$/i }));
-    const subStrip = screen.getByRole("tablist", {
-      name: /system sub-sections/i,
-    });
-    const runtimeTab = within(subStrip).getByRole("tab", {
-      name: /runtime/i,
-    });
-    expect(runtimeTab.getAttribute("aria-selected")).toBe("true");
-  });
-
-  it("switching to Housekeeping sub-tab flips aria-selected", () => {
-    render(wrap(<SettingsPage />));
-    fireEvent.click(screen.getByRole("tab", { name: /^system$/i }));
-    const subStrip = screen.getByRole("tablist", {
-      name: /system sub-sections/i,
-    });
-    fireEvent.click(
-      within(subStrip).getByRole("tab", { name: /housekeeping/i }),
+      within(rail).getByRole("tab", { name: /^housekeeping$/i }),
     );
     expect(
-      within(subStrip)
-        .getByRole("tab", { name: /housekeeping/i })
+      within(rail)
+        .getByRole("tab", { name: /^housekeeping$/i })
         .getAttribute("aria-selected"),
     ).toBe("true");
     expect(
-      within(subStrip)
-        .getByRole("tab", { name: /runtime/i })
+      within(rail)
+        .getByRole("tab", { name: /^libraries$/i })
         .getAttribute("aria-selected"),
     ).toBe("false");
   });
 
-  it("Workspace tab includes a Path-mappings summary card that links to /integrations", () => {
-    // v1.9 Stage 2.1 — what used to be an in-page tab toggle is now
-    // a navigation link to /integrations (the PathMappingsPanel's
-    // new home).
-    render(wrap(<SettingsPage />));
-    const link = screen.getByRole("link", {
-      name: /open path mappings on the integrations page/i,
-    });
-    expect(link.getAttribute("href")).toBe("/integrations");
+  it("URL ?section=runtime preselects the Runtime section", () => {
+    render(wrap(<SettingsPage />, "/settings?section=runtime"));
+    const rail = screen.getByRole("tablist", { name: /settings sections/i });
+    expect(
+      within(rail)
+        .getByRole("tab", { name: /^runtime$/i })
+        .getAttribute("aria-selected"),
+    ).toBe("true");
   });
 
-  it("Security tab renders the AccountSecurityCard with a link to /account", () => {
+  it("Audit log rail item is a link to /settings/audit", () => {
     render(wrap(<SettingsPage />));
-    fireEvent.click(screen.getByRole("tab", { name: /^security$/i }));
-    // The card title is "Account security".
+    const link = screen.getByRole("link", { name: /^audit log$/i });
+    expect(link.getAttribute("href")).toBe("/settings/audit");
+  });
+
+  it("Account-security section renders the AccountSecurityCard with a link to /account", () => {
+    render(wrap(<SettingsPage />, "/settings?section=account-security"));
     expect(screen.getByText(/account security/i)).toBeInTheDocument();
-    // It has an anchor linking to /account.
-    const link = screen.getByRole("link", {
-      name: /open account settings/i,
-    });
+    const link = screen.getByRole("link", { name: /open account settings/i });
     expect(link.getAttribute("href")).toBe("/account");
+  });
+
+  it("rail search filters items by label", () => {
+    render(wrap(<SettingsPage />));
+    const search = screen.getByLabelText(/search settings/i);
+    fireEvent.change(search, { target: { value: "runt" } });
+    const rail = screen.getByRole("tablist", { name: /settings sections/i });
+    expect(
+      within(rail).getByRole("tab", { name: /^runtime$/i }),
+    ).toBeInTheDocument();
+    expect(
+      within(rail).queryByRole("tab", { name: /^libraries$/i }),
+    ).toBeNull();
   });
 });

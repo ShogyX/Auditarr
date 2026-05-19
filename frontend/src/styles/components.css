@@ -543,6 +543,102 @@ select.settings-input {
   }
 }
 
+/* ── v1.9 UI/UX Sprint 1 (3a) — Settings flat left-rail ───────
+   The SettingsPage was three nested navs (tab × sub-tab × runtime
+   category rail). Sprint 1 collapses to ONE rail driven by URL
+   ?section. ``settings-shell`` is a 2-column grid, ``settings-rail``
+   reuses the same rail vocabulary as runtime-rail but adds group
+   headings and a search input pinned to the top. */
+.settings-shell {
+  display: grid;
+  grid-template-columns: 220px 1fr;
+  gap: 16px;
+  align-items: start;
+}
+@media (max-width: 720px) {
+  .settings-shell {
+    grid-template-columns: 1fr;
+  }
+}
+
+.settings-rail {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  border-radius: var(--radius);
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  position: sticky;
+  top: 12px;
+}
+@media (max-width: 720px) {
+  .settings-rail {
+    position: static;
+    flex-direction: column;
+    gap: 4px;
+  }
+}
+
+.settings-rail-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  margin: 0 0 2px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface-sunk);
+}
+.settings-rail-search:focus-within {
+  border-color: var(--border-strong);
+  background: var(--surface);
+}
+.settings-rail-search-input {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  outline: none;
+  width: 100%;
+  font: inherit;
+  font-size: 12px;
+  color: var(--text);
+  padding: 0;
+}
+.settings-rail-search-input::placeholder {
+  color: var(--muted-2);
+}
+
+.settings-rail-group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding-top: 4px;
+}
+.settings-rail-group + .settings-rail-group {
+  margin-top: 4px;
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+.settings-rail-heading {
+  padding: 2px 8px 4px;
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted-2);
+  font-weight: 600;
+}
+.settings-rail-empty {
+  padding: 10px 8px;
+  font-size: 12px;
+  color: var(--muted-2);
+}
+
+.settings-content {
+  min-width: 0;
+}
+
 .runtime-fields {
   padding: 14px 16px;
   /* Stage 04 (v1.7) — was ``display: flex; flex-direction: column``

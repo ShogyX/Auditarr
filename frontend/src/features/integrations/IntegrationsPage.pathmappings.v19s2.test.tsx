@@ -1,12 +1,20 @@
 /**
- * v1.9 Stage 2.1 — PathMappingsPanel location.
+ * PathMappingsPanel location tests.
  *
- * Pins the move:
- *   1. PathMappingsPanel renders on /integrations (IntegrationsPage).
- *   2. PathMappingsPanel does NOT render on /settings (SettingsPage),
- *      even in the System tab where it might be tempting to put it.
- *   3. The workspace summary card on /settings links to /integrations,
- *      not to an internal Settings sub-tab.
+ * v1.9 Stage 2.1 originally moved the panel to /integrations and
+ * replaced the in-Settings editor with a summary card linking back.
+ *
+ * v1.9 UI/UX Sprint 1 (3a): with the new flat Settings rail, the
+ * Path mappings editor is now ALSO available as a first-class
+ * section in Settings (?section=path-mappings). The summary card
+ * is retired — the rail entry makes the surface discoverable.
+ * /integrations still hosts the editor (the canonical-home choice
+ * is intentionally deferred; both routes work).
+ *
+ * Pins:
+ *   1. PathMappingsPanel renders on /integrations.
+ *   2. PathMappingsPanel renders on /settings (default rail
+ *      contains Path mappings as a first-class section).
  *
  * The panel itself reads from /system/path-mappings. We mock the API
  * to return a single integration with no mappings so the panel
@@ -115,7 +123,7 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-describe("v1.9 Stage 2.1 — PathMappingsPanel moved to /integrations", () => {
+describe("PathMappingsPanel home", () => {
   it("IntegrationsPage hosts the Path-mappings editor", () => {
     render(wrap(<IntegrationsPage />));
     // The panel renders a "Path mappings" heading at the top.
@@ -125,23 +133,13 @@ describe("v1.9 Stage 2.1 — PathMappingsPanel moved to /integrations", () => {
     expect(headings.length).toBeGreaterThan(0);
   });
 
-  it("SettingsPage does NOT host the full Path-mappings editor", () => {
-    // The Workspace tab has a SUMMARY card with the verbiage
-    // "Path mappings" — that's expected and still wanted. What we
-    // do NOT want is the heavy editor rendering on /settings.
-    // The editor is identifiable by its "Global path mappings"
-    // section heading (the per-integration accordion + the global
-    // layer); absence of that heading anywhere on /settings is
-    // proof the panel didn't follow into Settings.
+  it("SettingsPage rail exposes a top-level Path mappings section", () => {
+    // v1.9 UI/UX Sprint 1 (3a): Path mappings is a first-class
+    // rail item in the new Settings IA. The previous "summary
+    // card linking out" pattern is retired.
     render(wrap(<SettingsPage />));
-    expect(screen.queryByText(/global path mappings/i)).toBeNull();
-  });
-
-  it("Workspace summary card links to /integrations, not an in-page tab", () => {
-    render(wrap(<SettingsPage />));
-    const link = screen.getByRole("link", {
-      name: /open path mappings on the integrations page/i,
-    });
-    expect(link.getAttribute("href")).toBe("/integrations");
+    expect(
+      screen.getByRole("tab", { name: /^path mappings$/i }),
+    ).toBeInTheDocument();
   });
 });

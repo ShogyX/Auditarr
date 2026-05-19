@@ -5,9 +5,11 @@ import { ScanProgressBar } from "@/components/ui/ScanProgressBar";
 import { useSidebarBadges } from "@/hooks/useDashboard";
 import { useScanProgressWs } from "@/hooks/useScanProgress";
 import { applyAccent, applyTheme } from "@/lib/accent";
+import { useCommandPaletteStore } from "@/stores/commandPaletteStore";
 import { useHelpStore } from "@/stores/helpStore";
 import { useUiStore } from "@/stores/uiStore";
 
+import { CommandPalette } from "./CommandPalette";
 import { HelpDrawer } from "./HelpDrawer";
 import { Sidebar } from "./Sidebar";
 import { TopNav } from "./TopNav";
@@ -38,17 +40,31 @@ export function AppShell() {
   const toggleHelp = useHelpStore((s) => s.toggle);
   const badges = useSidebarBadges();
 
+  // v1.9 UI/UX Sprint 1 (5a): Cmd/Ctrl + K toggles the command
+  // palette from anywhere in the app. Coexists with Cmd/Ctrl + /
+  // (help drawer) — different surfaces, different shortcuts.
+  const paletteOpen = useCommandPaletteStore((s) => s.open);
+  const setPaletteOpen = useCommandPaletteStore((s) => s.setOpen);
+  const togglePalette = useCommandPaletteStore((s) => s.toggle);
+
   // Cmd/Ctrl + / opens the contextual help drawer from anywhere in the app.
+  // Cmd/Ctrl + K opens the command palette.
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if ((e.metaKey || e.ctrlKey) && e.key === "/") {
         e.preventDefault();
         toggleHelp();
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        togglePalette();
       }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [toggleHelp]);
+  }, [toggleHelp, togglePalette]);
+
 
   if (nav === "top") {
     return (
@@ -69,6 +85,10 @@ export function AppShell() {
           <Outlet />
         </main>
         <HelpDrawer />
+        <CommandPalette
+          open={paletteOpen}
+          onOpenChange={setPaletteOpen}
+        />
       </div>
     );
   }
@@ -88,6 +108,10 @@ export function AppShell() {
         <Outlet />
       </main>
       <HelpDrawer />
+      <CommandPalette
+        open={paletteOpen}
+        onOpenChange={setPaletteOpen}
+      />
     </div>
   );
 }

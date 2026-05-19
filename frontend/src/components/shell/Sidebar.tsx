@@ -1,16 +1,14 @@
 import { NavLink } from "react-router-dom";
 
 import { Icon } from "@/components/ui/Icon";
-import { useLogout } from "@/hooks/useAuth";
 import { useSystemVersion } from "@/hooks/useSystem";
 import { useUpdaterStatus } from "@/hooks/useUpdater";
 import { cn } from "@/lib/cn";
 import { usePluginNavEntries } from "@/plugins/registry";
-import { useAuthStore } from "@/stores/authStore";
-import { useUiStore } from "@/stores/uiStore";
 
+import { AvatarMenu } from "./AvatarMenu";
 import { BrandMark } from "./BrandMark";
-import { CORE_NAV } from "./nav";
+import { CORE_NAV, NAV_GROUP_LABELS, type NavGroup } from "./nav";
 
 interface SidebarProps {
   /** Optional badge stat lookup, supplied once stats endpoint exists (Stage 8). */
@@ -18,11 +16,7 @@ interface SidebarProps {
 }
 
 export function Sidebar({ stats }: SidebarProps) {
-  const theme = useUiStore((s) => s.theme);
-  const toggleTheme = useUiStore((s) => s.toggleTheme);
   const pluginNav = usePluginNavEntries();
-  const user = useAuthStore((s) => s.user);
-  const logout = useLogout();
   // Stage 11: surface the "update available" indicator next to the
   // Help & updates nav entry. We keep the data fetch in Sidebar (not in
   // CoreNav) because nav.ts is a pure config module and this only fires
@@ -60,26 +54,47 @@ export function Sidebar({ stats }: SidebarProps) {
         </span>
       </div>
 
-      <div className="px-4 pt-3 pb-1 text-[10.5px] uppercase tracking-[0.08em] text-muted-2 font-semibold">
-        Workspace
-      </div>
-
       <nav className="flex-1 overflow-y-auto px-2 pb-3 flex flex-col gap-0.5">
-        {CORE_NAV.map((item) => (
-          <NavItemLink
-            key={item.key}
-            to={item.path}
-            icon={item.icon}
-            label={item.label}
-            badge={item.badgeKey ? stats?.[item.badgeKey] : undefined}
-            dot={item.key === "help" && updateAvailable}
-            end={item.path === "/"}
-          />
-        ))}
+        {/* v1.9 UI/UX Sprint 1 (5c): nav items chunk into three
+            visual groups (Workspace / Library / System) so 10+
+            entries don't read as one long unstructured list.
+            Each group header reuses the same style as the
+            existing Plugins divider. */}
+        {(["workspace", "library", "system"] as NavGroup[]).map((group, idx) => {
+          const items = CORE_NAV.filter((i) => (i.group ?? "workspace") === group);
+          if (items.length === 0) return null;
+          return (
+            <div key={group} className="flex flex-col gap-0.5">
+              <div
+                className={cn(
+                  "px-3 pb-1 text-[10.5px] uppercase tracking-[0.08em] text-muted-2 font-semibold",
+                  idx === 0 ? "pt-3" : "pt-4",
+                )}
+              >
+                {NAV_GROUP_LABELS[group]}
+              </div>
+              {items.map((item) => (
+                <NavItemLink
+                  key={item.key}
+                  to={item.path}
+                  icon={item.icon}
+                  label={item.label}
+                  badge={item.badgeKey ? stats?.[item.badgeKey] : undefined}
+                  /* v1.9 UI/UX Sprint 1 (5c): update-available dot
+                     moves from Help to Changelog. Updates have lived
+                     on Changelog since Stage 12; the Help dot was a
+                     stale leak. */
+                  dot={item.key === "changelog" && updateAvailable}
+                  end={item.path === "/"}
+                />
+              ))}
+            </div>
+          );
+        })}
 
         {pluginNav.length > 0 && (
-          <>
-            <div className="px-3 pt-3 pb-1 text-[10.5px] uppercase tracking-[0.08em] text-muted-2 font-semibold">
+          <div className="flex flex-col gap-0.5">
+            <div className="px-3 pt-4 pb-1 text-[10.5px] uppercase tracking-[0.08em] text-muted-2 font-semibold">
               Plugins
             </div>
             {pluginNav.map((entry) => (
@@ -91,58 +106,20 @@ export function Sidebar({ stats }: SidebarProps) {
                 badge={entry.badge?.()}
               />
             ))}
-          </>
+          </div>
         )}
       </nav>
 
-      <div className="flex items-center gap-3 px-3 py-3 border-t border-border">
-        <div className="h-8 w-8 rounded-full bg-surface-sunk text-text-2 text-[11px] font-semibold flex items-center justify-center border border-border">
-          {initialsOf(user?.full_name ?? user?.username ?? "")}
-        </div>
-        <div className="flex-1 min-w-0">
-          <div className="text-[12.5px] font-medium truncate">
-            {user?.full_name || user?.username || "—"}
-          </div>
-          <div className="flex items-center gap-1.5 text-[11px] text-muted">
-            <span className="dot ok" />
-            <span className="capitalize">{user?.role ?? "user"}</span>
-          </div>
-        </div>
-        <button
-          type="button"
-          onClick={toggleTheme}
-          aria-label="Toggle theme"
-          className={cn(
-            "h-7 w-7 rounded-[5px] inline-flex items-center justify-center",
-            "border border-border bg-surface-2 text-text-2 hover:bg-[var(--hover)] transition-colors",
-          )}
-        >
-          <Icon name={theme === "dark" ? "sun" : "moon"} size={14} />
-        </button>
-        <button
-          type="button"
-          onClick={() => logout.mutate()}
-          aria-label="Sign out"
-          title="Sign out"
-          disabled={logout.isPending}
-          className={cn(
-            "h-7 w-7 rounded-[5px] inline-flex items-center justify-center",
-            "border border-border bg-surface-2 text-text-2 hover:bg-[var(--hover)]",
-            "disabled:opacity-50 transition-colors",
-          )}
-        >
-          <Icon name="arrow_up_right" size={14} />
-        </button>
+      {/* v1.9 UI/UX Sprint 1 (3b): footer card becomes the AvatarMenu
+          trigger. Theme / accent / nav-layout — previously buried in
+          Settings → Workspace → Appearance — live in the popover.
+          Sign out + Account links live in the same menu so the bottom
+          of the sidebar is one focusable surface instead of three. */}
+      <div className="px-2 py-2 border-t border-border">
+        <AvatarMenu variant="stacked" align="top" />
       </div>
     </aside>
   );
-}
-
-function initialsOf(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return "·";
-  if (parts.length === 1) return (parts[0]?.slice(0, 2) ?? "·").toUpperCase();
-  return ((parts[0]?.[0] ?? "") + (parts[parts.length - 1]?.[0] ?? "")).toUpperCase();
 }
 
 function NavItemLink({

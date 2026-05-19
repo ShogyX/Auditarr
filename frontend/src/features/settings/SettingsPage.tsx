@@ -1,12 +1,12 @@
-import type { FormEvent, ReactNode } from "react";
-import { useState } from "react";
-import { Link } from "react-router-dom";
+import type { FormEvent } from "react";
+import { useMemo, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 
 import { PageHeader } from "@/components/shell/PageHeader";
 import { ErrorBoundary } from "@/components/shell/ErrorBoundary";
 import { Button } from "@/components/ui/Button";
 import { Card, CardBody, CardBodyFlush, CardHead } from "@/components/ui/Card";
-import { Icon } from "@/components/ui/Icon";
+import { Icon, type IconName } from "@/components/ui/Icon";
 import { Pill } from "@/components/ui/Pill";
 import { EmptyState, LoadingState } from "@/components/ui/States";
 import { useHelpKey } from "@/hooks/useHelpKey";
@@ -19,391 +19,259 @@ import {
   type Library,
 } from "@/hooks/useMedia";
 import { useSystemConfig, type SystemConfig } from "@/hooks/useSystem";
-import { ACCENTS, type AccentName } from "@/lib/accent";
 import { cn } from "@/lib/cn";
 import { fmtNum } from "@/lib/format";
-import { useUiStore } from "@/stores/uiStore";
 
 import { HousekeepingActionsCard } from "./HousekeepingActionsCard";
 import { LibraryEditDialog } from "./LibraryEditDialog";
+import { PathMappingsPanel } from "./PathMappingsPanel";
 import { RuntimeSettingsPanel } from "./RuntimeSettingsPanel";
 import { SecretsPanel } from "./SecretsPanel";
 import { SystemMaintenanceCard } from "./SystemMaintenanceCard";
 import { TagsPanel } from "./TagsPanel";
 
+/**
+ * v1.9 UI/UX Sprint 1 (3a) — flat settings IA.
+ *
+ * Pre-Sprint-1 Settings had THREE nested navigation levels:
+ *   Settings → tabstrip (Workspace/System/Security)
+ *           → System sub-tabstrip (Runtime/Secrets/Config/HK/Tags)
+ *           → Runtime panel's own category rail
+ *
+ * Operators couldn't predict where any given setting lived. Sprint 1
+ * collapses the top two levels into a single left rail. Sections are
+ * URL-driven (``?section=runtime``) so deep-links are bookmarkable
+ * and the browser back/forward arrows work as expected. Runtime's
+ * internal category rail is unchanged — it's already a finer-grain
+ * surface that the same operator wants while editing.
+ *
+ * Sections are grouped visually (Workspace / Server / Security) using
+ * the same divider style as the sidebar nav groups, so the rail feels
+ * familiar.
+ */
+type SettingsSectionKey =
+  | "libraries"
+  | "path-mappings"
+  | "runtime"
+  | "secrets"
+  | "system-info"
+  | "housekeeping"
+  | "tags"
+  | "account-security"
+  | "audit-log"
+  | "virustotal";
+
+interface SettingsSection {
+  key: SettingsSectionKey;
+  label: string;
+  group: "workspace" | "server" | "security";
+  icon: IconName;
+  /** When set, the rail item is a navigation link to another route
+   *  rather than an in-page section switch. Audit log is the canonical
+   *  case — it has its own /settings/audit route with its own page. */
+  href?: string;
+}
+
+const SETTINGS_GROUP_LABELS: Record<SettingsSection["group"], string> = {
+  workspace: "Workspace",
+  server: "Server",
+  security: "Security",
+};
+
+const SETTINGS_SECTIONS: readonly SettingsSection[] = [
+  { key: "libraries", label: "Libraries", group: "workspace", icon: "folder" },
+  { key: "path-mappings", label: "Path mappings", group: "workspace", icon: "files" },
+  { key: "runtime", label: "Runtime", group: "server", icon: "settings" },
+  { key: "secrets", label: "Secrets", group: "server", icon: "lock" },
+  { key: "system-info", label: "System info", group: "server", icon: "server" },
+  { key: "housekeeping", label: "Housekeeping", group: "server", icon: "trash" },
+  { key: "tags", label: "Tags", group: "server", icon: "rules" },
+  { key: "account-security", label: "Account & sessions", group: "security", icon: "user" },
+  {
+    key: "audit-log",
+    label: "Audit log",
+    group: "security",
+    icon: "clock",
+    href: "/settings/audit",
+  },
+  { key: "virustotal", label: "VirusTotal", group: "security", icon: "alert" },
+];
+
+const DEFAULT_SECTION: SettingsSectionKey = "libraries";
+
 export function SettingsPage() {
   useHelpKey("settings.admin");
-  const theme = useUiStore((s) => s.theme);
-  const accent = useUiStore((s) => s.accent);
-  const nav = useUiStore((s) => s.nav);
-  const setMany = useUiStore((s) => s.setMany);
 
-  // Stage 6 audit fix (Issue 8): the page was a single ~700-line
-  // scroll. Splitting into category tabs keeps each view short
-  // without restructuring any of the section cards. The tab
-  // vocabulary mirrors the audit's grouping:
-  //   - Workspace   : Libraries + Appearance + Path-mappings summary
-  //   - System      : Runtime settings + Secrets + System config + Housekeeping
-  //   - Integrations: Path mappings
-  //   - Security    : VirusTotal + Account security
-  // Default tab is "workspace" — the surface most operators reach
-  // for during day-to-day work.
-  const [tab, setTab] = useState<SettingsTab>("workspace");
-  // Stage 7 (audit follow-up): the System tab now hosts a sub-tab
-  // strip so Runtime / Secrets / System config / Housekeeping
-  // don't all stack into a single long scroll. Default is
-  // "runtime" — the panel that drives the most day-to-day edits.
-  const [systemSubTab, setSystemSubTab] = useState<SystemSubTab>("runtime");
+  const [params, setParams] = useSearchParams();
+  const rawSection = params.get("section") as SettingsSectionKey | null;
+  const section: SettingsSectionKey = useMemo(() => {
+    if (!rawSection) return DEFAULT_SECTION;
+    return SETTINGS_SECTIONS.some((s) => s.key === rawSection)
+      ? rawSection
+      : DEFAULT_SECTION;
+  }, [rawSection]);
+
+  const [search, setSearch] = useState("");
+  const filteredSections = useMemo(() => {
+    if (!search.trim()) return SETTINGS_SECTIONS;
+    const q = search.trim().toLowerCase();
+    return SETTINGS_SECTIONS.filter(
+      (s) =>
+        s.label.toLowerCase().includes(q) ||
+        s.group.toLowerCase().includes(q) ||
+        SETTINGS_GROUP_LABELS[s.group].toLowerCase().includes(q),
+    );
+  }, [search]);
+
+  function setSection(key: SettingsSectionKey) {
+    const next = new URLSearchParams(params);
+    if (key === DEFAULT_SECTION) next.delete("section");
+    else next.set("section", key);
+    setParams(next, { replace: false });
+  }
+
+  const activeSection = SETTINGS_SECTIONS.find((s) => s.key === section);
 
   return (
     <>
       <PageHeader
         title="Settings"
-        sub="Workspace appearance · libraries · admin tools"
+        sub={activeSection?.label ?? "Admin tools"}
         helpKey="settings.admin"
       />
-      <div className="p-6 flex flex-col gap-6 max-w-7xl xl:max-w-none">
-        {/* Stage 6: settings sub-category tabs. Reuses the
-            ``.segmented`` primitive — same component vocabulary as
-            ``RulesTabBar`` — so no new CSS is introduced. role/aria
-            wiring matches Rules so assistive tech sees the same
-            tablist contract everywhere in the app. */}
-        <div className="segmented" role="tablist" aria-label="Settings sections">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "workspace"}
-            className={tab === "workspace" ? "on" : ""}
-            onClick={() => setTab("workspace")}
+      <div className="p-4 xl:p-6">
+        <div className="settings-shell">
+          {/* Left rail. Uses the same .runtime-rail vocabulary as
+              RuntimeSettingsPanel so the visual rhythm is identical
+              for operators flipping between Settings and Runtime
+              category sub-navigation. */}
+          <nav
+            className="settings-rail"
+            role="tablist"
+            aria-label="Settings sections"
           >
-            Workspace
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "system"}
-            className={tab === "system" ? "on" : ""}
-            onClick={() => setTab("system")}
-          >
-            System
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "security"}
-            className={tab === "security" ? "on" : ""}
-            onClick={() => setTab("security")}
-          >
-            Security
-          </button>
-        </div>
-
-        {tab === "workspace" ? (
-          <>
-            {/* Local ErrorBoundary: if a single library row blows up
-                in render (e.g. a stale ID is referenced after a delete
-                and React's reconciler trips), we want the rest of the
-                Settings page to keep working rather than unmounting
-                the whole app shell. */}
-            <ErrorBoundary>
-              <LibrariesCard />
-            </ErrorBoundary>
-            <Card>
-              <CardHead title="Appearance" />
-              <CardBody>
-                <Field label="Theme">
-                  <ChoiceRow>
-                    {(["light", "dark"] as const).map((t) => (
-                      <Choice key={t} selected={theme === t} onClick={() => setMany({ theme: t })}>
-                        <Icon name={t === "dark" ? "moon" : "sun"} size={12} />
-                        {t}
-                      </Choice>
-                    ))}
-                  </ChoiceRow>
-                </Field>
-
-                <Field label="Accent">
-                  <div className="flex gap-2 flex-wrap">
-                    {(Object.keys(ACCENTS) as AccentName[]).map((name) => {
-                      const a = ACCENTS[name];
-                      const selected = accent === name;
-                      return (
-                        <button
-                          key={name}
-                          type="button"
-                          onClick={() => setMany({ accent: name })}
-                          className="px-1 py-1 inline-flex items-center gap-1.5 rounded-[6px] border text-[12px]"
-                          style={{
-                            background: selected ? "var(--surface-sunk)" : "transparent",
-                            borderColor: selected ? "var(--border-strong)" : "var(--border)",
-                          }}
-                        >
-                          <span
-                            className="block h-4 w-4 rounded-[3px]"
-                            style={{ background: `oklch(${a.l} ${a.c} ${a.h})` }}
-                          />
-                          <span className="pr-1 capitalize text-text-2">{name}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </Field>
-
-                <Field label="Navigation">
-                  <ChoiceRow>
-                    {(["sidebar", "top"] as const).map((n) => (
-                      <Choice key={n} selected={nav === n} onClick={() => setMany({ nav: n })}>
-                        {n === "top" ? "Top tabs" : "Sidebar"}
-                      </Choice>
-                    ))}
-                  </ChoiceRow>
-                </Field>
-              </CardBody>
-            </Card>
-
-            {/* Stage 7 (audit follow-up): summary card that points at
-                the dedicated Integrations → Path mappings tab. The
-                full editor is heavy; a 3-line summary here keeps the
-                workspace overview short while making the surface
-                discoverable to operators who don't think to click
-                "Integrations".
-                v1.9 Stage 2.1: target is now /integrations, not the
-                Settings → Integrations sub-tab (which no longer
-                exists). */}
-            <PathMappingsSummaryCard />
-          </>
-        ) : null}
-
-        {tab === "system" ? (
-          <>
-            {/* Stage 7 (audit follow-up): System sub-tab strip.
-                Pre-Stage-7 every System panel stacked vertically into
-                a single 1500-line scroll. The strip keeps each panel
-                under one screenful and matches the four-bucket model
-                from the audit plan (Runtime / Secrets / System
-                config / Housekeeping). Reuses the same ``.segmented``
-                primitive as the top-level tab bar so visual style
-                is consistent. role="tablist" + aria-selected so
-                assistive tech sees the same contract as the outer
-                strip. */}
-            <div
-              className="segmented"
-              role="tablist"
-              aria-label="System sub-sections"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={systemSubTab === "runtime"}
-                className={systemSubTab === "runtime" ? "on" : ""}
-                onClick={() => setSystemSubTab("runtime")}
-              >
-                Runtime
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={systemSubTab === "secrets"}
-                className={systemSubTab === "secrets" ? "on" : ""}
-                onClick={() => setSystemSubTab("secrets")}
-              >
-                Secrets
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={systemSubTab === "config"}
-                className={systemSubTab === "config" ? "on" : ""}
-                onClick={() => setSystemSubTab("config")}
-              >
-                System config
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={systemSubTab === "housekeeping"}
-                className={systemSubTab === "housekeeping" ? "on" : ""}
-                onClick={() => setSystemSubTab("housekeeping")}
-              >
-                Housekeeping
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={systemSubTab === "tags"}
-                className={systemSubTab === "tags" ? "on" : ""}
-                onClick={() => setSystemSubTab("tags")}
-              >
-                Tags
-              </button>
+            {/* v1.9 UI/UX Sprint 1 (3d): rail search box. Hidden on
+                mobile where the rail collapses to a horizontal strip. */}
+            <div className="settings-rail-search">
+              <Icon
+                name="search"
+                size={12}
+                className="text-muted-2 shrink-0"
+              />
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search settings…"
+                aria-label="Search settings"
+                className="settings-rail-search-input"
+              />
             </div>
 
-            {systemSubTab === "runtime" ? (
-              /* Stage 22: schema-driven runtime settings editor.
-                 The describe + values endpoints (Stage 21) feed a
-                 category-rail panel; each editable field is rendered
-                 from its schema entry rather than hand-written here, so
-                 adding new fields server-side surfaces them automatically.
-                 Admin-only — non-admins see an empty admin-required
-                 state. Dirty edits are batched into a confirm dialog
-                 before being applied; ``immediate`` keys take effect on
-                 save, ``next_tick`` keys apply on the next scheduler
-                 tick. Restoring a default routes to DELETE so the
-                 override table stays minimal. */
-              <RuntimeSettingsPanel />
+            {(["workspace", "server", "security"] as const).map((group) => {
+              const items = filteredSections.filter((s) => s.group === group);
+              if (items.length === 0) return null;
+              return (
+                <div key={group} className="settings-rail-group">
+                  <div className="settings-rail-heading">
+                    {SETTINGS_GROUP_LABELS[group]}
+                  </div>
+                  {items.map((s) =>
+                    s.href ? (
+                      <Link
+                        key={s.key}
+                        to={s.href}
+                        className="runtime-rail-item"
+                      >
+                        <Icon
+                          name={s.icon}
+                          size={12}
+                          className="shrink-0 text-muted-2"
+                        />
+                        <span className="flex-1">{s.label}</span>
+                        <Icon
+                          name="arrow_up_right"
+                          size={11}
+                          className="opacity-50"
+                        />
+                      </Link>
+                    ) : (
+                      <button
+                        key={s.key}
+                        type="button"
+                        role="tab"
+                        aria-selected={section === s.key}
+                        aria-controls="settings-section-panel"
+                        className={cn(
+                          "runtime-rail-item",
+                          section === s.key && "is-active",
+                        )}
+                        onClick={() => setSection(s.key)}
+                      >
+                        <Icon
+                          name={s.icon}
+                          size={12}
+                          className="shrink-0 text-muted-2"
+                        />
+                        <span className="flex-1">{s.label}</span>
+                        <Icon
+                          name="chev_right"
+                          size={11}
+                          className="opacity-50"
+                        />
+                      </button>
+                    ),
+                  )}
+                </div>
+              );
+            })}
+
+            {filteredSections.length === 0 ? (
+              <div className="settings-rail-empty">
+                No sections match
+                <span className="opacity-60"> “{search}”</span>
+              </div>
             ) : null}
+          </nav>
 
-            {systemSubTab === "secrets" ? (
-              /* Stage 22: encrypted-secrets editor. Plaintext NEVER
-                 round-trips — the panel reads metadata only (set?
-                 last_tested? last_test_ok?) and accepts new values via a
-                 one-way PUT. */
-              <SecretsPanel />
+          {/* Right pane. One section visible at a time. */}
+          <div
+            id="settings-section-panel"
+            role="tabpanel"
+            aria-label={activeSection?.label ?? "Settings section"}
+            className="settings-content"
+          >
+            {section === "libraries" ? (
+              <ErrorBoundary>
+                <LibrariesCard />
+              </ErrorBoundary>
             ) : null}
-
-            {systemSubTab === "config" ? (
-              /* Stage 20: read-only operational config. Editing these
-                 requires changing the env file and restarting the
-                 service. */
-              <SystemConfigCards />
-            ) : null}
-
-            {systemSubTab === "housekeeping" ? (
-              /* Stage 7 (audit follow-up): the Housekeeping sub-tab
-                 is the RuntimeSettingsPanel scoped to a single
-                 category — same code path, less surface area. The
-                 RuntimeSettingsPanel hides its category rail when
-                 ``categoryFilter`` is set.
-
-                 Stage 14 (audit follow-up): two admin-only cards
-                 above the retention panel:
-                   - HousekeepingActionsCard — Run now + last-run.
-                   - SystemMaintenanceCard   — Docs reload. */
-              <>
+            {section === "path-mappings" ? <PathMappingsPanel /> : null}
+            {section === "runtime" ? <RuntimeSettingsPanel /> : null}
+            {section === "secrets" ? <SecretsPanel /> : null}
+            {section === "system-info" ? <SystemConfigCards /> : null}
+            {section === "housekeeping" ? (
+              <div className="flex flex-col gap-6">
                 <HousekeepingActionsCard />
                 <SystemMaintenanceCard />
                 <RuntimeSettingsPanel categoryFilter="housekeeping" />
-              </>
+              </div>
             ) : null}
-
-            {systemSubTab === "tags" ? (
-              /* v1.10 — tag-catalog management. Admin-only delete
-                 actions for tags imported from Sonarr/Radarr/Bazarr
-                 and applied by rules. The list itself is visible
-                 to any authenticated user so non-admins can audit
-                 what's in the catalog. */
-              <TagsPanel />
+            {section === "tags" ? <TagsPanel /> : null}
+            {section === "account-security" ? (
+              <AccountSecurityCard />
             ) : null}
-          </>
-        ) : null}
-
-        {tab === "security" ? (
-          <>
-            {/* Stage 7 (audit follow-up): self-service account
-                security entry-point. Surfaces sessions / sign-out-
-                everywhere / password as a single discoverable card
-                inside the Security tab rather than buried behind the
-                avatar in TopNav. The card defers to /account for the
-                actual forms — duplicating the forms here would mean
-                two surfaces to keep in sync. */}
-            <AccountSecurityCard />
-
-            {/* Stage 14 (audit follow-up): audit log entry. The page
-                itself lives at /settings/audit; this card surfaces a
-                discoverable link rather than a hidden URL. */}
-            <Card>
-              <CardBody>
-                <div className="flex items-center justify-between gap-3 flex-wrap">
-                  <div className="flex flex-col gap-0.5 min-w-0">
-                    <div className="text-[13px] font-semibold">
-                      Audit log
-                    </div>
-                    <div className="text-[11.5px] text-muted-2">
-                      Every login, configuration change, and admin
-                      action — filterable + paginated.
-                    </div>
-                  </div>
-                  <Link
-                    to="/settings/audit"
-                    className="text-[12.5px] text-muted hover:text-text inline-flex items-center gap-1.5"
-                  >
-                    Open audit log
-                    <Icon name="arrow_up_right" size={12} />
-                  </Link>
-                </div>
-              </CardBody>
-            </Card>
-
-            {/* Stage 20: VirusTotal integration is plugin-based.
-                Discoverability matters more than functional editing
-                here — the actual API key lives in the plugin settings
-                dialog reached from the Plugins card above. This stub
-                shows the operator that the integration exists, how to
-                enable it, and where to find the docs. */}
-            <VirusTotalCard />
-          </>
-        ) : null}
+            {section === "virustotal" ? <VirusTotalCard /> : null}
+          </div>
+        </div>
       </div>
     </>
   );
 }
 
-// Stage 6 audit fix (Issue 8): tab vocabulary lives next to the
-// SettingsPage that uses it. Adding a tab is one entry here plus
-// one branch in the render — small enough that hoisting to its
-// own module isn't justified.
-// v1.9 Stage 2.1: the "integrations" tab was retired; its only
-// content (PathMappingsPanel) now lives on /integrations as the
-// canonical home for the surface.
-type SettingsTab = "workspace" | "system" | "security";
-
-// Stage 7 (audit follow-up): System sub-tab vocabulary. Adding a
-// new sub-tab is the same one-line-here / one-branch-in-render
-// pattern.
-type SystemSubTab =
-  | "runtime"
-  | "secrets"
-  | "config"
-  | "housekeeping"
-  | "tags";
-
-function Field({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="flex flex-col gap-2 py-2">
-      <div className="text-[11.5px] font-medium text-muted">{label}</div>
-      {children}
-    </div>
-  );
-}
-
-function ChoiceRow({ children }: { children: ReactNode }) {
-  return <div className="flex gap-2 flex-wrap">{children}</div>;
-}
-
-function Choice({
-  selected,
-  onClick,
-  children,
-}: {
-  selected: boolean;
-  onClick: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="px-2.5 py-1 inline-flex items-center gap-1.5 rounded-[6px] border text-[12px] capitalize"
-      style={{
-        background: selected ? "var(--surface-sunk)" : "transparent",
-        borderColor: selected ? "var(--border-strong)" : "var(--border)",
-        color: "var(--text)",
-      }}
-    >
-      {children}
-    </button>
-  );
-}
+// v1.9 UI/UX Sprint 1 (3b): Field / ChoiceRow / Choice helpers
+// only powered the Appearance card. The card moved to AvatarMenu;
+// these local primitives go with it.
 
 // ── Libraries ────────────────────────────────────────────────
 function LibrariesCard() {
@@ -1017,39 +885,7 @@ function AccountSecurityCard() {
   );
 }
 
-// ── Stage 7: path-mappings discoverability ─────────────────────
-//
-// The full editor lives in Settings → Integrations. This card is
-// a one-screen summary for the Workspace tab so an operator who
-// only ever opens Workspace can still find it. Clicking "Open"
-// switches the outer tab via the ``onJump`` callback rather than
-// navigating, so the operator stays inside the Settings page
-// (preserves any unsaved edits in other panels).
-
-function PathMappingsSummaryCard() {
-  return (
-    <Card>
-      <CardHead
-        title="Path mappings"
-        subtitle="How integrations' paths translate to Auditarr's view"
-      />
-      <CardBody>
-        <p className="text-[12.5px] text-muted-2 mb-3 max-w-xl">
-          When an integration (Plex, Sonarr, etc.) reports a file
-          path that differs from how Auditarr sees the same file,
-          a path mapping rewrites it during resolution. The full
-          editor — including the global-mapping layer — lives on
-          the Integrations page.
-        </p>
-        <Link
-          to="/integrations"
-          className="inline-flex items-center gap-1.5 px-3 h-8 rounded-[6px] text-[12.5px] border border-border bg-surface-2 text-text-2 hover:bg-[var(--hover)] transition-colors"
-          aria-label="Open Path mappings on the Integrations page"
-        >
-          <Icon name="folder" size={12} />
-          <span>Open Path mappings</span>
-        </Link>
-      </CardBody>
-    </Card>
-  );
-}
+// v1.9 UI/UX Sprint 1 (3a): PathMappingsSummaryCard is gone — path
+// mappings has its own first-class section in the new Settings rail.
+// The full editor (PathMappingsPanel) is mounted inline at
+// /settings?section=path-mappings.
