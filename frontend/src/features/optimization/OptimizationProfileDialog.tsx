@@ -86,6 +86,35 @@ const SCALE_OPTIONS = [
   { value: 480, label: "480p" },
 ];
 
+// ── Empty-picker copy per routing target ─────────────────────────
+//
+// The provider-profile picker can legitimately be empty for several
+// reasons; the generic "No provider profiles available" hint that
+// shipped originally was so vague operators couldn't tell whether
+// they had configured Tdarr wrong or whether Auditarr was misbehaving.
+// Specialise per target so the next step is obvious.
+function emptyPickerHint(target: ProfileDefinition["routing_target"]): string {
+  if (target === "tdarr") {
+    return (
+      "No flows configured in Tdarr. Open Tdarr's Flows page and " +
+      "create at least one before pointing a profile here."
+    );
+  }
+  if (target === "plex") {
+    return (
+      "No Plex transcode targets returned — Original / Mobile / TV " +
+      "should always be present. Check the integration's health."
+    );
+  }
+  if (target === "jellyfin") {
+    return (
+      "Jellyfin's API doesn't expose a transcode-target picker. " +
+      "Use 'tdarr' or 'in_process' instead."
+    );
+  }
+  return "No provider profiles available.";
+}
+
 // ── Profile definition shape ─────────────────────────────────────
 //
 // Local TypeScript mirror of the backend ProfileDefinition. We use
@@ -590,7 +619,7 @@ export function OptimizationProfileDialog({
                     : providerProfiles.isError
                       ? "Couldn't reach the integration; pick one once it's healthy."
                       : (providerProfiles.data ?? []).length === 0
-                        ? "No provider profiles available. Some integrations (e.g. Jellyfin) don't expose this surface."
+                        ? emptyPickerHint(def.routing_target)
                         : "Picked profile is referenced when submitting transcode jobs."}
                 </span>
               </Field>

@@ -183,12 +183,67 @@ async def test_submit_posts_to_cruddb_filejson(
     data = body["data"]
     assert data["collection"] == "FileJSONDB"
     assert data["mode"] == "insert"
-    doc = data["docs"][0]
-    assert doc["file"] == "/media/Movies/example.mkv"
-    assert doc["transcodeChosenPlugin"] == "Tdarr_Plugin_henk_h265"
+    # Tdarr v2 destructures {collection, docID, obj} from data. The
+    # legacy ``docs: [...]`` shape this test pinned previously was
+    # silently rejected by v2 with ``obj is not an object: undefined``
+    # — the file never landed in the queue. Pin the v2 shape so a
+    # future drift back to ``docs`` blows the regression bar.
+    assert "docs" not in data, "v2 rejects docs[]; must send docID+obj"
+    assert data["docID"] == "opt-item-1"
+    obj = data["obj"]
+    assert obj["file"] == "/media/Movies/example.mkv"
+    assert obj["transcodeChosenPlugin"] == "Tdarr_Plugin_henk_h265"
     # Auditarr correlation metadata is included.
-    assert doc["auditarr_item_id"] == "opt-item-1"
-    assert doc["auditarr_transcode_scope"] == "video_and_audio"
+    assert obj["auditarr_item_id"] == "opt-item-1"
+    assert obj["auditarr_transcode_scope"] == "video_and_audio"
+
+
+@pytest.mark.asyncio
+async def test_submit_handles_v2_newId_response(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Tdarr v2 returns ``{"newId": "<docID>"}`` on a successful
+    insert, not the inserted doc. The provider must recognise that
+    shape and treat the call as accepted with newId as the upstream
+    job id."""
+    transport = _MockTransport(
+        [
+            (
+                "/api/v2/cruddb",
+                httpx.Response(
+                    200,
+                    content=json.dumps({"newId": "opt-item-1"}).encode(),
+                ),
+            ),
+        ]
+    )
+    _install_transport(monkeypatch, transport)
+    result = await _provider().submit_transcode_job(_config(), _job_spec())
+    assert result.status == "accepted"
+    assert result.upstream_job_id == "opt-item-1"
+
+
+@pytest.mark.asyncio
+async def test_submit_falls_back_to_docID_when_body_is_opaque(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Some Tdarr builds return an empty body or a generic ack on
+    insert. Because we passed the Auditarr item id as ``docID``,
+    we can use it as the upstream id rather than failing the item
+    and looping forever on retries."""
+    transport = _MockTransport(
+        [
+            (
+                "/api/v2/cruddb",
+                httpx.Response(200, content=b"{}"),
+            ),
+        ]
+    )
+    _install_transport(monkeypatch, transport)
+    result = await _provider().submit_transcode_job(_config(), _job_spec())
+    assert result.status == "accepted"
+    # We sent ``docID=opt-item-1`` so that's what we report back.
+    assert result.upstream_job_id == "opt-item-1"
 
 
 @pytest.mark.asyncio
@@ -230,11 +285,18 @@ async def test_submit_handles_http_error_as_error_status(
 
 
 @pytest.mark.asyncio
-async def test_submit_rejects_when_response_lacks_id(
+async def test_submit_uses_docID_when_response_lacks_id(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Tdarr accepted the write but returned an unparseable body —
-    we error because we can't correlate completion."""
+    """Tdarr accepted the write but returned an opaque body.
+
+    Pre-v2 behaviour was to ``error`` and let the worker re-queue
+    forever. v2 added a ``docID`` parameter on insert, and the plugin
+    now sends ``docID = job_spec.item_id``. When the response can't
+    be parsed, we trust the docID we asked Tdarr to assign — better
+    than infinite retries on a healthy install whose API just doesn't
+    echo the inserted doc back.
+    """
     transport = _MockTransport(
         [
             (
@@ -245,8 +307,8 @@ async def test_submit_rejects_when_response_lacks_id(
     )
     _install_transport(monkeypatch, transport)
     result = await _provider().submit_transcode_job(_config(), _job_spec())
-    assert result.status == "error"
-    assert "job id" in (result.detail or "").lower()
+    assert result.status == "accepted"
+    assert result.upstream_job_id == "opt-item-1"
 
 
 # ── list_transcode_profiles ────────────────────────────────────

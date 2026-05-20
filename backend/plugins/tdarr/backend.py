@@ -210,8 +210,14 @@ class TdarrProvider(IntegrationProvider):
         specific.
 
         The Tdarr endpoint is ``POST /api/v2/cruddb`` against
-        ``FileJSONDB`` with ``mode=insert`` — the same write the
-        Tdarr UI uses when an operator drags a file into a flow.
+        ``FileJSONDB`` with ``mode=insert``. The Tdarr v2 schema
+        destructures ``{collection, docID, obj}`` from ``data`` —
+        pre-v2 builds also accepted a ``docs[]`` array, but v2 rejects
+        that shape outright with ``DB insert: obj is not an object:
+        undefined`` and the file is never enqueued. We send the v2
+        shape; the ``docID`` is the Auditarr item id so the row is
+        idempotent across retries (Tdarr's ``cruddb`` insert reuses
+        an existing docID rather than duplicating it).
         """
         provider_profile_id = job_spec.metadata.get("provider_profile_id")
         if not provider_profile_id or not isinstance(provider_profile_id, str):
@@ -224,6 +230,20 @@ class TdarrProvider(IntegrationProvider):
                 ),
             )
 
+        # Tdarr v2 wants {docID, obj}; pre-v2 wanted {docs: [obj]}.
+        # We send the v2 shape and let the response-parsing branch
+        # tolerate either return envelope below.
+        obj = {
+            # Tdarr's file row carries the absolute path on the node's
+            # view of the filesystem.
+            "file": job_spec.input_path,
+            # Reference the operator-picked plugin / flow.
+            "DB": "FileJSONDB",
+            "transcodeChosenPlugin": provider_profile_id,
+            # Auditarr correlation metadata — Tdarr ignores unknown keys.
+            "auditarr_item_id": job_spec.item_id,
+            "auditarr_transcode_scope": job_spec.transcode_scope,
+        }
         try:
             async with self._client(config) as client:
                 response = await client.post(
@@ -232,40 +252,39 @@ class TdarrProvider(IntegrationProvider):
                         "data": {
                             "collection": "FileJSONDB",
                             "mode": "insert",
-                            "docs": [
-                                {
-                                    # Tdarr's file row carries the
-                                    # absolute path on the node's view
-                                    # of the filesystem.
-                                    "file": job_spec.input_path,
-                                    # Reference the operator-picked
-                                    # plugin / flow.
-                                    "DB": "FileJSONDB",
-                                    "transcodeChosenPlugin":
-                                        provider_profile_id,
-                                    # Auditarr correlation metadata —
-                                    # Tdarr ignores unknown keys.
-                                    "auditarr_item_id": job_spec.item_id,
-                                    "auditarr_transcode_scope":
-                                        job_spec.transcode_scope,
-                                }
-                            ],
+                            "docID": job_spec.item_id,
+                            "obj": obj,
                         }
                     },
                 )
                 response.raise_for_status()
-                payload = response.json()
+                # Tdarr v2 returns 200 with an empty body on a
+                # successful insert (and ALSO returns 200 with empty
+                # body when SQLite throws UNIQUE constraint failed —
+                # Tdarr swallows the error and reports success at the
+                # HTTP layer). In both cases the file row is in
+                # FileJSONDB, so we treat empty body as accepted and
+                # let the docID we asked Tdarr to assign double as
+                # the upstream id. We try to parse JSON for the cases
+                # where Tdarr DOES echo the row back, but tolerate an
+                # un-parseable body rather than erroring out.
+                body_bytes = response.content or b""
+                if body_bytes.strip():
+                    try:
+                        payload: Any = response.json()
+                    except ValueError:
+                        payload = None
+                else:
+                    payload = None
         except httpx.HTTPError as exc:
             return JobSubmitResult(
                 status="error",
                 detail=f"Tdarr HTTP error: {exc!s}",
             )
-        except ValueError as exc:
-            return JobSubmitResult(status="error", detail=str(exc))
 
-        # Tdarr returns the inserted document(s). We accept either
-        # ``[doc]`` or ``{docs:[doc]}`` shapes defensively — both
-        # have been observed across versions.
+        # Tdarr v2's insert response is either the inserted doc as an
+        # object, or wrapped as ``{docs:[doc]}`` / a single-element
+        # list on older builds. Tolerate all three.
         doc: dict[str, Any] | None = None
         if isinstance(payload, list) and payload:
             first = payload[0]
@@ -284,6 +303,19 @@ class TdarrProvider(IntegrationProvider):
             if doc is not None
             else ""
         )
+        # v2's success response on insert is ``{"newId": "<docID>"}``;
+        # accept it as the upstream id when the doc shape didn't yield
+        # one. Pre-v2 builds returned the doc itself with an ``_id``.
+        if not upstream_id and isinstance(payload, dict):
+            new_id = payload.get("newId")
+            if isinstance(new_id, str) and new_id:
+                upstream_id = new_id
+        # Final fallback: we sent docID = item_id, so when Tdarr
+        # accepted the call but returned no body shape we recognise,
+        # use the docID we asked it to assign. This keeps the worker
+        # from looping forever on a healthy install.
+        if not upstream_id:
+            upstream_id = job_spec.item_id
         if not upstream_id:
             return JobSubmitResult(
                 status="error",
@@ -338,11 +370,30 @@ class TdarrProvider(IntegrationProvider):
                         response.raise_for_status()
                         payload = response.json() or []
                     except httpx.HTTPError as exc:
+                        # Tdarr v2 builds reject ``PluginsJSONDB``
+                        # with a 400 (the collection no longer exists
+                        # — flows replaced it). That's not an error
+                        # condition; surface at INFO so an operator
+                        # tracing "why is my picker empty" sees the
+                        # negotiation result in the system log without
+                        # having to flip log levels.
                         if self._log is not None:
-                            self._log.debug(
-                                "tdarr.profiles.collection_error",
+                            level = (
+                                self._log.info
+                                if collection == "PluginsJSONDB"
+                                else self._log.debug
+                            )
+                            level(
+                                "tdarr.profiles.collection_unavailable",
                                 collection=collection,
                                 error=str(exc),
+                                hint=(
+                                    "Tdarr v2 dropped PluginsJSONDB in "
+                                    "favour of FlowsJSONDB; falling "
+                                    "through to flows."
+                                    if collection == "PluginsJSONDB"
+                                    else None
+                                ),
                             )
                         continue
                     except ValueError:
