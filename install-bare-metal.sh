@@ -824,13 +824,20 @@ AUDITARR_RUN_MIGRATIONS=1
 # Set to 0 to disable WebSocket auth temporarily for debugging.
 AUDITARR_WS_REQUIRE_AUTH=1
 
-# v1.8.2: explicit update feed URL. Pinning it here (rather than
+# v1.9.x: explicit update feed URL. Pinning it here (rather than
 # relying on the backend default) keeps the feed URL visible in
 # auditarr.env where operators look for configuration, AND lets
 # the bare-metal update watcher source it via the systemd unit's
 # EnvironmentFile= directive so the watcher can derive a default
 # release tarball URL automatically.
-AUDITARR_UPDATE_FEED_URL=https://api.github.com/repos/ShogyX/Auditarr/releases/latest
+#
+# Defaults to the rolling ``commits/main`` endpoint so the Apply
+# button installs the latest commit on ``main`` (matching the
+# backend's settings.update_feed_url default). To pin updates to
+# tagged releases instead, switch this to
+# ``https://api.github.com/repos/ShogyX/Auditarr/releases/latest``
+# — the watcher's derive_release_url recognises both shapes.
+AUDITARR_UPDATE_FEED_URL=https://api.github.com/repos/ShogyX/Auditarr/commits/main
 
 # CORS allowed origins — only needed if the frontend is served from
 # a DIFFERENT host than the API. The bundled frontend is served by
@@ -1110,24 +1117,37 @@ fi
 
 # Updater env file (kept separate from auditarr.env so operators can
 # enable / disable / repoint update sources without touching app
-# config). Default disables auto-updates — the operator must set
-# AUDITARR_RELEASE_TARBALL_URL to opt in.
+# config). Auto-updates work out of the box because the install script
+# pins AUDITARR_UPDATE_FEED_URL to ``commits/main`` in auditarr.env;
+# the watcher derives the tarball URL from that feed.
 if [[ ! -f "$APP_CONFIG_DIR/updater.env" ]]; then
     cat > "$APP_CONFIG_DIR/updater.env" <<EOF
 # Auditarr updater configuration (bare-metal install).
 #
-# v1.8.2: auto-updates work out of the box when AUDITARR_UPDATE_FEED_URL
-# (in $APP_CONFIG_DIR/auditarr.env) points at a GitHub
-# api.github.com/repos/<owner>/<repo>/releases/latest URL. The watcher
-# derives a release tarball URL from the feed URL using GitHub's
-# auto-generated source-tarball endpoint:
-#   https://github.com/<owner>/<repo>/archive/refs/tags/v<ver>.tar.gz
+# v1.9.x: auto-updates work out of the box when AUDITARR_UPDATE_FEED_URL
+# (in $APP_CONFIG_DIR/auditarr.env) points at one of:
+#
+#   * https://api.github.com/repos/<owner>/<repo>/commits/<branch>
+#       — rolling-edge mode. ``to_version`` is the commit SHA; the
+#         watcher derives:
+#           https://github.com/<owner>/<repo>/archive/<sha>.tar.gz
+#         GitHub's archive endpoint accepts a SHA directly.
+#
+#   * https://api.github.com/repos/<owner>/<repo>/releases/latest
+#       — tagged-release mode. ``to_version`` is the tag (e.g. "1.9.3");
+#         the watcher derives:
+#           https://github.com/<owner>/<repo>/archive/refs/tags/v<ver>.tar.gz
+#
+# install-bare-metal.sh defaults the feed to ``commits/main`` so the
+# Apply button installs the latest commit. Switch the feed in
+# auditarr.env to a releases/latest URL if you prefer release cadence.
 #
 # Operators with a private mirror or non-GitHub feed should uncomment
-# and set AUDITARR_RELEASE_TARBALL_URL explicitly. %s is substituted
-# with the requested version, e.g. "1.8.2".
+# and set AUDITARR_RELEASE_TARBALL_URL explicitly. ``%s`` is substituted
+# with the to_version value (a SHA in commits mode, a tag in releases
+# mode).
 #
-# AUDITARR_RELEASE_TARBALL_URL=https://github.com/ShogyX/Auditarr/archive/refs/tags/v%s.tar.gz
+# AUDITARR_RELEASE_TARBALL_URL=https://github.com/ShogyX/Auditarr/archive/%s.tar.gz
 # AUDITARR_RELEASE_CHECKSUM_URL=https://example.com/auditarr-%s.sha256
 #
 # Reuse install settings so the helper finds the right paths.
@@ -1204,8 +1224,9 @@ systemctl daemon-reload
 systemctl enable auditarr-update-watcher.service >/dev/null
 systemctl restart auditarr-update-watcher.service
 ok "Installed and started auditarr-update-watcher.service"
-note "Auto-updates are DISABLED until you set AUDITARR_RELEASE_TARBALL_URL"
-note "in $APP_CONFIG_DIR/updater.env and restart auditarr-update-watcher."
+note "Auto-updates pull the latest commit on main from"
+note "  $(grep -oE 'https://[^ ]+' "$APP_CONFIG_DIR/auditarr.env" | grep commits/main | head -1)"
+note "Edit AUDITARR_UPDATE_FEED_URL in $APP_CONFIG_DIR/auditarr.env to repoint."
 
 # ── nginx reverse proxy (optional) ────────────────────────────
 INSTALL_NGINX_ANSWER="$INSTALL_NGINX"
