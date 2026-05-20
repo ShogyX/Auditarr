@@ -238,9 +238,12 @@ describe("Stage 08 — provider profile picker fetches and renders", () => {
         screen.getByTestId("provider-profile-select"),
       ).toBeInTheDocument();
     });
+    // The empty-state hint is now specialised per routing target —
+    // for jellyfin we surface the API-limitation guidance instead
+    // of the generic "no provider profiles available" copy.
     await waitFor(() => {
       expect(
-        screen.getByText(/no provider profiles available/i),
+        screen.getByText(/jellyfin's api doesn't expose/i),
       ).toBeInTheDocument();
     });
   });
