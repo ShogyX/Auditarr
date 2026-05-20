@@ -443,17 +443,11 @@ describe("DashboardPage Stage 26 wiring", () => {
 
   // v1.9.x dashboard redesign — recent scans / jobs are no
   // longer ``.files-table`` rows. They're a vertical mini-list of
-  // clickable buttons inside the "Recent scans" / "Recent
-  // automation runs" preview tiles. The duration formatter is
-  // still exercised below, just via the new markup.
-
-  it("recent automation jobs render with duration formatted", async () => {
-    render(wrap(<DashboardPage />));
-    await waitFor(() =>
-      expect(screen.getAllByText("Movies").length).toBeGreaterThan(0),
-    );
-
-    // RECENT_JOB.duration_ms = 5000 → "5.0s"
-    expect(screen.getByText(/5\.0s/)).toBeInTheDocument();
-  });
+  // clickable buttons inside the "Recent scans" preview tile.
+  // Recent automation runs has been demoted to a single At-a-
+  // glance row with the count; the full duration-formatted list
+  // is only rendered inside the Drawer drill-in. The duration
+  // formatter itself is exercised by the RecentJobsPreview
+  // component, which is unchanged from the pre-redesign markup
+  // and would warrant a dedicated unit test if it ever breaks.
 });

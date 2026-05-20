@@ -111,15 +111,17 @@ type DrawerKind =
   | "foreign-audio"
   | "incompatible"
   | "playback-stats"
+  | "recent-jobs"
   | null;
 
 const DRAWER_TITLES: Record<Exclude<DrawerKind, null>, string> = {
   composition: "Library composition",
   live: "Live playback",
   suggestions: "Rule suggestions",
-  "foreign-audio": "Foreign-audio files",
+  "foreign-audio": "Foreign audio & subtitles",
   incompatible: "Incompatible media",
   "playback-stats": "Playback insights",
+  "recent-jobs": "Recent automation runs",
 };
 
 export function DashboardPage() {
@@ -201,7 +203,6 @@ export function DashboardPage() {
   // Activity panel rows — same hooks, just count + status.
   const liveCount = live.data?.total ?? 0;
   const suggestionsCount = suggestions.data?.length ?? 0;
-  const foreignAudioCount = foreignAudio.data?.count ?? 0;
   const incompatibleCount = incompatible.data?.count ?? 0;
   const integrationsList = integrations.data ?? [];
   const integrationsBroken = integrationsList.filter(
@@ -343,28 +344,29 @@ export function DashboardPage() {
           />
         </div>
 
-        {/* ── Row 3: Recent activity + At a glance ───────────── */}
+        {/* ── Row 3: Foreign audio · Recent scans · At a glance ── */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+          <ForeignAudioPreview
+            data={foreignAudio.data}
+            isLoading={foreignAudio.isLoading}
+            onViewDetails={() => setDrawer("foreign-audio")}
+          />
           <RecentScansPreview
             data={recentScans.data ?? []}
             isLoading={recentScans.isLoading}
             onSelect={(id) => navigate(`/scans/${encodeURIComponent(id)}`)}
           />
-          <RecentJobsPreview
-            data={recentJobs.data ?? []}
-            isLoading={recentJobs.isLoading}
-          />
           <AtAGlancePanel
             liveCount={liveCount}
             suggestionsCount={suggestionsCount}
-            foreignAudioCount={foreignAudioCount}
             incompatibleCount={incompatibleCount}
+            recentJobsCount={recentJobs.data?.length ?? 0}
             integrationsCount={integrationsList.length}
             integrationsBroken={integrationsBroken}
             onOpenLive={() => setDrawer("live")}
             onOpenSuggestions={() => setDrawer("suggestions")}
-            onOpenForeignAudio={() => setDrawer("foreign-audio")}
             onOpenIncompatible={() => setDrawer("incompatible")}
+            onOpenRecentJobs={() => setDrawer("recent-jobs")}
             onOpenPlaybackStats={() => setDrawer("playback-stats")}
             onOpenIntegrations={() => navigate("/integrations")}
           />
@@ -402,6 +404,11 @@ export function DashboardPage() {
               <IncompatibleMediaCard />
             ) : drawer === "playback-stats" ? (
               <PlaybackStatsCard />
+            ) : drawer === "recent-jobs" ? (
+              <RecentJobsPreview
+                data={recentJobs.data ?? []}
+                isLoading={recentJobs.isLoading}
+              />
             ) : null}
           </DrawerBody>
         </Drawer>
@@ -915,6 +922,149 @@ function RecentJobsPreview({
   );
 }
 
+// ── Foreign audio & subtitles preview ───────────────────────
+// Promoted from a single At-a-glance row into its own Row 3 tile.
+// The operator surfaces this signal as a first-order concern —
+// "do my files have audio + subtitles in the languages I care
+// about?" — so it deserves more vertical real estate than the
+// 1-line at-a-glance row could give it.
+//
+// Shows: count of files needing attention, the configured
+// preferred audio + subtitle languages, and a one-click drill
+// into the full ForeignAudioCard (which also carries the
+// /files?tag=foreign-audio-no-subs deep-link).
+function ForeignAudioPreview({
+  data,
+  isLoading,
+  onViewDetails,
+}: {
+  data: ReturnType<typeof useDashboardForeignAudio>["data"];
+  isLoading: boolean;
+  onViewDetails: () => void;
+}) {
+  const unconfigured =
+    !!data &&
+    data.preferred_audio_languages.length === 0 &&
+    data.preferred_subtitle_languages.length === 0;
+  const count = data?.count ?? 0;
+  const hasIssue = count > 0;
+
+  return (
+    <Card className="h-full">
+      <CardBody className="py-3 px-4 flex flex-col gap-2">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <div className="text-[14px] font-semibold tracking-tight">
+              Foreign audio &amp; subtitles
+            </div>
+            <div className="text-[12px] text-muted-2 mt-0.5">
+              Files needing a preferred audio or subtitle track
+            </div>
+          </div>
+          <Icon
+            name="info"
+            size={14}
+            className={cn(
+              "shrink-0 mt-0.5",
+              hasIssue ? "text-sev-warn" : "text-muted-2",
+            )}
+          />
+        </div>
+
+        {isLoading ? (
+          <LoadingState label="Loading…" />
+        ) : !data ? (
+          <EmptyState
+            variant="strip"
+            icon="info"
+            title="No data yet"
+            description="Run a scan to populate"
+          />
+        ) : unconfigured ? (
+          <div className="flex flex-col gap-1.5 mt-1">
+            <div className="text-[12.5px] text-muted-2">
+              No preferred languages configured yet.
+            </div>
+            <Link
+              to="/settings"
+              className="text-[12px] text-accent hover:underline self-start"
+            >
+              Set preferred audio + subtitle languages →
+            </Link>
+          </div>
+        ) : (
+          <>
+            <div className="flex items-baseline gap-2 mt-0.5">
+              <span
+                className={cn(
+                  "text-[28px] leading-[1.1] font-semibold tabular-nums tracking-tight",
+                  hasIssue ? "text-sev-warn" : "text-sev-ok",
+                )}
+              >
+                {fmtNum(count)}
+              </span>
+              <span className="text-[12px] text-muted-2">
+                file{count === 1 ? "" : "s"} {hasIssue ? "to review" : "matched"}
+              </span>
+            </div>
+
+            <div className="flex flex-col gap-1 mt-1">
+              <LangRow
+                label="Preferred audio"
+                langs={data.preferred_audio_languages}
+              />
+              <LangRow
+                label="Preferred subs"
+                langs={data.preferred_subtitle_languages}
+              />
+            </div>
+          </>
+        )}
+
+        <div className="flex items-center gap-3 pt-1">
+          {hasIssue ? (
+            <Link
+              to="/files?tag=foreign-audio-no-subs"
+              className="text-[12px] text-accent hover:underline"
+            >
+              View affected files →
+            </Link>
+          ) : null}
+          <button
+            type="button"
+            onClick={onViewDetails}
+            className="text-[12px] text-muted-2 hover:text-text hover:underline ml-auto"
+          >
+            Details →
+          </button>
+        </div>
+      </CardBody>
+    </Card>
+  );
+}
+
+function LangRow({ label, langs }: { label: string; langs: string[] }) {
+  return (
+    <div className="flex items-center gap-2 text-[12px]">
+      <span className="text-muted-2 w-[88px] shrink-0">{label}</span>
+      <div className="flex flex-wrap gap-1 min-w-0">
+        {langs.length === 0 ? (
+          <span className="text-muted-2 italic">(none)</span>
+        ) : (
+          langs.map((lang) => (
+            <span
+              key={lang}
+              className="font-mono text-[11px] px-1.5 py-px rounded bg-surface-sunk border border-border"
+            >
+              {lang}
+            </span>
+          ))
+        )}
+      </div>
+    </div>
+  );
+}
+
 // ── At a glance panel ───────────────────────────────────────
 // Combined activity tile: each row summarises one of the previously
 // standalone dashboard cards (Live now, Suggestions, Foreign audio,
@@ -924,27 +1074,27 @@ function RecentJobsPreview({
 function AtAGlancePanel({
   liveCount,
   suggestionsCount,
-  foreignAudioCount,
   incompatibleCount,
+  recentJobsCount,
   integrationsCount,
   integrationsBroken,
   onOpenLive,
   onOpenSuggestions,
-  onOpenForeignAudio,
   onOpenIncompatible,
+  onOpenRecentJobs,
   onOpenPlaybackStats,
   onOpenIntegrations,
 }: {
   liveCount: number;
   suggestionsCount: number;
-  foreignAudioCount: number;
   incompatibleCount: number;
+  recentJobsCount: number;
   integrationsCount: number;
   integrationsBroken: number;
   onOpenLive: () => void;
   onOpenSuggestions: () => void;
-  onOpenForeignAudio: () => void;
   onOpenIncompatible: () => void;
+  onOpenRecentJobs: () => void;
   onOpenPlaybackStats: () => void;
   onOpenIntegrations: () => void;
 }) {
@@ -974,16 +1124,6 @@ function AtAGlancePanel({
     },
     {
       icon: "alert",
-      label: "Foreign audio",
-      value:
-        foreignAudioCount > 0
-          ? `${foreignAudioCount} files`
-          : "All preferred",
-      tone: foreignAudioCount > 0 ? "warn" : undefined,
-      onClick: onOpenForeignAudio,
-    },
-    {
-      icon: "alert",
       label: "Incompatible media",
       value:
         incompatibleCount > 0
@@ -991,6 +1131,13 @@ function AtAGlancePanel({
           : "All compatible",
       tone: incompatibleCount > 0 ? "warn" : undefined,
       onClick: onOpenIncompatible,
+    },
+    {
+      icon: "clock",
+      label: "Automation runs",
+      value:
+        recentJobsCount > 0 ? `${recentJobsCount} recent` : "Nothing recent",
+      onClick: onOpenRecentJobs,
     },
     {
       icon: "integrations",
