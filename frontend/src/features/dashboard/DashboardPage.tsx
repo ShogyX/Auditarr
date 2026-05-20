@@ -31,7 +31,6 @@ import { Button } from "@/components/ui/Button";
 import { Card, CardBody, CardBodyFlush, CardHead } from "@/components/ui/Card";
 import { Icon, type IconName } from "@/components/ui/Icon";
 import { Pill, Tag } from "@/components/ui/Pill";
-import { ScanProgressBar } from "@/components/ui/ScanProgressBar";
 import { SeverityHeatmap } from "@/components/ui/SeverityHeatmap";
 import { Sparkline } from "@/components/ui/Sparkline";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/States";
@@ -70,6 +69,7 @@ import {
 } from "./DashboardCardMenu";
 import { LiveNowCard } from "./LiveNowCard";
 import { RangeToggle, type RangeDays } from "./RangeToggle";
+import { ScanControl } from "./ScanControl";
 import { SuggestionReviewModal } from "./SuggestionReviewModal";
 import { SuggestionsCard } from "./SuggestionsCard";
 
@@ -194,18 +194,21 @@ export function DashboardPage() {
         sub="Library health at a glance"
         helpKey="dashboard.overview"
         actions={
-          // Stage 7: scan controls live alongside the existing
-          // range toggle. Layout is a single flex row with small
-          // gaps so it matches the FilesPage header rhythm. The
-          // picker is hidden when there are zero libraries — in
-          // that case the operator's next step is in Settings, not
-          // here, and a disabled "Run scan" button alone communicates
-          // that more clearly than a button + an empty <select>.
+          /* v1.9 UI/UX Sprint 3 (1c): the pre-sprint header had a
+             ScanProgressBar + library <select> + Run scan + Scan all
+             (admin) + Range toggle + Reset-layout button — 6 controls
+             that wrapped on a 1280 viewport. Now:
+              * ScanProgressBar lives globally in AppShell (no per-
+                page render here).
+              * Library picker + Run + Scan all collapse into one
+                split-button (ScanControl).
+              * RangeToggle moves OUT of actions and onto the page
+                body, above the metric tiles where it belongs as a
+                view filter.
+              * Reset-layout stays here ONLY when at least one card
+                is hidden, same as before. */
           <div className="flex items-center gap-2 flex-wrap">
             {dashboardHidden.length > 0 ? (
-              // Stage 11 audit fix (Issue 16): reset link only
-              // appears when at least one section is collapsed.
-              // Keeps the header uncluttered in the default state.
               <Button
                 size="sm"
                 variant="ghost"
@@ -216,89 +219,38 @@ export function DashboardPage() {
                 <span className="ml-1">Reset layout</span>
               </Button>
             ) : null}
-            {/* Stage 8 (audit follow-up): the two inline Pills were
-                yes/no spinners; ScanProgressBar shows actual
-                files_seen / files_total_estimate + percent driven by
-                ``scan.progress`` WS events. */}
-            <ScanProgressBar />
-            {allLibraries.data && allLibraries.data.length > 0 ? (
-              <select
-                className="settings-input"
-                value={scanLibraryId}
-                onChange={(e) => setScanLibraryId(e.target.value)}
-                aria-label="Library to scan"
-                disabled={triggerScan.isPending}
-              >
-                {allLibraries.data.map((lib) => (
-                  <option key={lib.id} value={lib.id} disabled={!lib.enabled}>
-                    {lib.name}
-                    {!lib.enabled ? " (disabled)" : ""}
-                  </option>
-                ))}
-              </select>
-            ) : null}
-            <Button
-              size="sm"
-              variant="primary"
-              disabled={
-                !scanLibraryId ||
-                triggerScan.isPending ||
-                !!scanProgress.runId
+            <ScanControl
+              libraries={allLibraries.data ?? []}
+              selectedLibraryId={scanLibraryId}
+              onSelectLibrary={setScanLibraryId}
+              onRun={(id) => triggerScan.mutate({ libraryId: id })}
+              onScanAll={
+                isAdmin
+                  ? () =>
+                      triggerScanAll.mutate(
+                        {},
+                        {
+                          onSuccess: (runs) => {
+                            toast(
+                              `Queued scan for ${runs.length} ${runs.length === 1 ? "library" : "libraries"}`,
+                              "ok",
+                            );
+                          },
+                          onError: (err) => {
+                            toast(
+                              `Scan-all failed: ${(err as Error).message}`,
+                              "error",
+                            );
+                          },
+                        },
+                      )
+                  : undefined
               }
-              onClick={() =>
-                scanLibraryId && triggerScan.mutate({ libraryId: scanLibraryId })
-              }
-              title={
-                scanLibraryId
-                  ? "Scan the selected library"
-                  : "Add a library in Settings first"
-              }
-            >
-              <Icon name="play" size={12} />
-              <span className="ml-1">
-                {triggerScan.isPending ? "Scanning…" : "Run scan"}
-              </span>
-            </Button>
-            {/* Stage 17 (audit follow-up): admin-only "Scan all
-                libraries" surfaced alongside Run scan. Same mutation
-                the Files page button uses. Disabled while a scan is
-                in progress so operators don't double-queue. */}
-            {isAdmin ? (
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={
-                  triggerScanAll.isPending || !!scanProgress.runId
-                }
-                onClick={() =>
-                  triggerScanAll.mutate(
-                    {},
-                    {
-                      onSuccess: (runs) => {
-                        toast(
-                          `Queued scan for ${runs.length} ${runs.length === 1 ? "library" : "libraries"}`,
-                          "ok",
-                        );
-                      },
-                      onError: (err) => {
-                        toast(
-                          `Scan-all failed: ${(err as Error).message}`,
-                          "error",
-                        );
-                      },
-                    },
-                  )
-                }
-                title="Queue a scan for every enabled library"
-                aria-label="Scan all libraries"
-              >
-                <Icon name="refresh" size={12} />
-                <span className="ml-1">
-                  {triggerScanAll.isPending ? "Queueing…" : "Scan all"}
-                </span>
-              </Button>
-            ) : null}
-            <RangeToggle value={range} onChange={setRange} />
+              isAdmin={isAdmin}
+              isRunning={triggerScan.isPending}
+              isScanAllRunning={triggerScanAll.isPending}
+              isAnyScanRunning={!!scanProgress.runId}
+            />
           </div>
         }
       />
@@ -313,6 +265,15 @@ export function DashboardPage() {
           />
         ) : overview.data ? (
           <>
+            {/* v1.9 UI/UX Sprint 3 (1c): RangeToggle was crammed into
+                PageHeader actions. It's a view filter, not an action —
+                it belongs adjacent to the data it filters. */}
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+              <div className="text-[11.5px] text-muted-2">
+                Showing the last {range} days
+              </div>
+              <RangeToggle value={range} onChange={setRange} />
+            </div>
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
               <Metric
                 label="Files audited"

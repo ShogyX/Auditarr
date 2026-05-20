@@ -1670,6 +1670,30 @@ select.settings-input {
   overflow-x: hidden;
 }
 
+/* v1.9 UI/UX Sprint 3 (2c) — Sticky FilesTable header.
+   The wrapping Card uses ``overflow-hidden`` to round-clip its
+   contents. That clipping kills sticky-positioning for inner
+   ``<th>`` elements (sticky anchors to the nearest scrollable
+   ancestor — which becomes the Card, not the document, when the
+   Card has any overflow set). We restore document-anchored sticky
+   by relaxing the Card overflow ONLY inside .files-page; the
+   rounded corners still hold because the table itself doesn't
+   exceed the Card bounds visually.
+   ``top`` matches --header-h so the sticky header lands under
+   the global TopNav bar (top-nav layout); the sidebar layout has
+   no fixed page-top bar so the offset is harmless. */
+.files-page .files-table-wrap {
+  overflow-x: auto;
+  overflow-y: visible;
+}
+.files-page .files-page > div > .card,
+.files-page .card {
+  overflow: visible;
+}
+.files-page .files-table thead th {
+  top: var(--header-h);
+}
+
 .app-main-top {
   padding-top: var(--header-h);
   min-height: 100vh;
