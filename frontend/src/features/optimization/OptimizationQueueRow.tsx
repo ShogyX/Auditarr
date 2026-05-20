@@ -75,7 +75,17 @@ export function OptimizationQueueRow({ item }: OptimizationQueueRowProps) {
             <Tag>{item.profile}</Tag>
             <Pill className={statusClass(item.status)}>{item.status}</Pill>
           </div>
-          <div className="text-[11px] text-muted-2 mt-0.5 truncate">
+          <div
+            className="text-[11px] text-muted-2 mt-0.5 truncate"
+            // Failure reasons from the worker routinely overflow the
+            // row — full string lives on the title so the operator
+            // can read it without digging through /system/logs.
+            title={
+              item.error
+                ? `Queued ${new Date(item.queued_at).toLocaleString()} — ${item.error}`
+                : undefined
+            }
+          >
             Queued {new Date(item.queued_at).toLocaleString()}
             {item.started_at
               ? ` · Started ${new Date(item.started_at).toLocaleString()}`
