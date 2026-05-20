@@ -60,7 +60,7 @@ Two ways in: Docker (`install-docker.sh`) for most operators, or bare-metal (`in
 The installer walks you through generating a secret key, creating the first admin, and bind-mounting your libraries.
 
 ```bash
-git clone https://github.com/YOUR-ORG/auditarr.git
+git clone https://github.com/ShogyX/Auditarr.git
 cd auditarr
 ./install-docker.sh
 ```
