@@ -53,7 +53,19 @@ export function PluginRow({
                 </span>
               ) : null}
             </div>
-            <div className="text-[11.5px] text-muted-2 font-mono truncate">
+            <div
+              className="text-[11.5px] text-muted-2 font-mono truncate"
+              // Plugin descriptions are author-controlled and routinely
+              // exceed the column width; the truncated row was the only
+              // surface that showed them. Expose the full string on hover
+              // so operators don't have to open the configure dialog
+              // just to read what a plugin does.
+              title={
+                plugin.description
+                  ? `${plugin.id} · ${plugin.description}`
+                  : plugin.id
+              }
+            >
               {plugin.id}
               {plugin.description ? ` · ${plugin.description}` : ""}
             </div>

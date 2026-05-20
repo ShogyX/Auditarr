@@ -165,6 +165,7 @@ export function RulesPage() {
               variant="custom"
               query={s.rules}
               visibleRules={s.visibleRules}
+              variantTotalCount={s.customRules.length}
               onEdit={(r) => navigate(`/rules/${r.id}/edit`)}
               onToggle={s.onToggle}
               onDuplicate={s.onDuplicate}
@@ -181,6 +182,7 @@ export function RulesPage() {
               // disabled inputs make the read-only status visible;
               // Duplicate is the primary CTA there.
               visibleRules={s.builtinRules.data ?? []}
+              variantTotalCount={s.builtinRules.data?.length ?? 0}
               onEdit={(r) => navigate(`/rules/${r.id}/edit`)}
               onToggle={s.onToggle}
               onDuplicate={s.onDuplicate}
