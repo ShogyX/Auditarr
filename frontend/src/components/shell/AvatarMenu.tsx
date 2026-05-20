@@ -55,9 +55,11 @@ export function AvatarMenu({
   const theme = useUiStore((s) => s.theme);
   const accent = useUiStore((s) => s.accent);
   const nav = useUiStore((s) => s.nav);
+  const density = useUiStore((s) => s.density);
   const setTheme = useUiStore((s) => s.setTheme);
   const setAccent = useUiStore((s) => s.setAccent);
   const setNav = useUiStore((s) => s.setNav);
+  const setDensity = useUiStore((s) => s.setDensity);
 
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -232,6 +234,22 @@ export function AvatarMenu({
                 active={nav === "top"}
                 onClick={() => setNav("top")}
                 label="Top tabs"
+              />
+            </PrefRow>
+
+            {/* v1.9 UI/UX Sprint 2 (5b): density toggle. Flips the
+                global --row-h token + cell padding. Files / DataGrid
+                / Rules tables / Settings tables respond in lockstep. */}
+            <PrefRow icon="rules" label="Density">
+              <SegBtn
+                active={density === "comfortable"}
+                onClick={() => setDensity("comfortable")}
+                label="Comfy"
+              />
+              <SegBtn
+                active={density === "compact"}
+                onClick={() => setDensity("compact")}
+                label="Compact"
               />
             </PrefRow>
           </div>

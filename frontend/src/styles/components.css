@@ -1139,7 +1139,8 @@ select.settings-input {
   text-transform: uppercase;
   font-weight: 600;
   color: var(--muted-2);
-  padding: 8px 10px;
+  /* v1.9 UI/UX Sprint 2 (5b): density-aware cell padding. */
+  padding: var(--cell-pad-y) var(--cell-pad-x);
   border-bottom: 1px solid var(--border);
   white-space: nowrap;
   user-select: none;
@@ -1172,7 +1173,8 @@ select.settings-input {
 }
 
 .files-table tbody td {
-  padding: 8px 10px;
+  /* v1.9 UI/UX Sprint 2 (5b): density-aware cell padding. */
+  padding: var(--cell-pad-y) var(--cell-pad-x);
   border-bottom: 1px solid var(--border);
   vertical-align: middle;
   max-width: 0; /* lets ``truncate`` work on cells */

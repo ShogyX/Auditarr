@@ -117,13 +117,12 @@ export function LiveNowCard() {
           />
         </div>
       ) : sessions.length === 0 ? (
-        <div className="px-4 py-6">
-          <EmptyState
-            icon="play"
-            title="Nothing playing right now"
-            description="When someone starts a Plex or Jellyfin session you'll see it here within 15 seconds."
-          />
-        </div>
+        <EmptyState
+          variant="strip"
+          icon="play"
+          title="Nothing playing right now"
+          description="Live sessions appear here within 15s"
+        />
       ) : (
         <div data-testid="live-now-sessions">
           {sessions.map((s) => (

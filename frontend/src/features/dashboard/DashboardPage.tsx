@@ -490,13 +490,12 @@ export function DashboardPage() {
                     <LoadingState label="Loading…" />
                   </div>
                 ) : !libraries.data || libraries.data.length === 0 ? (
-                  <div className="px-4 py-6">
-                    <EmptyState
-                      icon="files"
-                      title="No libraries yet"
-                      description="Add a library in Settings to start scanning."
-                    />
-                  </div>
+                  <EmptyState
+                    variant="strip"
+                    icon="files"
+                    title="No libraries yet"
+                    description="Add one in Settings to start scanning"
+                  />
                 ) : (
                   libraries.data.map((row) => (
                     <LibraryRow key={row.library_id} library={row} />
@@ -534,13 +533,12 @@ export function DashboardPage() {
                     <LoadingState label="Loading…" />
                   </div>
                 ) : !integrations.data || integrations.data.length === 0 ? (
-                  <div className="px-4 py-6">
-                    <EmptyState
-                      icon="integrations"
-                      title="No integrations connected"
-                      description="Connect Plex, Sonarr, or Bazarr in Integrations."
-                    />
-                  </div>
+                  <EmptyState
+                    variant="strip"
+                    icon="integrations"
+                    title="No integrations connected"
+                    description="Connect Plex / Sonarr / Bazarr from Integrations"
+                  />
                 ) : (
                   integrations.data.map((row) => (
                     <div
@@ -596,13 +594,12 @@ export function DashboardPage() {
                   <LoadingState label="Loading…" />
                 </div>
               ) : !topRules.data || topRules.data.length === 0 ? (
-                <div className="px-4 py-6">
-                  <EmptyState
-                    icon="rules"
-                    title="No rules to rank yet"
-                    description="Create a rule to see how many files it touches."
-                  />
-                </div>
+                <EmptyState
+                  variant="strip"
+                  icon="rules"
+                  title="No rules to rank yet"
+                  description="Create a rule to start ranking"
+                />
               ) : (
                 topRules.data.map((rule) => (
                   <div
@@ -824,13 +821,12 @@ function RecentScansCard({
             <LoadingState label="Loading…" />
           </div>
         ) : !data || data.length === 0 ? (
-          <div className="px-4 py-6">
-            <EmptyState
-              icon="files"
-              title="No scans yet"
-              description="Run a scan from the Files page."
-            />
-          </div>
+          <EmptyState
+            variant="strip"
+            icon="files"
+            title="No scans yet"
+            description="Run one from the Files page"
+          />
         ) : (
           <div className="files-table-wrap">
             <table className="files-table" role="grid">
@@ -920,13 +916,12 @@ function RecentJobsCard({
             <LoadingState label="Loading…" />
           </div>
         ) : !data || data.length === 0 ? (
-          <div className="px-4 py-6">
-            <EmptyState
-              icon="clock"
-              title="No runs yet"
-              description="Job runs appear here once schedules fire or you run them manually."
-            />
-          </div>
+          <EmptyState
+            variant="strip"
+            icon="clock"
+            title="No runs yet"
+            description="Jobs appear here once schedules fire"
+          />
         ) : (
           <div className="files-table-wrap">
             <table className="files-table" role="grid">

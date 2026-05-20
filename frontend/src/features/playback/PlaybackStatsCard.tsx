@@ -106,9 +106,10 @@ export function PlaybackStatsCard() {
             />
           ) : allEmpty ? (
             <EmptyState
+              variant="strip"
               icon="info"
               title="No playback yet"
-              description="Connect a Plex or Jellyfin integration. The poller fills this card as events arrive."
+              description="Connect Plex/Jellyfin to populate"
             />
           ) : (
             <>

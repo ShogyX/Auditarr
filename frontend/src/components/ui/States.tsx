@@ -23,19 +23,57 @@ export function LoadingState({
   );
 }
 
+/**
+ * EmptyState — used when a query resolves with no rows.
+ *
+ *   variant="block" (default)
+ *     The classic centered icon + title + description + action.
+ *     Used inside Cards where the empty state is the *focus* of
+ *     the operator's attention.
+ *
+ *   variant="strip"  (v1.9 UI/UX Sprint 2 — 5e)
+ *     A single 32px row with an inline icon + one-line title +
+ *     optional CTA. Used inside dashboard cards whose data is
+ *     likely empty on a fresh install but where the card itself
+ *     should NOT dominate the layout. ~5× shorter than the block
+ *     variant.
+ */
+export type EmptyStateVariant = "block" | "strip";
+
 export function EmptyState({
   icon = "info",
   title,
   description,
   action,
+  variant = "block",
   className,
 }: {
   icon?: IconName;
   title: string;
   description?: string;
   action?: ReactNode;
+  variant?: EmptyStateVariant;
   className?: string;
 }) {
+  if (variant === "strip") {
+    return (
+      <div
+        className={cn(
+          "flex items-center gap-2 px-4 py-2 text-text-2",
+          className,
+        )}
+      >
+        <Icon name={icon} size={13} className="shrink-0 text-muted-2" />
+        <span className="text-[12.5px] font-medium">{title}</span>
+        {description ? (
+          <span className="text-[11.5px] text-muted-2 truncate">
+            — {description}
+          </span>
+        ) : null}
+        {action ? <span className="ml-auto shrink-0">{action}</span> : null}
+      </div>
+    );
+  }
   return (
     <div
       className={cn(

@@ -37,7 +37,7 @@ import {
 } from "@/hooks/useIntegrations";
 
 import { ConfiguredIntegrationsCard } from "./ConfiguredIntegrationsCard";
-import { ConnectorDirectoryCard } from "./ConnectorDirectoryCard";
+import { ConnectorDirectoryPopover } from "./ConnectorDirectoryPopover";
 import { IntegrationConnectDialog } from "./IntegrationConnectDialog";
 import { VirusTotalCard } from "./VirusTotalCard";
 // v1.9 Stage 2.1 — path-mappings editor moved here from
@@ -76,29 +76,24 @@ export function IntegrationsPage() {
         title="Integrations"
         sub="Connect to Plex, Sonarr, Radarr, and other services"
         helpKey="integrations.overview"
+        actions={
+          /* v1.9 UI/UX Sprint 2 (4a): the "Available connectors"
+             directory Card is gone — kinds list moves into a popover
+             triggered from this header button. Frees ~350px of top
+             viewport so the operator's CONFIGURED integrations are
+             the first content on the page, not the catalog. */
+          <ConnectorDirectoryPopover
+            kinds={kinds.data ?? []}
+            isLoading={kinds.isLoading}
+            onPick={setConnectingKind}
+          />
+        }
       />
       {/* v1.9 Stage 9.5.5 (OP-5) — drop the ``max-w-4xl`` cap
-          and rearrange into a 2-column grid on xl. The page
-          previously stacked four cards vertically in a 896px
-          column on wide screens, leaving ~half the viewport
-          unused.
-
-          Layout shape:
-            - ConnectorDirectoryCard spans both columns
-              (rendered as a horizontal grid of connector kinds,
-              wants full width)
-            - ConfiguredIntegrationsCard spans both columns
-              (table-like list of configured rows; rows would
-              truncate at half-width)
-            - VirusTotalCard + PathMappingsPanel sit side-by-
-              side on xl (they're roughly equal weight) */}
+          and rearrange into a 2-column grid on xl.
+          v1.9 UI/UX Sprint 2 (4a): the directory card was the first
+          child here; it's now in the header (above) as a popover. */}
       <div className="p-6 flex flex-col gap-6 max-w-4xl xl:max-w-none">
-        <ConnectorDirectoryCard
-          kinds={kinds.data ?? []}
-          isLoading={kinds.isLoading}
-          onPick={setConnectingKind}
-        />
-
         <ConfiguredIntegrationsCard
           integrations={integrations}
           onCheck={(id) => healthcheck.mutate(id)}

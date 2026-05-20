@@ -6,6 +6,13 @@ import { applyAccent, applyTheme, type AccentName } from "@/lib/accent";
 export type Theme = "light" | "dark";
 export type NavLayout = "sidebar" | "top";
 export type RulesBuilderStyle = "form" | "visual";
+/**
+ * v1.9 UI/UX Sprint 2 (5b) — table row density. ``comfortable``
+ * keeps the original 40px rows from the design package; ``compact``
+ * flips ``--row-h`` to the existing ``--row-h-dense`` 32px token.
+ * Setting is per-user and persisted alongside theme/accent.
+ */
+export type Density = "comfortable" | "compact";
 
 /**
  * Stage 13 (plan §606) — canonical list of dashboard card
@@ -44,6 +51,8 @@ export interface UiPreferences {
   accent: AccentName;
   nav: NavLayout;
   rulesBuilder: RulesBuilderStyle;
+  /** v1.9 UI/UX Sprint 2 (5b) — table row density. */
+  density: Density;
   /**
    * Stage 11 audit fix (Issue 16): keys of dashboard sections the
    * operator has collapsed. Stored as ``string[]`` rather than
@@ -79,6 +88,7 @@ interface UiStore extends UiPreferences {
   setAccent: (accent: AccentName) => void;
   setNav: (nav: NavLayout) => void;
   setRulesBuilder: (style: RulesBuilderStyle) => void;
+  setDensity: (density: Density) => void;
   setMany: (patch: Partial<UiPreferences>) => void;
   /** Toggle a dashboard section's collapsed/expanded state. */
   toggleDashboardSection: (key: string) => void;
@@ -101,6 +111,7 @@ const DEFAULTS: UiPreferences = {
   accent: "indigo",
   nav: "sidebar",
   rulesBuilder: "form",
+  density: "comfortable",
   dashboardHidden: [],
   // Stage 13: default to the canonical order. The persist
   // migrate callback below also sets this when an existing
@@ -109,6 +120,17 @@ const DEFAULTS: UiPreferences = {
   dashboardOrder: [...DASHBOARD_CARD_KEYS],
   dashboardDisabled: [],
 };
+
+/**
+ * v1.9 UI/UX Sprint 2 (5b): apply the density preference to the
+ * document root as a data attribute. CSS reads ``[data-density=...]``
+ * to flip the ``--row-h`` token between 40px (comfortable) and the
+ * existing 32px ``--row-h-dense`` (compact).
+ */
+function applyDensity(density: Density): void {
+  if (typeof document === "undefined") return;
+  document.documentElement.setAttribute("data-density", density);
+}
 
 export const useUiStore = create<UiStore>()(
   persist(
@@ -126,10 +148,15 @@ export const useUiStore = create<UiStore>()(
       },
       setNav: (nav) => set({ nav }),
       setRulesBuilder: (rulesBuilder) => set({ rulesBuilder }),
+      setDensity: (density) => {
+        applyDensity(density);
+        set({ density });
+      },
       setMany: (patch) => {
         const next = { ...get(), ...patch };
         applyTheme(next.theme);
         applyAccent(next.accent, next.theme);
+        applyDensity(next.density);
         set(patch);
       },
       toggleDashboardSection: (key) => {
@@ -241,6 +268,7 @@ export const useUiStore = create<UiStore>()(
         if (!state) return;
         applyTheme(state.theme);
         applyAccent(state.accent, state.theme);
+        applyDensity(state.density ?? "comfortable");
       },
     },
   ),
@@ -248,7 +276,8 @@ export const useUiStore = create<UiStore>()(
 
 /** Initialize CSS variables on app boot from the persisted state. */
 export function bootstrapUi(): void {
-  const { theme, accent } = useUiStore.getState();
+  const { theme, accent, density } = useUiStore.getState();
   applyTheme(theme);
   applyAccent(accent, theme);
+  applyDensity(density);
 }
