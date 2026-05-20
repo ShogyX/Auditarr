@@ -7,7 +7,7 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
-__version__ = "1.9.0"
+__version__ = "1.9.0-updater-e2e"
 
 
 def _git(args: list[str], *, cwd: Path) -> str | None:
