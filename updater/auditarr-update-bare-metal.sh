@@ -345,10 +345,17 @@ apply_update() {
     fi
 
     # ── Hand off to installer ────────────────────────────────────
+    # ``AUDITARR_FROM_UPDATER=1`` tells install-bare-metal.sh that
+    # we're the in-UI Apply path so it skips ``systemctl restart
+    # auditarr-update-watcher`` — that restart would kill THIS
+    # process mid-apply and leave the install half-done. The
+    # installer still daemon-reloads, so any unit-file changes get
+    # picked up the next time the watcher spawns.
     write_status "$apply_id" "running" "Running install-bare-metal.sh --auto"
     chmod +x "$extract_dir/install-bare-metal.sh"
     local installer_rc=0
     if ! timeout "$INSTALLER_TIMEOUT" \
+            env AUDITARR_FROM_UPDATER=1 \
             bash "$extract_dir/install-bare-metal.sh" --auto >>"$APPLY_LOG" 2>&1; then
         installer_rc=$?
         rollback_and_fail "$apply_id" \

@@ -1255,16 +1255,21 @@ ExecStart=$APP_HOME/updater/auditarr-update-bare-metal.sh
 Restart=on-failure
 RestartSec=10
 
-# Hardening — watcher only legitimately writes under STATE_DIR,
-# APP_HOME, and (briefly) the unit files it manages.
+# Hardening — the watcher runs as User=root and re-execs
+# ``install-bare-metal.sh --auto`` against a freshly extracted
+# tarball on every apply. The installer needs an essentially-normal
+# root view of the filesystem: apt + dpkg state, /etc/auditarr,
+# /etc/systemd/system, /var/lib/postgresql, /root/.npm (npm's cache
+# during the frontend build), …. Mounting things read-only via
+# ProtectSystem= / ProtectHome= fights that workload and fails
+# at different paths each time. Keep the kernel + privilege
+# protections (those don't conflict with normal installer writes)
+# and let the script have its usual root view of the filesystem.
 NoNewPrivileges=yes
-ProtectSystem=full
-ProtectHome=yes
 PrivateTmp=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
-ReadWritePaths=$APP_STATE_DIR $APP_HOME
 LockPersonality=yes
 RestrictSUIDSGID=yes
 
@@ -1285,8 +1290,19 @@ fi
 
 systemctl daemon-reload
 systemctl enable auditarr-update-watcher.service >/dev/null
-systemctl restart auditarr-update-watcher.service
-ok "Installed and started auditarr-update-watcher.service"
+# When we're being run BY the watcher (in-UI Apply path), restarting
+# the watcher unit would kill our own parent process and abort the
+# apply mid-flight. The watcher sets ``AUDITARR_FROM_UPDATER=1``
+# before exec'ing this script for exactly this reason — skip the
+# restart in that case. systemd's daemon-reload above is enough to
+# pick up unit-file changes; the watcher will pick up any new
+# behaviour the next time it spawns.
+if [[ "${AUDITARR_FROM_UPDATER:-0}" == "1" ]]; then
+    ok "Reused running auditarr-update-watcher.service (in-UI Apply)"
+else
+    systemctl restart auditarr-update-watcher.service
+    ok "Installed and started auditarr-update-watcher.service"
+fi
 note "Auto-updates pull the latest commit on main from"
 note "  $(grep -oE 'https://[^ ]+' "$APP_CONFIG_DIR/auditarr.env" | grep commits/main | head -1)"
 note "Edit AUDITARR_UPDATE_FEED_URL in $APP_CONFIG_DIR/auditarr.env to repoint."
