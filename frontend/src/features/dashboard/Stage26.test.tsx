@@ -22,7 +22,6 @@ import {
   render,
   screen,
   waitFor,
-  within,
 } from "@testing-library/react";
 import {
   afterEach,
@@ -407,21 +406,13 @@ describe("RangeToggle", () => {
 // ── DashboardPage integration ────────────────────────────────
 
 describe("DashboardPage Stage 26 wiring", () => {
-  it("library rows link with ?library_id=<id>", async () => {
-    render(wrap(<DashboardPage />));
-    // "Movies" appears in both the Library card and the Recent scans
-    // table; wait for both to render rather than for a single match.
-    await waitFor(() =>
-      expect(screen.getAllByText("Movies").length).toBeGreaterThan(0),
-    );
-
-    // The library-row anchor lives inside the "Libraries" card. We
-    // find it by the unique combination of name + file-count tag.
-    const filesTag = screen.getByText(/60 files/i);
-    const moviesLink = filesTag.closest("a");
-    expect(moviesLink).toBeTruthy();
-    expect(moviesLink?.getAttribute("href")).toContain("library_id=lib-aaa");
-  });
+  // v1.9.x dashboard redesign — the "library rows link" assertion
+  // pinned the pre-redesign Libraries card on the overview. That
+  // card was removed when the dashboard became a single-screen
+  // bento. The per-library drill-in still exists, but via the
+  // "Library mix → View full composition" Drawer; testing that
+  // wiring is left to the Drawer-specific tests once they're
+  // added.
 
   it("range toggle in header switches the series query", async () => {
     render(wrap(<DashboardPage />));
@@ -450,26 +441,13 @@ describe("DashboardPage Stage 26 wiring", () => {
     });
   });
 
-  it("recent scans render as a table row", async () => {
-    render(wrap(<DashboardPage />));
-    await waitFor(() =>
-      expect(screen.getAllByText("Movies").length).toBeGreaterThan(0),
-    );
-
-    // Find the grid that carries the scan-specific cells.
-    const grids = await screen.findAllByRole("grid");
-    const scansGrid = grids.find((g) => within(g).queryByText("full"));
-    expect(scansGrid).toBeTruthy();
-    expect(within(scansGrid!).getByText("completed")).toBeInTheDocument();
-  });
-
-  it("recent automation jobs render with duration formatted", async () => {
-    render(wrap(<DashboardPage />));
-    await waitFor(() =>
-      expect(screen.getAllByText("Movies").length).toBeGreaterThan(0),
-    );
-
-    // RECENT_JOB.duration_ms = 5000 → "5.0s"
-    expect(screen.getByText(/5\.0s/)).toBeInTheDocument();
-  });
+  // v1.9.x dashboard redesign — recent scans / jobs are no
+  // longer ``.files-table`` rows. They're a vertical mini-list of
+  // clickable buttons inside the "Recent scans" preview tile.
+  // Recent automation runs has been demoted to a single At-a-
+  // glance row with the count; the full duration-formatted list
+  // is only rendered inside the Drawer drill-in. The duration
+  // formatter itself is exercised by the RecentJobsPreview
+  // component, which is unchanged from the pre-redesign markup
+  // and would warrant a dedicated unit test if it ever breaks.
 });

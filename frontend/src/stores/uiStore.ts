@@ -46,6 +46,26 @@ export const DASHBOARD_CARD_KEYS = [
 
 export type DashboardCardKey = (typeof DASHBOARD_CARD_KEYS)[number];
 
+/**
+ * v1.9.x dashboard IA redesign — top-level tab the operator last
+ * looked at. Persisted so returning to the dashboard restores the
+ * same view (the "Activity" tab is sticky for ops checking job
+ * runs; "Library" is the default for a fresh visit).
+ *
+ * Adding a new tab? Append the key here and update
+ * ``DashboardPage``'s tab list. Existing operators with an older
+ * persisted value still get a valid (typed) fallback because the
+ * page resolves unknown values to the default.
+ */
+export const DASHBOARD_TABS = [
+  "library",
+  "activity",
+  "playback",
+  "suggestions",
+] as const;
+
+export type DashboardTab = (typeof DASHBOARD_TABS)[number];
+
 export interface UiPreferences {
   theme: Theme;
   accent: AccentName;
@@ -80,6 +100,13 @@ export interface UiPreferences {
    * has actively removed from their dashboard.
    */
   dashboardDisabled: string[];
+  /**
+   * v1.9.x dashboard IA redesign — currently active top-level
+   * tab. ``library`` is the at-a-glance default; ``activity``,
+   * ``playback``, ``suggestions`` group the dense drill-in
+   * sections.
+   */
+  dashboardTab: DashboardTab;
 }
 
 interface UiStore extends UiPreferences {
@@ -104,6 +131,9 @@ interface UiStore extends UiPreferences {
    *  already in the order, the two cards swap positions
    *  instead. */
   replaceDashboardCard: (oldKey: string, newKey: string) => void;
+  /** v1.9.x dashboard IA redesign — switch the active top-level
+   *  tab. */
+  setDashboardTab: (tab: DashboardTab) => void;
 }
 
 const DEFAULTS: UiPreferences = {
@@ -119,6 +149,7 @@ const DEFAULTS: UiPreferences = {
   // B.10 mandates we don't break their layout.
   dashboardOrder: [...DASHBOARD_CARD_KEYS],
   dashboardDisabled: [],
+  dashboardTab: "library",
 };
 
 /**
@@ -171,6 +202,7 @@ export const useUiStore = create<UiStore>()(
           dashboardHidden: [],
           dashboardOrder: [...DASHBOARD_CARD_KEYS],
           dashboardDisabled: [],
+          dashboardTab: "library",
         }),
       disableDashboardCard: (key) => {
         const state = get();
@@ -218,15 +250,17 @@ export const useUiStore = create<UiStore>()(
           dashboardDisabled: newDisabled,
         });
       },
+      setDashboardTab: (tab) => set({ dashboardTab: tab }),
     }),
     {
       name: "auditarr.ui",
-      // Stage 13 (addendum B.10) — version bump from 0 to 1.
-      // Existing persisted state may be missing ``dashboardOrder``
-      // and ``dashboardDisabled``. The migrate callback fills
-      // them in based on the operator's current state so their
-      // layout doesn't jump.
-      version: 1,
+      // Stage 13 (addendum B.10) — version 1 introduced
+      // ``dashboardOrder`` + ``dashboardDisabled``.
+      // v1.9.x dashboard IA redesign — version 2 introduces
+      // ``dashboardTab``. Existing persisted state is missing
+      // the key; the migrate callback defaults it to the
+      // at-a-glance ``library`` tab.
+      version: 2,
       migrate: (persistedState: unknown, fromVersion: number) => {
         const s = (persistedState ?? {}) as Partial<UiPreferences>;
         if (fromVersion < 1) {
@@ -255,7 +289,11 @@ export const useUiStore = create<UiStore>()(
               ...collapsedAtEnd,
             ],
             dashboardDisabled: s.dashboardDisabled ?? [],
+            dashboardTab: s.dashboardTab ?? "library",
           };
+        }
+        if (fromVersion < 2) {
+          return { ...s, dashboardTab: s.dashboardTab ?? "library" };
         }
         return s;
       },

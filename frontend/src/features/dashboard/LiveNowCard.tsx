@@ -63,7 +63,13 @@ function fmtElapsed(startedIso: string): string {
   return `${hrs}h ${mins % 60}m ago`;
 }
 
-export function LiveNowCard() {
+export function LiveNowCard({
+  forceVisible = false,
+}: {
+  /** v1.9.x dashboard redesign — bypass the per-card ``disabled``
+   *  preference when rendered inside the Drawer drill-in. */
+  forceVisible?: boolean;
+} = {}) {
   const live = useLivePlaybacks();
 
   // Stage 11 audit pattern: respect the operator's per-section
@@ -83,7 +89,7 @@ export function LiveNowCard() {
 
   // Early-return AFTER all hooks (react-hooks/rules-of-hooks
   // requires the hook count to be stable across renders).
-  if (disabled) return null;
+  if (disabled && !forceVisible) return null;
 
   return (
     <Card>

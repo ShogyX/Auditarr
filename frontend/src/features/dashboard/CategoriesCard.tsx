@@ -52,7 +52,16 @@ import { fmtBytes, fmtNum } from "@/lib/format";
 import { cn } from "@/lib/cn";
 import { useUiStore } from "@/stores/uiStore";
 
-export function CategoriesCard() {
+export function CategoriesCard({
+  forceVisible = false,
+}: {
+  /** v1.9.x dashboard redesign — when ``true``, ignore the
+   *  ``dashboardDisabled`` per-card preference. The redesigned
+   *  overview opens this card inside a Drawer, so a stale
+   *  pre-redesign "disabled" setting must not silently render an
+   *  empty drill-in. */
+  forceVisible?: boolean;
+} = {}) {
   const comp = useDashboardComposition(null);
 
   const hidden = useUiStore((s) =>
@@ -64,7 +73,7 @@ export function CategoriesCard() {
 
   // Early-return AFTER all hooks (react-hooks/rules-of-hooks
   // requires the hook count to be stable across renders).
-  if (disabled) return null;
+  if (disabled && !forceVisible) return null;
 
   const data = comp.data;
   const empty =
