@@ -50,11 +50,15 @@ const HEURISTIC_LABEL: Record<string, string> = {
 
 export function SuggestionsCard({
   onReview,
+  forceVisible = false,
 }: {
   /** Callback fired when the user clicks "Review →" on a row. The
       parent owns the modal so the same modal can also be opened from
       other places later if we want. */
   onReview: (suggestion: RuleSuggestion) => void;
+  /** v1.9.x dashboard redesign — bypass the per-card ``disabled``
+   *  preference when rendered inside the Drawer drill-in. */
+  forceVisible?: boolean;
 }) {
   const suggestions = useRuleSuggestions();
   const runAnalyzer = useRunAnalyzer();
@@ -78,7 +82,7 @@ export function SuggestionsCard({
 
   // Early-return AFTER all hooks (react-hooks/rules-of-hooks
   // requires the hook count to be stable across renders).
-  if (disabled) return null;
+  if (disabled && !forceVisible) return null;
 
   return (
     <Card>
