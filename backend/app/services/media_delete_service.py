@@ -69,6 +69,47 @@ class DeleteResult:
     """
 
 
+class MediaDeleteOSError(Exception):
+    """Raised when ``remove_from_disk=True`` and the OS rejects the
+    move-to-trash. The router translates this to 422 so the operator
+    sees the actual filesystem reason (EROFS / EACCES / …) instead of
+    a generic 500.
+
+    Common causes:
+      * The media root is a read-only mount (NAS, SMB share).
+      * The systemd unit's ProtectSystem / ReadWritePaths doesn't list
+        the mount root, so the kernel returns EROFS even on a
+        writable filesystem.
+      * The auditarr user doesn't own the file or its parent
+        directory and so cannot unlink it.
+
+    Suggest in the message that the operator either fix the
+    underlying permission or re-issue the delete with
+    ``remove_from_disk=false`` (drops only the index row).
+    """
+
+    def __init__(self, *, media_id: str, path: str, os_error: OSError) -> None:
+        self.media_id = media_id
+        self.path = path
+        self.os_error = os_error
+        self.errno = getattr(os_error, "errno", None)
+        super().__init__(self._detail())
+
+    def _detail(self) -> str:
+        from errno import errorcode
+
+        code = errorcode.get(self.errno) if self.errno is not None else None
+        code_str = f" ({code})" if code else ""
+        return (
+            f"Could not remove {self.path!r} from disk{code_str}: "
+            f"{self.os_error.strerror or self.os_error!s}. Either fix the "
+            "filesystem permission (the media's parent directory must be "
+            "writable by the auditarr user, and its mount root must appear "
+            "in the API service's ReadWritePaths), or retry the delete "
+            "with remove_from_disk=false to drop only the index row."
+        )
+
+
 class MediaDeleteService:
     """Operator-initiated single + bulk file deletion."""
 
@@ -199,16 +240,27 @@ class MediaDeleteService:
                         actor_id=actor_id,
                     )
                 except OSError as exc:
-                    # Filesystem-level failure (permission denied,
-                    # cross-device link, target exists). Don't
-                    # remove the row — the operator should see the
-                    # file is still there and retry.
+                    # Filesystem-level failure: read-only mount
+                    # (EROFS — common with NAS / SMB media stores
+                    # *or* a systemd ProtectSystem= unit that didn't
+                    # list the mount in ReadWritePaths), permission
+                    # denied (the auditarr user doesn't own the file
+                    # or its parent dir), or a cross-device move that
+                    # fell back to copy+unlink and the unlink failed.
+                    # The row stays — the operator should fix the
+                    # permission and retry, or pass remove_from_disk=
+                    # false to drop only the index row.
                     log.error(
                         "media.operator_delete.move_failed",
                         media_file_id=record.id,
                         error=str(exc),
+                        errno=getattr(exc, "errno", None),
                     )
-                    raise
+                    raise MediaDeleteOSError(
+                        media_id=record.id,
+                        path=record.path,
+                        os_error=exc,
+                    ) from exc
             else:
                 # File already gone from disk. The row remains
                 # ours to remove — that's still useful (an orphan
@@ -258,4 +310,4 @@ class MediaDeleteService:
         )
 
 
-__all__ = ["MediaDeleteService", "DeleteResult"]
+__all__ = ["MediaDeleteService", "DeleteResult", "MediaDeleteOSError"]

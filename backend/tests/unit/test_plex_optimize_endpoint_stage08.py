@@ -6,7 +6,7 @@ Plan §459:
 
 Addendum B.6:
     The supported endpoint is
-    ``/library/metadata/{ratingKey}/optimize`` with body params
+    ``/library/optimize?itemKey=/library/metadata/{ratingKey}`` with body params
     ``targetTagID`` (1=Original, 2=Mobile, 3=TV) and
     ``videoQuality`` / ``videoResolution``. Smart playlists at
     ``/playlists/all?playlistType=video&smart=1``. The
@@ -148,7 +148,7 @@ async def test_submit_rejects_when_auto_lookup_cannot_find_path(
     # optimize endpoint, because the lookup failed first.
     paths_called = {r.url.path for r in transport.requests}
     assert "/library/sections" in paths_called
-    assert "/library/metadata/12345/optimize" not in paths_called
+    assert "/library/optimize" not in paths_called
 
 
 @pytest.mark.asyncio
@@ -169,13 +169,13 @@ async def test_submit_rejects_without_provider_profile_id(
 async def test_submit_calls_documented_optimize_endpoint(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Addendum B.6: ``/library/metadata/{ratingKey}/optimize``.
+    """Addendum B.6: ``/library/optimize?itemKey=/library/metadata/{ratingKey}``.
     Pin the URL pattern explicitly so a typo can't redirect to
     a non-documented endpoint."""
     transport = _MockTransport(
         [
             (
-                "/library/metadata/12345/optimize",
+                "/library/optimize",
                 httpx.Response(200, content=b""),
             ),
         ]
@@ -187,12 +187,18 @@ async def test_submit_calls_documented_optimize_endpoint(
 
     assert len(transport.requests) == 1
     req = transport.requests[0]
-    # Plex's optimize endpoint accepts PUT (this is the documented
-    # method per the addendum's reference).
+    # Plex's optimize endpoint is PUT /library/optimize with the
+    # source identified by ``itemKey`` and the target named by
+    # ``targetTagID``. The pre-PR shape
+    # ``PUT /library/metadata/{ratingKey}/optimize`` returned 404
+    # on every Plex release.
     assert req.method == "PUT"
-    assert req.url.path == "/library/metadata/12345/optimize"
-    # Body params land as query string.
+    assert req.url.path == "/library/optimize"
+    assert req.url.params["itemKey"] == "/library/metadata/12345"
     assert req.url.params["targetTagID"] == "2"
+    # async=1 matches Plex's web client default — tells PMS to queue
+    # rather than block on the request.
+    assert req.url.params["async"] == "1"
     # X-Plex-Token header (auth).
     assert "X-Plex-Token" in req.headers
 
@@ -206,7 +212,7 @@ async def test_submit_forwards_video_quality_and_resolution(
     transport = _MockTransport(
         [
             (
-                "/library/metadata/12345/optimize",
+                "/library/optimize",
                 httpx.Response(200, content=b""),
             ),
         ]
@@ -237,7 +243,7 @@ async def test_submit_returns_synthetic_job_id(
     transport = _MockTransport(
         [
             (
-                "/library/metadata/12345/optimize",
+                "/library/optimize",
                 httpx.Response(200, content=b""),
             ),
         ]
@@ -254,7 +260,7 @@ async def test_submit_handles_4xx_5xx_as_error(
     transport = _MockTransport(
         [
             (
-                "/library/metadata/12345/optimize",
+                "/library/optimize",
                 httpx.Response(401, content=b"unauthorized"),
             ),
         ]
@@ -275,7 +281,7 @@ async def test_submit_returns_rejected_for_403(
     transport = _MockTransport(
         [
             (
-                "/library/metadata/12345/optimize",
+                "/library/optimize",
                 httpx.Response(403, content=b"forbidden"),
             ),
         ]
@@ -297,7 +303,7 @@ async def test_submit_returns_rejected_for_404(
     transport = _MockTransport(
         [
             (
-                "/library/metadata/12345/optimize",
+                "/library/optimize",
                 httpx.Response(404, content=b"not found"),
             ),
         ]
@@ -358,7 +364,7 @@ async def test_submit_auto_resolves_ratingKey_when_not_supplied(
                 ),
             ),
             (
-                "/library/metadata/99999/optimize",
+                "/library/optimize",
                 httpx.Response(200, content=b""),
             ),
         ]
@@ -380,7 +386,7 @@ async def test_submit_auto_resolves_ratingKey_when_not_supplied(
     paths = [r.url.path for r in transport.requests]
     assert "/library/sections" in paths
     assert "/library/sections/1/all" in paths
-    assert "/library/metadata/99999/optimize" in paths
+    assert "/library/optimize" in paths
 
 
 @pytest.mark.asyncio
@@ -430,7 +436,7 @@ async def test_submit_auto_lookup_applies_path_mappings_inverse(
                 ),
             ),
             (
-                "/library/metadata/88888/optimize",
+                "/library/optimize",
                 httpx.Response(200, content=b""),
             ),
         ]
@@ -517,7 +523,7 @@ async def test_submit_explicit_ratingKey_bypasses_auto_lookup(
     transport = _MockTransport(
         [
             (
-                "/library/metadata/12345/optimize",
+                "/library/optimize",
                 httpx.Response(200, content=b""),
             ),
         ]
@@ -528,7 +534,7 @@ async def test_submit_explicit_ratingKey_bypasses_auto_lookup(
     assert result.upstream_job_id == "plex:12345:2"
     paths = {r.url.path for r in transport.requests}
     assert "/library/sections" not in paths
-    assert "/library/metadata/12345/optimize" in paths
+    assert "/library/optimize" in paths
 
 
 @pytest.mark.asyncio
@@ -605,7 +611,7 @@ async def test_submit_auto_lookup_walks_multiple_sections(
                 ),
             ),
             (
-                "/library/metadata/77777/optimize",
+                "/library/optimize",
                 httpx.Response(200, content=b""),
             ),
         ]

@@ -35,6 +35,11 @@ import httpx
 
 from app.core.http import async_client
 
+from app.integrations.path_mapping import (
+    PATH_MAPPINGS_SCHEMA_FRAGMENT,
+    parse_mappings,
+    remap_path_inverse,
+)
 from app.integrations.types import (
     DiscoveredLibrary,
     HealthReport,
@@ -89,6 +94,7 @@ class TdarrProvider(IntegrationProvider):
                 "minimum": 1,
                 "maximum": 120,
             },
+            "path_mappings": PATH_MAPPINGS_SCHEMA_FRAGMENT,
         },
     }
     # Token is optional — empty string is allowed for builds without auth.
@@ -199,25 +205,49 @@ class TdarrProvider(IntegrationProvider):
         config: IntegrationConfig,
         job_spec: TranscodeJobSpec,
     ) -> JobSubmitResult:
-        """Queue a file in Tdarr referencing a Tdarr-side plugin.
+        """Queue a file in Tdarr for transcoding.
 
-        Plan §437. The job spec's ``metadata.provider_profile_id``
-        carries the Tdarr plugin id the operator picked in the
-        Auditarr profile editor (e.g.
-        ``"Tdarr_Plugin_henk_h265"``). When missing, we fail with
-        a clear error pointing the operator to pick one — we don't
-        guess a plugin because Tdarr's plugin set is operator-
-        specific.
-
-        The Tdarr endpoint is ``POST /api/v2/cruddb`` against
-        ``FileJSONDB`` with ``mode=insert``. The Tdarr v2 schema
-        destructures ``{collection, docID, obj}`` from ``data`` —
-        pre-v2 builds also accepted a ``docs[]`` array, but v2 rejects
-        that shape outright with ``DB insert: obj is not an object:
-        undefined`` and the file is never enqueued. We send the v2
-        shape; the ``docID`` is the Auditarr item id so the row is
-        idempotent across retries (Tdarr's ``cruddb`` insert reuses
-        an existing docID rather than duplicating it).
+        Tdarr v2's transcode queue is populated from rows in the
+        ``FileJSONDB`` collection where ``TranscodeDecisionMaker ==
+        "Transcode"``. Rows are normally created by Tdarr's own
+        library scanner (every library configured in Tdarr enumerates
+        its folder, ffprobes each file, and creates the row). Tdarr's
+        UI then renders the "Transcode Queue" tab as
+        ``FileJSONDB.filter(TranscodeDecisionMaker == "Transcode")``.
+        Workers pull from that queue, run the plugin / flow named in
+        ``transcodeChosenPlugin``, and update the row when done.
+        Critically: Tdarr DOES NOT process arbitrary inserts — only
+        rows the scanner created (with ffProbe data + DB pointing at
+        the library) get picked up.
+        Pre-PR shape sent ``mode=insert`` with the Auditarr UUID as
+        ``docID`` and only five fields populated (``file``, ``DB``,
+        ``transcodeChosenPlugin``, ``auditarr_item_id``,
+        ``auditarr_transcode_scope``). Tdarr accepted the HTTP call
+        and stored the row, but with no ffProbeData and no library
+        backref the workers ignored it forever. Auditarr's status
+        showed "routed", the operator opened Tdarr's UI, and the
+        Transcode Queue was empty — that's exactly the symptom this
+        PR fixes.
+        The correct shape: ``mode=update``, ``docID=<tdarr-path>``
+        (file path *as Tdarr sees it* — apply path_mappings inverse
+        so the operator can host Auditarr and Tdarr on different
+        mount roots), and ``obj`` flips ``TranscodeDecisionMaker``
+        to ``"Transcode"`` + sets ``transcodeChosenPlugin`` to the
+        operator-picked plugin/flow. The pre-existing scanner row
+        keeps its ffProbeData, library backref, codec metadata, etc.,
+        so Tdarr's workers can do real work.
+        The upstream_job_id we return is the Tdarr-side path, which
+        is also FileJSONDB's primary key — that lets the polling
+        code look the row up directly to read transcodeStage /
+        transcodePercent.
+        Failure modes surfaced as ``rejected`` (don't retry):
+        * No ``provider_profile_id`` on the job spec — operator must
+          pick a Tdarr plugin in the Auditarr profile.
+        * File not in FileJSONDB even after path mapping — usually
+          means Tdarr's library either doesn't cover the file's
+          directory at all, or it's there but ``processLibrary`` is
+          off so the scan hasn't run. Surface a hint pointing the
+          operator at the right library setting.
         """
         provider_profile_id = job_spec.metadata.get("provider_profile_id")
         if not provider_profile_id or not isinstance(provider_profile_id, str):
@@ -230,105 +260,99 @@ class TdarrProvider(IntegrationProvider):
                 ),
             )
 
-        # Tdarr v2 wants {docID, obj}; pre-v2 wanted {docs: [obj]}.
-        # We send the v2 shape and let the response-parsing branch
-        # tolerate either return envelope below.
-        obj = {
-            # Tdarr's file row carries the absolute path on the node's
-            # view of the filesystem.
-            "file": job_spec.input_path,
-            # Reference the operator-picked plugin / flow.
-            "DB": "FileJSONDB",
-            "transcodeChosenPlugin": provider_profile_id,
-            # Auditarr correlation metadata — Tdarr ignores unknown keys.
-            "auditarr_item_id": job_spec.item_id,
-            "auditarr_transcode_scope": job_spec.transcode_scope,
-        }
+        # Translate Auditarr's view of the path → Tdarr's view via
+        # ``path_mappings``. Identity (no rules / no match) is the
+        # common case for hosts where both apps see the file at the
+        # same path. ``remap_path_inverse`` is the Auditarr → provider
+        # direction, matching what the Plex provider uses for the
+        # same purpose.
+        mappings = parse_mappings(config.options.get("path_mappings"))
+        tdarr_path = remap_path_inverse(job_spec.input_path, mappings)
+
         try:
             async with self._client(config) as client:
-                response = await client.post(
+                # Confirm the row exists on Tdarr's side. ``getById``
+                # against ``FileJSONDB`` uses the file path as the
+                # primary key. A missing row is the user-actionable
+                # case the docstring describes.
+                lookup_resp = await client.post(
                     "/api/v2/cruddb",
                     json={
                         "data": {
                             "collection": "FileJSONDB",
-                            "mode": "insert",
-                            "docID": job_spec.item_id,
-                            "obj": obj,
+                            "mode": "getById",
+                            "docID": tdarr_path,
                         }
                     },
                 )
-                response.raise_for_status()
-                # Tdarr v2 returns 200 with an empty body on a
-                # successful insert (and ALSO returns 200 with empty
-                # body when SQLite throws UNIQUE constraint failed —
-                # Tdarr swallows the error and reports success at the
-                # HTTP layer). In both cases the file row is in
-                # FileJSONDB, so we treat empty body as accepted and
-                # let the docID we asked Tdarr to assign double as
-                # the upstream id. We try to parse JSON for the cases
-                # where Tdarr DOES echo the row back, but tolerate an
-                # un-parseable body rather than erroring out.
-                body_bytes = response.content or b""
-                if body_bytes.strip():
-                    try:
-                        payload: Any = response.json()
-                    except ValueError:
-                        payload = None
-                else:
-                    payload = None
+                lookup_resp.raise_for_status()
+                try:
+                    existing = lookup_resp.json()
+                except ValueError:
+                    existing = None
+                if not isinstance(existing, dict) or not existing.get("_id"):
+                    return JobSubmitResult(
+                        status="rejected",
+                        detail=(
+                            f"Tdarr has no FileJSONDB row for "
+                            f"{tdarr_path!r}. Tdarr only processes "
+                            "files its own library scanner has "
+                            "indexed — ensure Tdarr has a library "
+                            "covering this file's directory with "
+                            "``processLibrary`` turned on, run a "
+                            "scan, then retry. If Tdarr sees the "
+                            "file at a different path than Auditarr "
+                            "does, set path_mappings on this "
+                            "integration."
+                        ),
+                    )
+
+                # Flip the existing row into the transcode queue.
+                # The update shape: docID = file path (FileJSONDB
+                # primary key), obj = the fields we're changing.
+                # Tdarr v2's cruddb accepts ``mode=update`` and merges
+                # ``obj`` into the existing document; fields we don't
+                # touch are preserved.
+                update_resp = await client.post(
+                    "/api/v2/cruddb",
+                    json={
+                        "data": {
+                            "collection": "FileJSONDB",
+                            "mode": "update",
+                            "docID": tdarr_path,
+                            "obj": {
+                                "TranscodeDecisionMaker": "Transcode",
+                                "transcodeChosenPlugin": provider_profile_id,
+                                # Bump the file to the front of the
+                                # queue — operators expect immediate
+                                # action when they click Optimize.
+                                "bumped": True,
+                                "holdUntil": 0,
+                                # Auditarr correlation — Tdarr ignores
+                                # unknown keys but the operator can
+                                # see them in Tdarr's "View row" UI.
+                                "auditarr_item_id": job_spec.item_id,
+                                "auditarr_transcode_scope": (
+                                    job_spec.transcode_scope
+                                ),
+                            },
+                        }
+                    },
+                )
+                update_resp.raise_for_status()
         except httpx.HTTPError as exc:
             return JobSubmitResult(
                 status="error",
                 detail=f"Tdarr HTTP error: {exc!s}",
             )
 
-        # Tdarr v2's insert response is either the inserted doc as an
-        # object, or wrapped as ``{docs:[doc]}`` / a single-element
-        # list on older builds. Tolerate all three.
-        doc: dict[str, Any] | None = None
-        if isinstance(payload, list) and payload:
-            first = payload[0]
-            if isinstance(first, dict):
-                doc = first
-        elif isinstance(payload, dict):
-            if isinstance(payload.get("docs"), list) and payload["docs"]:
-                first = payload["docs"][0]
-                if isinstance(first, dict):
-                    doc = first
-            else:
-                doc = payload
-
-        upstream_id = (
-            str(doc.get("_id") or doc.get("id") or "")
-            if doc is not None
-            else ""
-        )
-        # v2's success response on insert is ``{"newId": "<docID>"}``;
-        # accept it as the upstream id when the doc shape didn't yield
-        # one. Pre-v2 builds returned the doc itself with an ``_id``.
-        if not upstream_id and isinstance(payload, dict):
-            new_id = payload.get("newId")
-            if isinstance(new_id, str) and new_id:
-                upstream_id = new_id
-        # Final fallback: we sent docID = item_id, so when Tdarr
-        # accepted the call but returned no body shape we recognise,
-        # use the docID we asked it to assign. This keeps the worker
-        # from looping forever on a healthy install.
-        if not upstream_id:
-            upstream_id = job_spec.item_id
-        if not upstream_id:
-            return JobSubmitResult(
-                status="error",
-                detail=(
-                    "Tdarr accepted the request but did not return a "
-                    "job id; cannot correlate completion. Body: "
-                    f"{payload!r}"
-                ),
-            )
+        # The Tdarr-side path doubles as the upstream job id — it's
+        # FileJSONDB's primary key, stable for the file's lifetime,
+        # and what ``get_transcode_job_status`` queries.
         return JobSubmitResult(
             status="accepted",
-            upstream_job_id=upstream_id,
-            detail=f"queued in Tdarr as {upstream_id}",
+            upstream_job_id=tdarr_path,
+            detail=f"queued in Tdarr (file marked Transcode, plugin={provider_profile_id})",
         )
 
     async def list_transcode_profiles(
@@ -453,12 +477,16 @@ class TdarrProvider(IntegrationProvider):
     ) -> TranscodeJobStatus:
         """Poll Tdarr for one file's current transcode state.
 
-        Plan §444. Tdarr exposes per-file state via
-        ``FileJSONDB.<id>.transcodeStage``. We map Tdarr's strings
-        to Auditarr's status enum via ``_TDARR_STATE_TO_AUDITARR``;
-        unknown values flow through as ``"unknown"`` so the
-        worker keeps polling rather than committing to a wrong
-        terminal state.
+        The ``upstream_job_id`` is the file path (FileJSONDB primary
+        key) that ``submit_transcode_job`` returned. We GET the row
+        and inspect ``transcodeStage`` + ``TranscodeDecisionMaker``
+        — Tdarr's worker clears ``TranscodeDecisionMaker`` to
+        ``"Not required"`` (or similar) once the plugin runs to
+        completion, and stamps ``transcodeStage`` with the outcome
+        string. Map those to Auditarr's status enum via
+        ``_TDARR_STATE_TO_AUDITARR``; unknown values flow through
+        as ``"unknown"`` so the worker keeps polling rather than
+        committing to a wrong terminal state.
         """
         try:
             async with self._client(config) as client:

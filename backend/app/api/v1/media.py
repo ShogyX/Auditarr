@@ -18,7 +18,7 @@ from app.schemas.media import (
 )
 from app.schemas.rules import RuleEvaluationRead
 from app.services.media import Scanner, get_ffprobe_service
-from app.services.media_delete_service import MediaDeleteService
+from app.services.media_delete_service import MediaDeleteOSError, MediaDeleteService
 from app.services.repositories import (
     MediaFilter,
     MediaRepository,
@@ -988,6 +988,19 @@ async def delete_media(
         )
     except LookupError as exc:
         raise NotFoundError(f"Media file {media_id!r} not found") from exc
+    except MediaDeleteOSError as exc:
+        # Filesystem rejected the move-to-trash (read-only mount,
+        # missing ReadWritePaths entry, ownership mismatch). Surface
+        # as 422 with the actionable detail so the operator sees the
+        # underlying errno + hint, rather than the generic 500.
+        raise ValidationError(
+            str(exc),
+            details={
+                "media_id": exc.media_id,
+                "path": exc.path,
+                "errno": exc.errno,
+            },
+        ) from exc
     await session.commit()
     return DeleteResultRead(
         media_id=result.media_id,
@@ -1026,12 +1039,28 @@ async def bulk_delete_media(
     service = MediaDeleteService(
         session=session, settings=settings, event_bus=bus
     )
-    results = await service.bulk_delete(
-        body.ids,
-        actor_id=user.id,
-        remove_from_disk=body.remove_from_disk,
-        reason=body.reason,
-    )
+    try:
+        results = await service.bulk_delete(
+            body.ids,
+            actor_id=user.id,
+            remove_from_disk=body.remove_from_disk,
+            reason=body.reason,
+        )
+    except MediaDeleteOSError as exc:
+        # Same translation as the single-file path: 422 with the
+        # specific file + errno that tripped the filesystem failure.
+        # bulk_delete fails-fast on the first OSError so the
+        # response identifies exactly which file blocked the
+        # operation — the operator can then either fix that file's
+        # permission and retry, or shrink the selection.
+        raise ValidationError(
+            str(exc),
+            details={
+                "media_id": exc.media_id,
+                "path": exc.path,
+                "errno": exc.errno,
+            },
+        ) from exc
     await session.commit()
     deleted_ids = {r.media_id for r in results}
     not_found = [mid for mid in body.ids if mid not in deleted_ids]

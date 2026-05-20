@@ -145,129 +145,150 @@ async def test_submit_rejects_when_provider_profile_id_is_empty(
     assert result.status == "rejected"
 
 
+def _cruddb_handler_for(
+    getById_response: dict | None,
+    *,
+    update_status: int = 200,
+) -> Any:
+    """Builds a handler that distinguishes the two cruddb calls the
+    new submit_transcode_job makes: getById (existence probe) and
+    update (mark as Transcode). Tests pass ``getById_response=None``
+    for the row-missing case (Tdarr hasn't scanned the file yet)."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        try:
+            body = json.loads(request.content)
+        except ValueError:
+            return httpx.Response(400, content=b"bad body")
+        mode = body.get("data", {}).get("mode")
+        if mode == "getById":
+            if getById_response is None:
+                return httpx.Response(200, content=b"{}")
+            return httpx.Response(
+                200, content=json.dumps(getById_response).encode()
+            )
+        if mode == "update":
+            return httpx.Response(update_status, content=b"")
+        return httpx.Response(400, content=b"unexpected mode")
+
+    return handler
+
+
 @pytest.mark.asyncio
-async def test_submit_posts_to_cruddb_filejson(
+async def test_submit_updates_existing_filejsondb_row(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Happy path: provider hits POST /api/v2/cruddb with
-    collection=FileJSONDB and mode=insert, carries the picked
-    plugin id, returns the inserted doc's _id."""
+    """Happy path: provider GETs the existing FileJSONDB row by
+    file path, then UPDATEs it to set TranscodeDecisionMaker=
+    Transcode + the operator-picked plugin. The pre-PR insert
+    shape created an orphan row Tdarr's workers ignored; the
+    update shape flips the existing scanner-populated row into the
+    transcode queue."""
+    tdarr_path = "/media/Movies/example.mkv"
     transport = _MockTransport(
         [
             (
                 "/api/v2/cruddb",
-                httpx.Response(
-                    200,
-                    content=json.dumps(
-                        [{"_id": "tdarr-job-42", "file": "/media/x.mkv"}]
-                    ).encode(),
+                _cruddb_handler_for(
+                    {"_id": tdarr_path, "file": tdarr_path}
                 ),
             ),
         ]
     )
     _install_transport(monkeypatch, transport)
 
-    result = await _provider().submit_transcode_job(
-        _config(),
-        _job_spec(),
-    )
+    result = await _provider().submit_transcode_job(_config(), _job_spec())
     assert result.status == "accepted"
-    assert result.upstream_job_id == "tdarr-job-42"
+    # upstream_job_id is the file path — FileJSONDB's primary key,
+    # what get_transcode_job_status queries to poll status.
+    assert result.upstream_job_id == tdarr_path
 
-    # Verify the request shape.
-    assert len(transport.requests) == 1
-    req = transport.requests[0]
-    assert req.method == "POST"
-    assert req.url.path == "/api/v2/cruddb"
-    body = json.loads(req.content)
-    data = body["data"]
-    assert data["collection"] == "FileJSONDB"
-    assert data["mode"] == "insert"
-    # Tdarr v2 destructures {collection, docID, obj} from data. The
-    # legacy ``docs: [...]`` shape this test pinned previously was
-    # silently rejected by v2 with ``obj is not an object: undefined``
-    # — the file never landed in the queue. Pin the v2 shape so a
-    # future drift back to ``docs`` blows the regression bar.
-    assert "docs" not in data, "v2 rejects docs[]; must send docID+obj"
-    assert data["docID"] == "opt-item-1"
-    obj = data["obj"]
-    assert obj["file"] == "/media/Movies/example.mkv"
+    # Two requests: the existence probe + the queue flip.
+    assert len(transport.requests) == 2
+    probe = json.loads(transport.requests[0].content)["data"]
+    assert probe["collection"] == "FileJSONDB"
+    assert probe["mode"] == "getById"
+    assert probe["docID"] == tdarr_path
+
+    update = json.loads(transport.requests[1].content)["data"]
+    assert update["collection"] == "FileJSONDB"
+    assert update["mode"] == "update"
+    assert update["docID"] == tdarr_path
+    obj = update["obj"]
+    # The fields that actually drive Tdarr's transcode queue.
+    assert obj["TranscodeDecisionMaker"] == "Transcode"
     assert obj["transcodeChosenPlugin"] == "Tdarr_Plugin_henk_h265"
-    # Auditarr correlation metadata is included.
+    # bumped + holdUntil=0 push the file to the front of the queue,
+    # matching operator expectation when they click "Optimize now".
+    assert obj["bumped"] is True
+    assert obj["holdUntil"] == 0
+    # Auditarr correlation metadata is preserved on the row.
     assert obj["auditarr_item_id"] == "opt-item-1"
     assert obj["auditarr_transcode_scope"] == "video_and_audio"
 
 
 @pytest.mark.asyncio
-async def test_submit_handles_v2_newId_response(
+async def test_submit_rejects_when_file_not_in_filejsondb(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Tdarr v2 returns ``{"newId": "<docID>"}`` on a successful
-    insert, not the inserted doc. The provider must recognise that
-    shape and treat the call as accepted with newId as the upstream
-    job id."""
+    """Tdarr only processes files its own library scanner indexed.
+    If the file isn't in FileJSONDB, no amount of update will queue
+    it — surface an actionable rejection so the operator turns on
+    ``processLibrary`` or fixes path_mappings, rather than letting
+    Auditarr show ``routed`` forever."""
+    transport = _MockTransport(
+        [("/api/v2/cruddb", _cruddb_handler_for(None))],
+    )
+    _install_transport(monkeypatch, transport)
+    result = await _provider().submit_transcode_job(_config(), _job_spec())
+    assert result.status == "rejected"
+    assert result.detail is not None
+    detail = result.detail.lower()
+    assert "filejsondb" in detail
+    assert "path_mappings" in detail or "processlibrary" in detail
+
+
+@pytest.mark.asyncio
+async def test_submit_applies_path_mappings_inverse(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When path_mappings is configured, the docID for both the
+    getById probe and the update call is the *Tdarr-side* path —
+    so operators with mismatched mount points (Auditarr sees
+    ``/home/me/media``, Tdarr sees ``/srv/media``) get the right
+    row updated rather than a 404."""
     transport = _MockTransport(
         [
             (
                 "/api/v2/cruddb",
-                httpx.Response(
-                    200,
-                    content=json.dumps({"newId": "opt-item-1"}).encode(),
+                _cruddb_handler_for(
+                    {"_id": "/srv/media/Movies/example.mkv"}
                 ),
             ),
         ]
     )
     _install_transport(monkeypatch, transport)
-    result = await _provider().submit_transcode_job(_config(), _job_spec())
-    assert result.status == "accepted"
-    assert result.upstream_job_id == "opt-item-1"
 
-
-@pytest.mark.asyncio
-async def test_submit_falls_back_to_docID_when_body_is_opaque(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Some Tdarr builds return an empty body or a generic ack on
-    insert. Because we passed the Auditarr item id as ``docID``,
-    we can use it as the upstream id rather than failing the item
-    and looping forever on retries."""
-    transport = _MockTransport(
-        [
-            (
-                "/api/v2/cruddb",
-                httpx.Response(200, content=b"{}"),
-            ),
-        ]
+    config = IntegrationConfig(
+        integration_id="ig-tdarr",
+        name="tdarr-1",
+        kind="tdarr",
+        options={
+            "base_url": "http://tdarr.test:8265",
+            "verify_ssl": False,
+            "path_mappings": [
+                {"from": "/srv/media", "to": "/home/me/media"},
+            ],
+        },
+        secrets={},
     )
-    _install_transport(monkeypatch, transport)
-    result = await _provider().submit_transcode_job(_config(), _job_spec())
+    spec = _job_spec(input_path="/home/me/media/Movies/example.mkv")
+    result = await _provider().submit_transcode_job(config, spec)
     assert result.status == "accepted"
-    # We sent ``docID=opt-item-1`` so that's what we report back.
-    assert result.upstream_job_id == "opt-item-1"
-
-
-@pytest.mark.asyncio
-async def test_submit_handles_wrapped_docs_response(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Tdarr's response shape varies; ``{docs: [...]}`` parses too."""
-    transport = _MockTransport(
-        [
-            (
-                "/api/v2/cruddb",
-                httpx.Response(
-                    200,
-                    content=json.dumps(
-                        {"docs": [{"_id": "tdarr-99"}]}
-                    ).encode(),
-                ),
-            ),
-        ]
-    )
-    _install_transport(monkeypatch, transport)
-    result = await _provider().submit_transcode_job(_config(), _job_spec())
-    assert result.status == "accepted"
-    assert result.upstream_job_id == "tdarr-99"
+    assert result.upstream_job_id == "/srv/media/Movies/example.mkv"
+    for req in transport.requests:
+        data = json.loads(req.content)["data"]
+        assert data["docID"] == "/srv/media/Movies/example.mkv"
 
 
 @pytest.mark.asyncio
@@ -282,33 +303,6 @@ async def test_submit_handles_http_error_as_error_status(
     result = await _provider().submit_transcode_job(_config(), _job_spec())
     assert result.status == "error"
     assert result.detail is not None
-
-
-@pytest.mark.asyncio
-async def test_submit_uses_docID_when_response_lacks_id(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Tdarr accepted the write but returned an opaque body.
-
-    Pre-v2 behaviour was to ``error`` and let the worker re-queue
-    forever. v2 added a ``docID`` parameter on insert, and the plugin
-    now sends ``docID = job_spec.item_id``. When the response can't
-    be parsed, we trust the docID we asked Tdarr to assign — better
-    than infinite retries on a healthy install whose API just doesn't
-    echo the inserted doc back.
-    """
-    transport = _MockTransport(
-        [
-            (
-                "/api/v2/cruddb",
-                httpx.Response(200, content=b"{}"),
-            ),
-        ]
-    )
-    _install_transport(monkeypatch, transport)
-    result = await _provider().submit_transcode_job(_config(), _job_spec())
-    assert result.status == "accepted"
-    assert result.upstream_job_id == "opt-item-1"
 
 
 # ── list_transcode_profiles ────────────────────────────────────
