@@ -33,7 +33,18 @@ export function NotificationDeliveryRow({
           <Tag>{delivery.channel_kind}</Tag>
           <Tag>{delivery.severity}</Tag>
         </div>
-        <div className="text-[11px] text-muted-2 mt-0.5 truncate">
+        <div
+          className="text-[11px] text-muted-2 mt-0.5 truncate"
+          // Validation / network errors from real channels routinely
+          // exceed the row width; without a hover tooltip the operator
+          // has to dig through ``/system/logs`` to read what actually
+          // went wrong. The full string lives on the row title.
+          title={
+            delivery.error
+              ? `${new Date(delivery.attempted_at).toLocaleString()} — ${delivery.error}`
+              : undefined
+          }
+        >
           {new Date(delivery.attempted_at).toLocaleString()}
           {delivery.duration_ms !== null
             ? ` · ${formatDuration(delivery.duration_ms)}`

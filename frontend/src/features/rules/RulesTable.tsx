@@ -60,6 +60,12 @@ export interface RulesTableProps {
   /** Rows to render. For Custom this is filtered by search; for
    *  Built-in it's the raw query.data. */
   visibleRules: Rule[];
+  /** Count of rows for this variant BEFORE the search filter ran.
+   *  Custom and Built-in share the same underlying ``query`` (the
+   *  union of all rules) but render different subsets — without
+   *  this signal the empty-state can't tell "user has no custom
+   *  rules" apart from "user's search filtered everything out". */
+  variantTotalCount: number;
   onEdit: (rule: Rule) => void;
   onToggle: (rule: Rule) => void;
   onDuplicate: (rule: Rule) => void;
@@ -72,6 +78,7 @@ export function RulesTable({
   variant,
   query,
   visibleRules,
+  variantTotalCount,
   onEdit,
   onToggle,
   onDuplicate,
@@ -125,7 +132,7 @@ export function RulesTable({
   // (call to action: clear the search). Built-in has only one empty
   // case in practice — a seeding failure — so we surface it directly.
   if (variant === "custom") {
-    if ((query.data?.length ?? 0) === 0) {
+    if (variantTotalCount === 0) {
       return (
         <div className="px-4 py-12">
           <EmptyState
@@ -147,7 +154,7 @@ export function RulesTable({
         </div>
       );
     }
-  } else if ((query.data?.length ?? 0) === 0) {
+  } else if (variantTotalCount === 0) {
     // This empty-state shouldn't be reached in practice — the
     // server seeds builtins at startup — but if seeding failed
     // the tab should explain rather than render a confusing blank.

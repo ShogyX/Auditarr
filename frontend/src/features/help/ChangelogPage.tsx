@@ -113,7 +113,15 @@ function ChangelogContent() {
             </span>
           </div>
         ) : null}
-        <DocBody html={changelog.data.body_html} />
+        {/* CHANGELOG.md grows with every release — on a long-lived
+            install it can run past 70k pixels and dominate the page
+            (it also pushed the Playwright screenshot path past its
+            10s limit during the sweep). Cap the visible height and
+            let the operator scroll the history rather than letting
+            it push the rest of the page off-screen. */}
+        <div className="max-h-[70vh] overflow-y-auto pr-2">
+          <DocBody html={changelog.data.body_html} />
+        </div>
       </CardBody>
     </Card>
   );
