@@ -61,21 +61,11 @@ import {
   type FilesColumnKey,
 } from "@/stores/filesPrefsStore";
 
-/** Columns whose per-column filter input is wired to the backend. */
-const FILTERABLE_COLUMN_KEYS: ReadonlySet<FilesColumnKey> = new Set<FilesColumnKey>([
-  "filename",
-  "codec",
-  "container",
-  "extension",
-]);
-
-/** Placeholder text shown in the per-column filter input. */
-const FILTER_PLACEHOLDERS: Partial<Record<FilesColumnKey, string>> = {
-  filename: "filter by path…",
-  codec: "e.g. hevc",
-  container: "e.g. matroska",
-  extension: "e.g. .mkv",
-};
+import {
+  FilesColumnHeaderFilter,
+  type FilterActions,
+  type FilterState,
+} from "./FilesColumnHeaderFilter";
 
 export interface FilesTableProps {
   list: ReturnType<typeof useMediaList>;
@@ -92,12 +82,12 @@ export interface FilesTableProps {
   columnWidths: Partial<Record<FilesColumnKey, number>>;
   /** Stage 02 — commit a new width on resize-end. */
   onColumnResize: (key: FilesColumnKey, width: number) => void;
-  /** Stage 02 — per-column filter inputs. Empty/absent → no filter. */
-  perColumnFilters: Partial<Record<FilesColumnKey, string>>;
-  /** Stage 02 — write a per-column filter value. */
-  onPerColumnFilterChange: (key: FilesColumnKey, value: string) => void;
-  /** Stage 02 — whether to render the per-column filter row at all. */
-  showColumnFilters: boolean;
+  /** v1.9.x — per-column filter state and action callbacks. The
+   *  table doesn't own the state; it just mounts the per-column
+   *  popover and forwards toggle events back to the FilesPage
+   *  hook. */
+  filterState: FilterState;
+  filterActions: FilterActions;
 }
 
 export function FilesTable({
@@ -113,9 +103,8 @@ export function FilesTable({
   onOpenDrawer,
   columnWidths,
   onColumnResize,
-  perColumnFilters,
-  onPerColumnFilterChange,
-  showColumnFilters,
+  filterState,
+  filterActions,
 }: FilesTableProps) {
   const cols = FILES_COLUMNS.filter((c) =>
     visibleColumns.includes(c.key as FilesColumnKey),
@@ -226,12 +215,18 @@ export function FilesTable({
                         : undefined
                   }
                 >
-                  {c.label}
+                  <span className="files-th-label">{c.label}</span>
                   {sortKey ? (
                     <span className="files-table-sort-ind" aria-hidden="true">
                       {isSorted ? (sort.dir === "asc" ? "↑" : "↓") : "↕"}
                     </span>
                   ) : null}
+                  <FilesColumnHeaderFilter
+                    columnKey={key}
+                    label={c.label}
+                    state={filterState}
+                    actions={filterActions}
+                  />
                   <ResizableHeaderCell
                     columnKey={key}
                     currentWidth={effectiveColumnWidth(key, columnWidths)}
@@ -244,32 +239,6 @@ export function FilesTable({
               );
             })}
           </tr>
-          {showColumnFilters ? (
-            <tr className="files-table-filter-row">
-              <th className="files-table-check" aria-hidden="true" />
-              {cols.map((c) => {
-                const key = c.key as FilesColumnKey;
-                if (!FILTERABLE_COLUMN_KEYS.has(key)) {
-                  return <th key={key} aria-hidden="true" />;
-                }
-                const value = perColumnFilters[key] ?? "";
-                return (
-                  <th key={key}>
-                    <input
-                      type="text"
-                      className="files-th-filter"
-                      placeholder={FILTER_PLACEHOLDERS[key] ?? "filter…"}
-                      value={value}
-                      aria-label={`Filter ${c.label}`}
-                      onChange={(e) =>
-                        onPerColumnFilterChange(key, e.target.value)
-                      }
-                    />
-                  </th>
-                );
-              })}
-            </tr>
-          ) : null}
         </thead>
         <tbody>
           {list.data.items.map((item) => (

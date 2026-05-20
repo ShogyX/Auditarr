@@ -129,6 +129,17 @@ async def list_media(
         default=None,
         pattern=r"^(sd|480p|720p|1080p|1440p|2160p|4k|4320p|8k|unknown)$",
     ),
+    # v1.9.x Files-page column filter redesign — exclude axes
+    # mirroring severity / video_codec / container / category /
+    # extension. Comma-separated; empty / missing means "no
+    # exclude filter on this column". The new per-column header
+    # popover cycles each value through off → include → exclude
+    # in one click, which surfaces these params.
+    severity_exclude: str | None = Query(default=None, max_length=256),
+    video_codec_exclude: str | None = Query(default=None, max_length=512),
+    container_exclude: str | None = Query(default=None, max_length=512),
+    category_exclude: str | None = Query(default=None, max_length=256),
+    extension_exclude: str | None = Query(default=None, max_length=256),
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=500),
 ) -> MediaPageRead:
@@ -195,6 +206,12 @@ async def list_media(
             rules_none=_split_csv(rules_none),
             has_subtitles=has_subtitles,
             resolution_bucket=resolution_bucket,
+            # v1.9.x exclude axes pass-through.
+            severity_exclude=severity_exclude,
+            video_codec_exclude=video_codec_exclude,
+            container_exclude=container_exclude,
+            category_exclude=category_exclude,
+            extension_exclude=extension_exclude,
         ),
         offset=offset,
         limit=limit,

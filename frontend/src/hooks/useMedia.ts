@@ -263,6 +263,16 @@ export interface MediaFilters {
   has_subtitles?: boolean;
   /** One of sd / 480p / 720p / 1080p / 1440p / 2160p (alias: 4k) / 8k / unknown. */
   resolution_bucket?: ResolutionBucket;
+  /** v1.9.x Files-page column filter redesign — exclude axes. Each
+   *  is a comma-joined string mirroring its include sibling (e.g.
+   *  ``severity`` is include, ``severity_exclude`` is exclude). The
+   *  new per-column header popover emits these when an operator
+   *  cycles a value from off → include → exclude. */
+  severity_exclude?: string;
+  video_codec_exclude?: string;
+  container_exclude?: string;
+  category_exclude?: string;
+  extension_exclude?: string;
 }
 
 export type ResolutionBucket =
