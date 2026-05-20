@@ -31,6 +31,7 @@ beforeEach(() => {
     dashboardOrder: [...DASHBOARD_CARD_KEYS],
     dashboardDisabled: [],
     dashboardHidden: [],
+    dashboardTab: "library",
   });
 });
 
@@ -140,9 +141,11 @@ describe("Stage 13 — dashboard card disable / enable / replace", () => {
     act(() => {
       useUiStore.getState().disableDashboardCard("categories");
       useUiStore.getState().toggleDashboardSection("severity");
+      useUiStore.getState().setDashboardTab("activity");
     });
     expect(useUiStore.getState().dashboardDisabled).not.toEqual([]);
     expect(useUiStore.getState().dashboardHidden).not.toEqual([]);
+    expect(useUiStore.getState().dashboardTab).toBe("activity");
 
     act(() => {
       useUiStore.getState().resetDashboardLayout();
@@ -151,5 +154,16 @@ describe("Stage 13 — dashboard card disable / enable / replace", () => {
     expect(state.dashboardDisabled).toEqual([]);
     expect(state.dashboardHidden).toEqual([]);
     expect(state.dashboardOrder).toEqual([...DASHBOARD_CARD_KEYS]);
+    // v1.9.x dashboard IA redesign — the reset also bounces
+    // the operator back to the at-a-glance ``library`` tab.
+    expect(state.dashboardTab).toBe("library");
+  });
+
+  it("setDashboardTab persists the selected tab", () => {
+    expect(useUiStore.getState().dashboardTab).toBe("library");
+    act(() => {
+      useUiStore.getState().setDashboardTab("playback");
+    });
+    expect(useUiStore.getState().dashboardTab).toBe("playback");
   });
 });

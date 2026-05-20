@@ -1,23 +1,40 @@
 /**
- * Dashboard page.
+ * Dashboard page — v1.9.x IA redesign.
  *
- * Stage 26 modernization keeps the operational architecture intact
- * — same hooks, same backend endpoints, same data shapes — and
- * makes the surface denser and more drill-down-friendly:
+ * The pre-redesign layout was a 13-card vertical scroll: KPIs,
+ * heatmap, categories, foreign-audio, incompatible, live-now,
+ * playback-stats, devices, suggestions, libraries+integrations,
+ * top-rules, recent-scans+recent-jobs. Even with the per-card
+ * collapse + disable affordances, an operator landing on the page
+ * couldn't take in the state of their library in one screen.
  *
- *   - Range toggle (7d / 30d / 90d) lives in the page header,
- *     pulling the existing ``/dashboard/series?days=N`` endpoint
- *     for the chosen window. Delta math scales with the window.
- *   - Library composition card (Stage 26 backend endpoint):
- *     real codec / container breakdowns sourced from probed
- *     metadata. See ``CategoriesCard.tsx``.
- *   - Library rows drill into Files filtered by that library
- *     (Stage 26 also extends Files to honor ``?library_id``).
- *   - Recent scans and recent automation runs use the Stage 23
- *     ``.files-table`` vocab — denser, sortable-looking, matching
- *     the rest of the operational pages.
+ * This redesign keeps every datum and every drill-in link the old
+ * page exposed — same hooks, same endpoints — but reorganises the
+ * surface into:
  *
- * What's deliberately NOT shipped from the prototype: top
+ *   1. **Hero band** (always visible, no scroll on a 1440 viewport):
+ *      - Four KPI tiles (Files / Library size / Integrity / Open
+ *        issues) with sparklines + deltas, each tile click-through
+ *        to the appropriate filtered Files view.
+ *      - One severity strip card pulling the range toggle + the
+ *        "Last scanned X ago" note up into its header — three
+ *        floating UI bits became one cohesive card.
+ *
+ *   2. **Tabs** (line variant, persisted in ``uiStore``) replace
+ *      the long card stack:
+ *        - **Library** (default): composition, libraries breakdown,
+ *          top rules, foreign-audio, incompatible-media.
+ *        - **Activity**: recent scans, recent automation runs,
+ *          integrations status.
+ *        - **Playback**: live now, playback stats, devices.
+ *        - **Suggestions**: rule suggestions.
+ *
+ * Per-card collapse + disable + the DashboardDisabledRail are
+ * preserved untouched — power-user reorder still works inside its
+ * owning tab, and a card that's been moved to the rail stays off
+ * the active grid regardless of tab.
+ *
+ * What's deliberately NOT shipped from older prototypes: top
  * transcoded files and the codec × device matrix. Auditarr has no
  * play-tracking subsystem, and faking those panels would violate
  * the project's "no invented data" discipline.
@@ -34,6 +51,7 @@ import { Pill, Tag } from "@/components/ui/Pill";
 import { SeverityHeatmap } from "@/components/ui/SeverityHeatmap";
 import { Sparkline } from "@/components/ui/Sparkline";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/States";
+import { Tabs, TabsPanel } from "@/components/ui/Tabs";
 import {
   useDashboardIntegrations,
   useDashboardLibraries,
@@ -55,7 +73,11 @@ import { cn } from "@/lib/cn";
 import { fmtBytes, fmtNum } from "@/lib/format";
 import { toast } from "@/lib/toast";
 import { useAuthStore } from "@/stores/authStore";
-import { useUiStore } from "@/stores/uiStore";
+import {
+  DASHBOARD_TABS,
+  useUiStore,
+  type DashboardTab,
+} from "@/stores/uiStore";
 
 import { PlaybackStatsCard } from "@/features/playback/PlaybackStatsCard";
 
@@ -91,6 +113,13 @@ const SEVERITY_LABELS: Record<keyof SeverityCounts, string> = {
   total: "Total",
 };
 
+const TAB_ITEMS: { value: DashboardTab; label: string }[] = [
+  { value: "library", label: "Library" },
+  { value: "activity", label: "Activity" },
+  { value: "playback", label: "Playback" },
+  { value: "suggestions", label: "Suggestions" },
+];
+
 export function DashboardPage() {
   useHelpKey("dashboard.overview");
 
@@ -116,19 +145,14 @@ export function DashboardPage() {
   // Identical contract to FilesPage; no new hooks created.
   const allLibraries = useLibraries();
   const triggerScan = useTriggerScan();
-  // Stage 17 (audit follow-up): admin-gated "Scan all libraries"
-  // button. Reuses the existing useTriggerScanAll mutation that the
-  // Files page already calls — this just surfaces the same affordance
-  // on the dashboard so operators don't have to leave home to kick
-  // off a global scan.
   const triggerScanAll = useTriggerScanAll();
   const user = useAuthStore((s) => s.user);
   const isAdmin = user?.role === "admin";
   const scanProgress = useScanProgress();
   const [scanLibraryId, setScanLibraryId] = useState<string>("");
 
-  // Auto-select the first enabled library once the list loads
-  // so the Run-scan button is immediately usable in the common
+  // Auto-select the first enabled library once the list loads so
+  // the Run-scan button is immediately usable in the common
   // single-library case. We don't overwrite a manual selection.
   useEffect(() => {
     if (scanLibraryId) return;
@@ -138,20 +162,22 @@ export function DashboardPage() {
     if (firstEnabled) setScanLibraryId(firstEnabled.id);
   }, [allLibraries.data, scanLibraryId]);
 
-  // Stage 11 audit fix (Issue 16): persisted collapse state per
-  // dashboard section. The page only wires the chevron into
-  // sections whose CardHead is rendered inline here (i.e. owned
-  // by DashboardPage). Sub-component cards (Categories,
-  // Suggestions, Recent scans/jobs) render their own CardHead
-  // inside their own files and aren't part of this stage's scope.
   const dashboardHidden = useUiStore((s) => s.dashboardHidden);
   const toggleSection = useUiStore((s) => s.toggleDashboardSection);
   const resetLayout = useUiStore((s) => s.resetDashboardLayout);
-  const isHidden = (key: string) => dashboardHidden.includes(key);
-  // Stage 13 (plan §606) — cards moved to the disabled rail
-  // are skipped from the active grid entirely.
   const dashboardDisabled = useUiStore((s) => s.dashboardDisabled);
+  const dashboardTab = useUiStore((s) => s.dashboardTab);
+  const setDashboardTab = useUiStore((s) => s.setDashboardTab);
+  const isHidden = (key: string) => dashboardHidden.includes(key);
   const isDisabled = (key: string) => dashboardDisabled.includes(key);
+
+  // Defensive — if a future version drops a tab key, fall back
+  // rather than passing a value Radix doesn't recognise.
+  const activeTab: DashboardTab = (DASHBOARD_TABS as readonly string[]).includes(
+    dashboardTab,
+  )
+    ? dashboardTab
+    : "library";
 
   // Stage 14.1: derive integrity score client-side from severity counts.
   const integrityScore = overview.data
@@ -194,26 +220,15 @@ export function DashboardPage() {
         sub="Library health at a glance"
         helpKey="dashboard.overview"
         actions={
-          /* v1.9 UI/UX Sprint 3 (1c): the pre-sprint header had a
-             ScanProgressBar + library <select> + Run scan + Scan all
-             (admin) + Range toggle + Reset-layout button — 6 controls
-             that wrapped on a 1280 viewport. Now:
-              * ScanProgressBar lives globally in AppShell (no per-
-                page render here).
-              * Library picker + Run + Scan all collapse into one
-                split-button (ScanControl).
-              * RangeToggle moves OUT of actions and onto the page
-                body, above the metric tiles where it belongs as a
-                view filter.
-              * Reset-layout stays here ONLY when at least one card
-                is hidden, same as before. */
           <div className="flex items-center gap-2 flex-wrap">
-            {dashboardHidden.length > 0 ? (
+            {dashboardHidden.length > 0 ||
+            dashboardDisabled.length > 0 ||
+            activeTab !== "library" ? (
               <Button
                 size="sm"
                 variant="ghost"
                 onClick={resetLayout}
-                title="Restore all dashboard sections"
+                title="Restore all dashboard sections and the default tab"
               >
                 <Icon name="refresh" size={12} />
                 <span className="ml-1">Reset layout</span>
@@ -255,7 +270,7 @@ export function DashboardPage() {
         }
       />
       <div className="p-6 flex flex-col gap-6">
-        {/* ── Overview metrics ── */}
+        {/* ── Hero band ─────────────────────────────────────── */}
         {overview.isLoading ? (
           <LoadingState label="Loading dashboard…" />
         ) : overview.isError ? (
@@ -265,15 +280,6 @@ export function DashboardPage() {
           />
         ) : overview.data ? (
           <>
-            {/* v1.9 UI/UX Sprint 3 (1c): RangeToggle was crammed into
-                PageHeader actions. It's a view filter, not an action —
-                it belongs adjacent to the data it filters. */}
-            <div className="flex items-center justify-between gap-3 flex-wrap">
-              <div className="text-[11.5px] text-muted-2">
-                Showing the last {range} days
-              </div>
-              <RangeToggle value={range} onChange={setRange} />
-            </div>
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
               <Metric
                 label="Files audited"
@@ -332,32 +338,30 @@ export function DashboardPage() {
                    actionable severities so the click lands the
                    operator on something useful. ``ok`` and ``info``
                    are intentionally excluded — they're not what
-                   "open issues" means. The Stage 02 deep-link parser
-                   accepts a comma-separated list. */
+                   "open issues" means. */
                 to="/files?severity=warn,high,error,crit"
               />
             </div>
 
-            {/* Stage 7 audit fix (Issue 7): "Last scanned" line lives
-                right under the tile grid so an operator opening the
-                dashboard sees, at a glance: how big the library is,
-                how healthy it is, and how fresh the data is. The
-                value comes from the existing /dashboard/overview
-                shape — no new endpoint. */}
-            <div className="text-[11.5px] text-muted-2 -mt-2">
-              {overview.data.last_scan_at
-                ? `Last scanned ${formatTimeAgo(overview.data.last_scan_at)}`
-                : "No scans yet — run one above to populate."}
-            </div>
-
-            {/* ── Severity heatmap ── */}
+            {/* Severity strip — formerly three loose UI bits
+                (range toggle dangling above tiles, "Last scanned"
+                tiny note, separate severity card). The redesign
+                folds them into one health-snapshot card whose
+                header tells the operator how fresh the data is
+                and lets them pick a window, while the body is
+                the click-through heatmap. */}
             {!isDisabled("severity") ? (
               <Card>
                 <CardHead
                   title="Severity distribution"
-                  subtitle={`${fmtNum(overview.data.severity_counts.total)} files across all libraries`}
+                  subtitle={
+                    overview.data.last_scan_at
+                      ? `${fmtNum(overview.data.severity_counts.total)} files · Last scanned ${formatTimeAgo(overview.data.last_scan_at)}`
+                      : `${fmtNum(overview.data.severity_counts.total)} files · No scans yet`
+                  }
                   actions={
                     <>
+                      <RangeToggle value={range} onChange={setRange} />
                       <CollapseChevron
                         hidden={isHidden("severity")}
                         onClick={() => toggleSection("severity")}
@@ -386,60 +390,119 @@ export function DashboardPage() {
           </>
         ) : null}
 
-        {/* ── Stage 26: library composition ── */}
-        <CategoriesCard />
-
-        {/* ── v1.9 Stage 9.5.7 (OP-8 / OP-9) — language-pref +
-              rule-flagged incompatibility surfaces. Two narrow
-              tiles side-by-side on xl; stacked on smaller. Each
-              tile self-hides on empty state so a clean library
-              doesn't show empty rectangles. */}
-        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-          <ForeignAudioCard />
-          <IncompatibleMediaCard />
-        </div>
-
-        {/* ── Stage 09 (v1.7): live playback ── */}
-        <LiveNowCard />
-
-        {/* ── Stage 12 (audit follow-up): playback insights ── */}
-        <PlaybackStatsCard />
-
-        {/* ── v1.9 Stage 9.1: device index ── */}
-        <DevicesCard />
-
-        {/* ── Stage 16: rule suggestions ── */}
-        <SuggestionsCard onReview={(s) => setReviewing(s)} />
-
-        {/* ── Two-column row: libraries + integrations ──
-            Stage 6 (audit follow-up): when EXACTLY ONE of the paired
-            cards is collapsed, expand the survivor to full row width.
-            Pre-Stage-6, ``xl:grid-cols-2`` left a phantom empty
-            column where the collapsed card used to sit. When BOTH
-            are collapsed, the row is just headers and 2-col looks
-            fine (each header is a one-line strip). */}
-        <div
-          className={cn(
-            "grid grid-cols-1 gap-4",
-            isHidden("libraries") !== isHidden("integrations")
-              ? "xl:grid-cols-1"
-              : "xl:grid-cols-2",
-          )}
+        {/* ── Tabs ──────────────────────────────────────────── */}
+        <Tabs
+          value={activeTab}
+          onValueChange={(v) => setDashboardTab(v as DashboardTab)}
+          items={TAB_ITEMS}
+          ariaLabel="Dashboard sections"
         >
-          {!isDisabled("libraries") ? (
+          <TabsPanel value="library" className="pt-6">
+            <LibraryTabContent
+              libraries={libraries}
+              topRules={topRules}
+              isHidden={isHidden}
+              isDisabled={isDisabled}
+              toggleSection={toggleSection}
+            />
+          </TabsPanel>
+
+          <TabsPanel value="activity" className="pt-6">
+            <ActivityTabContent
+              integrations={integrations}
+              recentScans={recentScans}
+              recentJobs={recentJobs}
+              isHidden={isHidden}
+              isDisabled={isDisabled}
+              toggleSection={toggleSection}
+              onSelectScan={(id) =>
+                navigate(`/scans/${encodeURIComponent(id)}`)
+              }
+            />
+          </TabsPanel>
+
+          <TabsPanel value="playback" className="pt-6">
+            <div className="flex flex-col gap-4">
+              <LiveNowCard />
+              <PlaybackStatsCard />
+              <DevicesCard />
+            </div>
+          </TabsPanel>
+
+          <TabsPanel value="suggestions" className="pt-6">
+            <SuggestionsCard onReview={(s) => setReviewing(s)} />
+          </TabsPanel>
+        </Tabs>
+      </div>
+
+      {/* Stage 13 (plan §607) — disabled cards rail. Renders
+          nothing when no cards are disabled. Lives outside the
+          tab group so a disabled card is visible regardless of
+          which tab the operator is on. */}
+      <DashboardDisabledRail />
+
+      {reviewing ? (
+        <SuggestionReviewModal
+          suggestion={reviewing}
+          onClose={() => setReviewing(null)}
+        />
+      ) : null}
+    </>
+  );
+}
+
+// ── Tab content components ─────────────────────────────────
+// Each tab's body is extracted so the main render is readable
+// at a glance and so the loading / empty / data branches don't
+// pile up in the parent JSX.
+
+interface LibraryTabProps {
+  libraries: ReturnType<typeof useDashboardLibraries>;
+  topRules: ReturnType<typeof useDashboardTopRules>;
+  isHidden: (key: string) => boolean;
+  isDisabled: (key: string) => boolean;
+  toggleSection: (key: string) => void;
+}
+
+function LibraryTabContent({
+  libraries,
+  topRules,
+  isHidden,
+  isDisabled,
+  toggleSection,
+}: LibraryTabProps) {
+  return (
+    <div className="flex flex-col gap-4">
+      <CategoriesCard />
+
+      {/* Libraries + Top rules side by side on xl. The dynamic-col
+          logic from the pre-redesign layout: if exactly one of the
+          pair is collapsed, the survivor takes the full row so we
+          don't render a ghost column. */}
+      <div
+        className={cn(
+          "grid grid-cols-1 gap-4",
+          isHidden("libraries") !== isHidden("top-rules")
+            ? "xl:grid-cols-1"
+            : "xl:grid-cols-2",
+        )}
+      >
+        {!isDisabled("libraries") ? (
           <Card>
             <CardHead
               title="Libraries"
               subtitle={
-                libraries.data ? `${libraries.data.length} configured` : undefined
+                libraries.data
+                  ? `${libraries.data.length} configured`
+                  : undefined
               }
               actions={
                 <>
                   <CollapseChevron
-                  hidden={isHidden("libraries")}
-                  onClick={() => toggleSection("libraries")}
-                  label="Libraries"
-                />
+                    hidden={isHidden("libraries")}
+                    onClick={() => toggleSection("libraries")}
+                    label="Libraries"
+                  />
                   <DashboardCardMenu cardKey="libraries" />
                 </>
               }
@@ -465,173 +528,183 @@ export function DashboardPage() {
               </CardBodyFlush>
             ) : null}
           </Card>
-          ) : null}
+        ) : null}
 
-          {!isDisabled("integrations") ? (
+        {!isDisabled("top-rules") ? (
           <Card>
             <CardHead
-              title="Integrations"
-              subtitle={
-                integrations.data
-                  ? `${integrations.data.length} configured`
-                  : undefined
-              }
+              title="Top rules by match count"
               actions={
                 <>
                   <CollapseChevron
-                  hidden={isHidden("integrations")}
-                  onClick={() => toggleSection("integrations")}
-                  label="Integrations"
-                />
-                  <DashboardCardMenu cardKey="integrations" />
+                    hidden={isHidden("top-rules")}
+                    onClick={() => toggleSection("top-rules")}
+                    label="Top rules"
+                  />
+                  <DashboardCardMenu cardKey="top-rules" />
                 </>
               }
             />
-            {!isHidden("integrations") ? (
+            {!isHidden("top-rules") ? (
               <CardBodyFlush>
-                {integrations.isLoading ? (
+                {topRules.isLoading ? (
                   <div className="px-4 py-6">
                     <LoadingState label="Loading…" />
                   </div>
-                ) : !integrations.data || integrations.data.length === 0 ? (
+                ) : !topRules.data || topRules.data.length === 0 ? (
                   <EmptyState
                     variant="strip"
-                    icon="integrations"
-                    title="No integrations connected"
-                    description="Connect Plex / Sonarr / Bazarr from Integrations"
+                    icon="rules"
+                    title="No rules to rank yet"
+                    description="Create a rule to start ranking"
                   />
                 ) : (
-                  integrations.data.map((row) => (
+                  topRules.data.map((rule) => (
                     <div
-                      key={row.integration_id}
+                      key={rule.rule_id}
                       className="px-4 py-2.5 border-b border-border last:border-b-0 flex items-center gap-3"
                     >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
-                          <span className="text-[13px] font-medium truncate">
-                            {row.name}
-                          </span>
-                          <Tag>{row.kind}</Tag>
-                          {!row.enabled ? <Pill>disabled</Pill> : null}
-                        </div>
-                        {row.health_detail ? (
-                          <div className="text-[11px] text-muted-2 mt-0.5 truncate">
-                            {row.health_detail}
-                          </div>
-                        ) : null}
-                      </div>
-                      <Pill className={healthClass(row.health_status)}>
-                        {row.health_status}
-                      </Pill>
+                      <Icon name="rules" size={14} className="text-muted-2" />
+                      <Link
+                        to="/rules"
+                        className="text-[13px] font-medium truncate flex-1 hover:underline"
+                      >
+                        {rule.name}
+                      </Link>
+                      {!rule.enabled ? <Pill>disabled</Pill> : null}
+                      <Tag>{fmtNum(rule.match_count)} matches</Tag>
                     </div>
                   ))
                 )}
               </CardBodyFlush>
             ) : null}
           </Card>
-          ) : null}
-        </div>
+        ) : null}
+      </div>
 
-        {/* ── Top rules ── */}
-        {!isDisabled("top-rules") ? (
+      {/* Foreign-audio + Incompatible-media pair. Each component
+          self-hides on empty state so a clean library doesn't show
+          empty rectangles. */}
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+        <ForeignAudioCard />
+        <IncompatibleMediaCard />
+      </div>
+    </div>
+  );
+}
+
+interface ActivityTabProps {
+  integrations: ReturnType<typeof useDashboardIntegrations>;
+  recentScans: ReturnType<typeof useDashboardRecentScans>;
+  recentJobs: ReturnType<typeof useDashboardRecentJobRuns>;
+  isHidden: (key: string) => boolean;
+  isDisabled: (key: string) => boolean;
+  toggleSection: (key: string) => void;
+  onSelectScan: (scanId: string) => void;
+}
+
+function ActivityTabContent({
+  integrations,
+  recentScans,
+  recentJobs,
+  isHidden,
+  isDisabled,
+  toggleSection,
+  onSelectScan,
+}: ActivityTabProps) {
+  return (
+    <div className="flex flex-col gap-4">
+      <div
+        className={cn(
+          "grid grid-cols-1 gap-4",
+          isHidden("recent-scans") !== isHidden("recent-jobs")
+            ? "xl:grid-cols-1"
+            : "xl:grid-cols-2",
+        )}
+      >
+        {!isDisabled("recent-scans") ? (
+          <RecentScansCard
+            data={recentScans.data}
+            isLoading={recentScans.isLoading}
+            hidden={isHidden("recent-scans")}
+            onToggle={() => toggleSection("recent-scans")}
+            onSelect={onSelectScan}
+          />
+        ) : null}
+        {!isDisabled("recent-jobs") ? (
+          <RecentJobsCard
+            data={recentJobs.data}
+            isLoading={recentJobs.isLoading}
+            hidden={isHidden("recent-jobs")}
+            onToggle={() => toggleSection("recent-jobs")}
+          />
+        ) : null}
+      </div>
+
+      {!isDisabled("integrations") ? (
         <Card>
           <CardHead
-            title="Top rules by match count"
+            title="Integrations"
+            subtitle={
+              integrations.data
+                ? `${integrations.data.length} configured`
+                : undefined
+            }
             actions={
-                <>
-                  <CollapseChevron
-                hidden={isHidden("top-rules")}
-                onClick={() => toggleSection("top-rules")}
-                label="Top rules"
-              />
-                  <DashboardCardMenu cardKey="top-rules" />
-                </>
-              }
+              <>
+                <CollapseChevron
+                  hidden={isHidden("integrations")}
+                  onClick={() => toggleSection("integrations")}
+                  label="Integrations"
+                />
+                <DashboardCardMenu cardKey="integrations" />
+              </>
+            }
           />
-          {!isHidden("top-rules") ? (
+          {!isHidden("integrations") ? (
             <CardBodyFlush>
-              {topRules.isLoading ? (
+              {integrations.isLoading ? (
                 <div className="px-4 py-6">
                   <LoadingState label="Loading…" />
                 </div>
-              ) : !topRules.data || topRules.data.length === 0 ? (
+              ) : !integrations.data || integrations.data.length === 0 ? (
                 <EmptyState
                   variant="strip"
-                  icon="rules"
-                  title="No rules to rank yet"
-                  description="Create a rule to start ranking"
+                  icon="integrations"
+                  title="No integrations connected"
+                  description="Connect Plex / Sonarr / Bazarr from Integrations"
                 />
               ) : (
-                topRules.data.map((rule) => (
+                integrations.data.map((row) => (
                   <div
-                    key={rule.rule_id}
+                    key={row.integration_id}
                     className="px-4 py-2.5 border-b border-border last:border-b-0 flex items-center gap-3"
                   >
-                    <Icon name="rules" size={14} className="text-muted-2" />
-                    <Link
-                      to="/rules"
-                      className="text-[13px] font-medium truncate flex-1 hover:underline"
-                    >
-                      {rule.name}
-                    </Link>
-                    {!rule.enabled ? <Pill>disabled</Pill> : null}
-                    <Tag>{fmtNum(rule.match_count)} matches</Tag>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[13px] font-medium truncate">
+                          {row.name}
+                        </span>
+                        <Tag>{row.kind}</Tag>
+                        {!row.enabled ? <Pill>disabled</Pill> : null}
+                      </div>
+                      {row.health_detail ? (
+                        <div className="text-[11px] text-muted-2 mt-0.5 truncate">
+                          {row.health_detail}
+                        </div>
+                      ) : null}
+                    </div>
+                    <Pill className={healthClass(row.health_status)}>
+                      {row.health_status}
+                    </Pill>
                   </div>
                 ))
               )}
             </CardBodyFlush>
           ) : null}
         </Card>
-        ) : null}
-
-        {/* ── Recent activity ──
-            Stage 6 (audit follow-up): same dynamic-col logic as
-            the libraries/integrations row above. */}
-        <div
-          className={cn(
-            "grid grid-cols-1 gap-4",
-            isHidden("recent-scans") !== isHidden("recent-jobs")
-              ? "xl:grid-cols-1"
-              : "xl:grid-cols-2",
-          )}
-        >
-          {/* v1.9 Stage 2.5 — uniform disable wiring. Pre-1.9 these
-              two cards lacked a DashboardCardMenu in their head so
-              the operator couldn't move them to the disabled rail;
-              every other card on the page already had one. Adding
-              the gate here AND the menu inside each card brings
-              them in line with the other six top-level cards. */}
-          {!isDisabled("recent-scans") ? (
-            <RecentScansCard
-              data={recentScans.data}
-              isLoading={recentScans.isLoading}
-              hidden={isHidden("recent-scans")}
-              onToggle={() => toggleSection("recent-scans")}
-              onSelect={(id) => navigate(`/scans/${encodeURIComponent(id)}`)}
-            />
-          ) : null}
-          {!isDisabled("recent-jobs") ? (
-            <RecentJobsCard
-              data={recentJobs.data}
-              isLoading={recentJobs.isLoading}
-              hidden={isHidden("recent-jobs")}
-              onToggle={() => toggleSection("recent-jobs")}
-            />
-          ) : null}
-        </div>
-      </div>
-
-      {/* Stage 13 (plan §607) — disabled cards rail. Renders
-          nothing when no cards are disabled. */}
-      <DashboardDisabledRail />
-
-      {reviewing ? (
-        <SuggestionReviewModal
-          suggestion={reviewing}
-          onClose={() => setReviewing(null)}
-        />
       ) : null}
-    </>
+    </div>
   );
 }
 
@@ -698,9 +771,8 @@ function Metric({
 }
 
 // ── Library row (severity bar inside Libraries card) ─────────
-// Stage 26: rows are now links into Files filtered by that library
-// — closing the dashboard → operations drill-down loop. Files page
-// extension to honor ``?library_id`` is the other half of this.
+// Rows are links into Files filtered by that library — closing
+// the dashboard → operations drill-down loop.
 function LibraryRow({ library }: { library: LibrarySeverity }) {
   return (
     <Link
@@ -737,10 +809,9 @@ function LibraryRow({ library }: { library: LibrarySeverity }) {
   );
 }
 
-// ── Stage 26: Recent scans / Recent jobs — table-styled ──────
-// Earlier shape was a vertical stack of card-rows; the modernized
-// dashboard uses dense ``.files-table`` rows matching Stage 23.
-// No new CSS — pure reuse.
+// ── Recent scans / Recent jobs — table-styled ────────────────
+// Stage 23 ``.files-table`` vocab — dense, sortable-looking,
+// matching the rest of the operational pages.
 
 function RecentScansCard({
   data,
@@ -753,9 +824,7 @@ function RecentScansCard({
   isLoading: boolean;
   hidden: boolean;
   onToggle: () => void;
-  /** Stage 14 (audit follow-up): row click opens
-   *  ``/scans/:scanId``. The parent owns the navigate call so this
-   *  card can stay presentational. */
+  /** Stage 14 (audit follow-up): row click opens ``/scans/:scanId``. */
   onSelect: (scanId: string) => void;
 }) {
   return (
@@ -769,9 +838,6 @@ function RecentScansCard({
               onClick={onToggle}
               label="Recent scans"
             />
-            {/* v1.9 Stage 2.5 — surface the disable affordance on
-                this card so it matches every other top-level
-                dashboard card. */}
             <DashboardCardMenu cardKey="recent-scans" />
           </>
         }
@@ -786,7 +852,7 @@ function RecentScansCard({
             variant="strip"
             icon="files"
             title="No scans yet"
-            description="Run one from the Files page"
+            description="Run one from the header"
           />
         ) : (
           <div className="files-table-wrap">
@@ -866,7 +932,6 @@ function RecentJobsCard({
               onClick={onToggle}
               label="Recent automation runs"
             />
-            {/* v1.9 Stage 2.5 — disable affordance. */}
             <DashboardCardMenu cardKey="recent-jobs" />
           </>
         }
@@ -987,12 +1052,7 @@ function formatWhen(value: string | null | undefined): string {
 }
 
 // Stage 11 audit fix (Issue 16): a small chevron button used in
-// each collapsible CardHead's actions slot. ``hidden`` flips the
-// chevron direction so the affordance reads correctly in both
-// states (down = expanded / "I'll close this"; right = collapsed
-// / "I'll open this"). Keeping it inline rather than promoting
-// to a shared primitive — it's three lines of JSX and only one
-// page uses it.
+// each collapsible CardHead's actions slot.
 function CollapseChevron({
   hidden,
   onClick,
