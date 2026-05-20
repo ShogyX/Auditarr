@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 
 import { Icon } from "@/components/ui/Icon";
 import { cn } from "@/lib/cn";
+import { useCommandPaletteStore } from "@/stores/commandPaletteStore";
 import { useHelpStore } from "@/stores/helpStore";
 
 interface PageHeaderProps {
@@ -15,6 +16,9 @@ interface PageHeaderProps {
 
 export function PageHeader({ title, sub, actions, helpKey, className }: PageHeaderProps) {
   const open = useHelpStore((s) => s.open);
+  // v1.9 UI/UX Sprint 1 (5a): every PageHeader gets a ⌘K chip so
+  // operators discover the palette even if they never read docs.
+  const openPalette = useCommandPaletteStore((s) => s.setOpen);
 
   return (
     <header
@@ -29,6 +33,19 @@ export function PageHeader({ title, sub, actions, helpKey, className }: PageHead
       </div>
       <div className="flex items-center gap-2 shrink-0">
         {actions}
+        <button
+          type="button"
+          onClick={() => openPalette(true)}
+          aria-label="Open command palette"
+          title="Command palette (⌘K)"
+          className={cn(
+            "inline-flex items-center gap-1.5 px-2 h-7 rounded-[5px]",
+            "border border-border bg-surface-2 text-text-2 hover:bg-[var(--hover)] transition-colors",
+          )}
+        >
+          <Icon name="search" size={12} />
+          <span className="text-[10.5px] font-mono">⌘K</span>
+        </button>
         {helpKey ? (
           <button
             type="button"

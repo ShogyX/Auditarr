@@ -22,9 +22,11 @@
  * Post-Stage-6: ~65 LOC (this file)
  */
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 
 import { PageHeader } from "@/components/shell/PageHeader";
+import { Icon } from "@/components/ui/Icon";
 import { useHelpKey } from "@/hooks/useHelpKey";
 import {
   useDeleteIntegration,
@@ -36,8 +38,10 @@ import {
   type IntegrationKind,
 } from "@/hooks/useIntegrations";
 
+import { cn } from "@/lib/cn";
+
 import { ConfiguredIntegrationsCard } from "./ConfiguredIntegrationsCard";
-import { ConnectorDirectoryCard } from "./ConnectorDirectoryCard";
+import { ConnectorDirectoryPopover } from "./ConnectorDirectoryPopover";
 import { IntegrationConnectDialog } from "./IntegrationConnectDialog";
 import { VirusTotalCard } from "./VirusTotalCard";
 // v1.9 Stage 2.1 — path-mappings editor moved here from
@@ -46,10 +50,18 @@ import { VirusTotalCard } from "./VirusTotalCard";
 // place: path mappings exist BECAUSE integrations exist).
 import { PathMappingsPanel } from "@/features/settings/PathMappingsPanel";
 
+type HealthFilter = "all" | "ok" | "degraded" | "error";
+const HEALTH_FILTERS: { key: HealthFilter; label: string }[] = [
+  { key: "all", label: "All" },
+  { key: "ok", label: "Healthy" },
+  { key: "degraded", label: "Degraded" },
+  { key: "error", label: "Error" },
+];
+
 export function IntegrationsPage() {
   useHelpKey("integrations.overview");
 
-  const integrations = useIntegrations();
+  const allIntegrations = useIntegrations();
   const kinds = useIntegrationKinds();
   const remove = useDeleteIntegration();
   const update = useUpdateIntegration();
@@ -59,6 +71,48 @@ export function IntegrationsPage() {
   );
   const [editingIntegration, setEditingIntegration] =
     useState<Integration | null>(null);
+
+  /* v1.9 UI/UX Sprint 3 (4c): URL-driven health filter. Picking a
+     chip pushes ``?health=degraded`` so links from the dashboard
+     can pre-filter the page (e.g. an "Integration health" tile
+     drilling into degraded-only). The integrations query stays
+     un-filtered (we still want counts for "All"); we filter the
+     data client-side. */
+  const [params, setParams] = useSearchParams();
+  const healthParam = (params.get("health") as HealthFilter | null) ?? "all";
+  const activeHealth: HealthFilter = HEALTH_FILTERS.some(
+    (f) => f.key === healthParam,
+  )
+    ? healthParam
+    : "all";
+
+  const setActiveHealth = (next: HealthFilter) => {
+    const sp = new URLSearchParams(params);
+    if (next === "all") sp.delete("health");
+    else sp.set("health", next);
+    setParams(sp, { replace: false });
+  };
+
+  const filteredIntegrations = useMemo(() => {
+    if (!allIntegrations.data) return allIntegrations;
+    if (activeHealth === "all") return allIntegrations;
+    const rows = allIntegrations.data.filter(
+      (i) => i.health_status === activeHealth,
+    );
+    // Return the same query-like shape ConfiguredIntegrationsCard
+    // expects but with filtered ``data``.
+    return { ...allIntegrations, data: rows };
+  }, [allIntegrations, activeHealth]);
+
+  const counts = useMemo(() => {
+    const rows = allIntegrations.data ?? [];
+    return {
+      all: rows.length,
+      ok: rows.filter((r) => r.health_status === "ok").length,
+      degraded: rows.filter((r) => r.health_status === "degraded").length,
+      error: rows.filter((r) => r.health_status === "error").length,
+    };
+  }, [allIntegrations.data]);
 
   // Resolve the kind metadata for the integration the operator is
   // editing. Returns null if the kinds list hasn't loaded or the
@@ -76,31 +130,80 @@ export function IntegrationsPage() {
         title="Integrations"
         sub="Connect to Plex, Sonarr, Radarr, and other services"
         helpKey="integrations.overview"
+        actions={
+          /* v1.9 UI/UX Sprint 2 (4a): the "Available connectors"
+             directory Card is gone — kinds list moves into a popover
+             triggered from this header button. Frees ~350px of top
+             viewport so the operator's CONFIGURED integrations are
+             the first content on the page, not the catalog. */
+          <ConnectorDirectoryPopover
+            kinds={kinds.data ?? []}
+            isLoading={kinds.isLoading}
+            onPick={setConnectingKind}
+          />
+        }
       />
       {/* v1.9 Stage 9.5.5 (OP-5) — drop the ``max-w-4xl`` cap
-          and rearrange into a 2-column grid on xl. The page
-          previously stacked four cards vertically in a 896px
-          column on wide screens, leaving ~half the viewport
-          unused.
-
-          Layout shape:
-            - ConnectorDirectoryCard spans both columns
-              (rendered as a horizontal grid of connector kinds,
-              wants full width)
-            - ConfiguredIntegrationsCard spans both columns
-              (table-like list of configured rows; rows would
-              truncate at half-width)
-            - VirusTotalCard + PathMappingsPanel sit side-by-
-              side on xl (they're roughly equal weight) */}
+          and rearrange into a 2-column grid on xl.
+          v1.9 UI/UX Sprint 2 (4a): the directory card was the first
+          child here; it's now in the header (above) as a popover. */}
       <div className="p-6 flex flex-col gap-6 max-w-4xl xl:max-w-none">
-        <ConnectorDirectoryCard
-          kinds={kinds.data ?? []}
-          isLoading={kinds.isLoading}
-          onPick={setConnectingKind}
-        />
+        {/* v1.9 UI/UX Sprint 3 (4c): health filter chip row. Hidden
+            when there are 0 integrations — chips of zeros are noise. */}
+        {(allIntegrations.data?.length ?? 0) > 0 ? (
+          <div
+            role="tablist"
+            aria-label="Integration health filter"
+            className="flex items-center gap-2 flex-wrap"
+          >
+            {HEALTH_FILTERS.map((f) => {
+              const active = activeHealth === f.key;
+              const count = counts[f.key];
+              return (
+                <button
+                  key={f.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setActiveHealth(f.key)}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 px-2.5 h-7 rounded-full",
+                    "border text-[12px] transition-colors",
+                    active
+                      ? "bg-[var(--active)] border-border-strong text-text font-medium"
+                      : "bg-transparent border-border text-text-2 hover:bg-[var(--hover)]",
+                  )}
+                >
+                  {f.key === "ok" ? (
+                    <span className="h-1.5 w-1.5 rounded-full bg-sev-ok" />
+                  ) : f.key === "degraded" ? (
+                    <span className="h-1.5 w-1.5 rounded-full bg-sev-warn" />
+                  ) : f.key === "error" ? (
+                    <span className="h-1.5 w-1.5 rounded-full bg-sev-error" />
+                  ) : null}
+                  <span>{f.label}</span>
+                  <span className="font-mono text-[10.5px] text-muted-2">
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
+            {activeHealth !== "all" ? (
+              <button
+                type="button"
+                onClick={() => setActiveHealth("all")}
+                className="inline-flex items-center gap-1 px-2 h-7 rounded text-[11.5px] text-muted hover:text-text hover:bg-[var(--hover)] transition-colors"
+                aria-label="Clear filter"
+              >
+                <Icon name="x" size={11} />
+                Clear
+              </button>
+            ) : null}
+          </div>
+        ) : null}
 
         <ConfiguredIntegrationsCard
-          integrations={integrations}
+          integrations={filteredIntegrations}
           onCheck={(id) => healthcheck.mutate(id)}
           onEdit={(integration) => setEditingIntegration(integration)}
           onToggle={(integration) =>

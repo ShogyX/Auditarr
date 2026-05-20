@@ -78,6 +78,11 @@
   --row-h: 40px;
   --row-h-dense: 32px;
   --header-row-h: 36px;
+  /* v1.9 UI/UX Sprint 2 (5b): paired cell padding so the .files-table
+     surfaces (which use padding, not height, to control row size) can
+     respond to the global density toggle in the same place. */
+  --cell-pad-y: 8px;
+  --cell-pad-x: 10px;
 
   /* Toolbar: implied 44px control rail in design package */
   --toolbar-h: 44px;
@@ -87,6 +92,19 @@
   --modal-w-sm: 480px;
   --modal-w-md: 640px;
   --modal-w-lg: 760px;
+}
+
+/* v1.9 UI/UX Sprint 2 (5b) — Compact density.
+   When the operator picks "Compact" in the avatar menu, the root
+   gets data-density="compact" and these tokens get flipped to the
+   pre-existing dense variants. Pages that consume var(--row-h)
+   (e.g. DataGrid) and pages that consume var(--cell-pad-y/x)
+   (e.g. .files-table) both shrink in lockstep. */
+[data-density="compact"] {
+  --row-h: 32px;
+  --header-row-h: 28px;
+  --cell-pad-y: 4px;
+  --cell-pad-x: 8px;
 }
 
 [data-theme="dark"] {

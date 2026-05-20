@@ -1,12 +1,9 @@
 import { NavLink } from "react-router-dom";
 
-import { Icon } from "@/components/ui/Icon";
-import { useLogout } from "@/hooks/useAuth";
 import { useUpdaterStatus } from "@/hooks/useUpdater";
 import { cn } from "@/lib/cn";
-import { useAuthStore } from "@/stores/authStore";
-import { useUiStore } from "@/stores/uiStore";
 
+import { AvatarMenu } from "./AvatarMenu";
 import { BrandMark } from "./BrandMark";
 import { CORE_NAV } from "./nav";
 
@@ -16,10 +13,6 @@ interface TopNavProps {
 }
 
 export function TopNav(_props: TopNavProps = {}) {
-  const theme = useUiStore((s) => s.theme);
-  const toggleTheme = useUiStore((s) => s.toggleTheme);
-  const user = useAuthStore((s) => s.user);
-  const logout = useLogout();
   // Stage 14: surface the update-available dot in TopNav layout too —
   // it was only wired to Sidebar in Stage 11.
   const updaterStatus = useUpdaterStatus();
@@ -49,7 +42,10 @@ export function TopNav(_props: TopNavProps = {}) {
             }
           >
             {item.label}
-            {item.key === "help" && updateAvailable ? (
+            {/* v1.9 UI/UX Sprint 1 (5c): update-available dot moves
+                from Help to Changelog. Updates live on Changelog
+                since Stage 12; the Help dot was a stale leak. */}
+            {item.key === "changelog" && updateAvailable ? (
               <span
                 className="ml-1.5 h-1.5 w-1.5 rounded-full bg-sev-info"
                 aria-label="Update available"
@@ -60,47 +56,12 @@ export function TopNav(_props: TopNavProps = {}) {
         ))}
       </nav>
       <div className="ml-auto flex items-center gap-2">
-        <button
-          type="button"
-          onClick={toggleTheme}
-          aria-label="Toggle theme"
-          className={cn(
-            "h-7 w-7 rounded-[5px] inline-flex items-center justify-center",
-            "border border-border bg-surface-2 text-text-2 hover:bg-[var(--hover)] transition-colors",
-          )}
-        >
-          <Icon name={theme === "dark" ? "sun" : "moon"} size={14} />
-        </button>
-        <NavLink
-          to="/account"
-          className="h-8 w-8 rounded-full bg-surface-sunk text-text-2 text-[11px] font-semibold flex items-center justify-center border border-border hover:bg-[var(--hover)] transition-colors"
-          title={`${user?.full_name || user?.username || ""} — Account`}
-          aria-label="Account"
-        >
-          {initialsOf(user?.full_name ?? user?.username ?? "")}
-        </NavLink>
-        <button
-          type="button"
-          onClick={() => logout.mutate()}
-          aria-label="Sign out"
-          title="Sign out"
-          disabled={logout.isPending}
-          className={cn(
-            "h-7 w-7 rounded-[5px] inline-flex items-center justify-center",
-            "border border-border bg-surface-2 text-text-2 hover:bg-[var(--hover)]",
-            "disabled:opacity-50 transition-colors",
-          )}
-        >
-          <Icon name="arrow_up_right" size={14} />
-        </button>
+        {/* v1.9 UI/UX Sprint 1 (3b): theme/accent/nav + sign-out
+            consolidated into one AvatarMenu popover. Removes
+            three separate icon buttons from the top-nav action
+            rail. */}
+        <AvatarMenu variant="compact" align="bottom" />
       </div>
     </div>
   );
-}
-
-function initialsOf(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return "·";
-  if (parts.length === 1) return (parts[0]?.slice(0, 2) ?? "·").toUpperCase();
-  return ((parts[0]?.[0] ?? "") + (parts[parts.length - 1]?.[0] ?? "")).toUpperCase();
 }

@@ -148,15 +148,17 @@ export function SuggestionsCard({
                 const out = runAnalyzer.data;
                 const total = out?.examined_events_total ?? out?.examined_events ?? 0;
                 const unresolved = out?.examined_events_unresolved ?? 0;
-                const description = out?.skipped_too_few_events
-                  ? `Auditarr saw ${fmtNum(total)} playback event${total === 1 ? "" : "s"} in the last 30 days — the analyzer needs at least 20 resolved events before it surfaces suggestions. Connect Plex or Jellyfin and let some playback accumulate.`
-                  : "The analyzer surfaces recurring playback issues (transcodes, bitrate ceilings, failed playbacks) as Auditarr rule suggestions. Connect Plex or Jellyfin and let some playback accumulate, then come back.";
                 return (
                   <>
                     <EmptyState
+                      variant="strip"
                       icon="rules"
                       title="No suggestions yet"
-                      description={description}
+                      description={
+                        out?.skipped_too_few_events
+                          ? `Auditarr saw ${fmtNum(total)} playback event${total === 1 ? "" : "s"} in 30d — need at least 20 resolved`
+                          : "Connect Plex/Jellyfin and let playback accumulate"
+                      }
                     />
                     {unresolved > 0 ? (
                       <div
