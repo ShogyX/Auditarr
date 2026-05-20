@@ -61,7 +61,7 @@ The installer walks you through generating a secret key, creating the first admi
 
 ```bash
 git clone https://github.com/ShogyX/Auditarr.git
-cd auditarr
+cd Auditarr
 ./install-docker.sh
 ```
 
