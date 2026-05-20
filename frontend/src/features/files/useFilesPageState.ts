@@ -106,6 +106,22 @@ export interface UseFilesPageState {
   activeContainers: Set<string>;
   toggleContainer: (container: string) => void;
   clearCodecsAndContainers: () => void;
+  /* ── v1.9.x — new exclude axes + tri-state cycle helpers ── */
+  sevsExclude: Set<string>;
+  codecsExclude: Set<string>;
+  containersExclude: Set<string>;
+  categoryInclude: Set<string>;
+  categoryExclude: Set<string>;
+  extensionInclude: Set<string>;
+  extensionExclude: Set<string>;
+  cycleSeverity: (value: string) => void;
+  cycleCodec: (value: string) => void;
+  cycleContainer: (value: string) => void;
+  cycleCategory: (value: string) => void;
+  cycleExtension: (value: string) => void;
+  cycleTag: (value: string) => void;
+  cycleRule: (value: string) => void;
+  clearColumnFilter: (column: string) => void;
   /* ── v1.10: tag + rule include/exclude axes ─────────────── */
   tagsInclude: Set<string>;
   tagsExclude: Set<string>;
@@ -185,6 +201,33 @@ export function useFilesPageState(): UseFilesPageState {
     () => new Set(),
   );
   const [activeContainers, setActiveContainers] = useState<Set<string>>(
+    () => new Set(),
+  );
+  // v1.9.x Files-page column filter redesign — exclude axes that
+  // mirror activeSevs / activeCodecs / activeContainers /
+  // category / extension. The new per-column header popover lets
+  // an operator cycle each value off → include → exclude in one
+  // click, so we need a Set for each "exclude" axis alongside the
+  // existing include sets.
+  const [sevsExclude, setSevsExclude] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [codecsExclude, setCodecsExclude] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [containersExclude, setContainersExclude] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [categoryInclude, setCategoryInclude] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [categoryExclude, setCategoryExclude] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [extensionInclude, setExtensionInclude] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [extensionExclude, setExtensionExclude] = useState<Set<string>>(
     () => new Set(),
   );
   // v1.10 — tag / rule include & exclude axes plus extra column
@@ -338,7 +381,20 @@ export function useFilesPageState(): UseFilesPageState {
   const filters: MediaFilters = useMemo(
     () => ({
       library_id: libraryId || undefined,
-      category: category || undefined,
+      // v1.9.x — the legacy single-value ``category`` select still
+      // works for backwards-compat URL deep-links, but the new
+      // per-column header popover writes to ``categoryInclude`` /
+      // ``categoryExclude`` instead. When either Set is non-empty
+      // we send the CSV form; the legacy single-value field only
+      // wins when the new sets are empty.
+      category:
+        categoryInclude.size > 0
+          ? Array.from(categoryInclude).sort().join(",")
+          : category || undefined,
+      category_exclude:
+        categoryExclude.size > 0
+          ? Array.from(categoryExclude).sort().join(",")
+          : undefined,
       search: search.trim() || undefined,
       // Stage 3 (audit follow-up): two changes to the severity
       // wiring:
@@ -356,6 +412,10 @@ export function useFilesPageState(): UseFilesPageState {
           ? Array.from(activeSevs).join(",")
           : undefined,
       severities_empty: activeSevs.size === 0 ? true : undefined,
+      severity_exclude:
+        sevsExclude.size > 0
+          ? Array.from(sevsExclude).sort().join(",")
+          : undefined,
       // Stage 31: comma-join the codec + container sets. Empty
       // set ⇒ undefined ⇒ no filter sent (server treats absent
       // as "all"). Sorting before join keeps the query string
@@ -365,9 +425,25 @@ export function useFilesPageState(): UseFilesPageState {
         activeCodecs.size > 0
           ? Array.from(activeCodecs).sort().join(",")
           : undefined,
+      video_codec_exclude:
+        codecsExclude.size > 0
+          ? Array.from(codecsExclude).sort().join(",")
+          : undefined,
       container:
         activeContainers.size > 0
           ? Array.from(activeContainers).sort().join(",")
+          : undefined,
+      container_exclude:
+        containersExclude.size > 0
+          ? Array.from(containersExclude).sort().join(",")
+          : undefined,
+      extension:
+        extensionInclude.size > 0
+          ? Array.from(extensionInclude).sort().join(",")
+          : undefined,
+      extension_exclude:
+        extensionExclude.size > 0
+          ? Array.from(extensionExclude).sort().join(",")
           : undefined,
       // Stage 27's quarantined / include_quarantined params were
       // removed in Stage 05 (v1.7) — the workflow is gone; the
@@ -447,10 +523,17 @@ export function useFilesPageState(): UseFilesPageState {
     [
       libraryId,
       category,
+      categoryInclude,
+      categoryExclude,
       search,
       activeSevs,
+      sevsExclude,
       activeCodecs,
+      codecsExclude,
       activeContainers,
+      containersExclude,
+      extensionInclude,
+      extensionExclude,
       scope,
       sort,
       visibleColumns,
@@ -479,10 +562,17 @@ export function useFilesPageState(): UseFilesPageState {
   }, [
     libraryId,
     category,
+    categoryInclude,
+    categoryExclude,
     search,
     activeSevs,
+    sevsExclude,
     activeCodecs,
+    codecsExclude,
     activeContainers,
+    containersExclude,
+    extensionInclude,
+    extensionExclude,
     scope,
     sort,
     page,
@@ -596,6 +686,130 @@ export function useFilesPageState(): UseFilesPageState {
   function clearCodecsAndContainers() {
     setActiveCodecs(new Set());
     setActiveContainers(new Set());
+    setCodecsExclude(new Set());
+    setContainersExclude(new Set());
+    setPage(0);
+  }
+
+  // v1.9.x Files-page column filter redesign — per-column tri-state
+  // cycle helper. The popover treats every value as off → include
+  // → exclude → off; this resolves the next state for one value
+  // across the matching include/exclude pair of sets.
+  function cycleAxis(
+    value: string,
+    include: Set<string>,
+    exclude: Set<string>,
+    setInclude: (s: Set<string>) => void,
+    setExclude: (s: Set<string>) => void,
+  ) {
+    const nextInclude = new Set(include);
+    const nextExclude = new Set(exclude);
+    if (include.has(value)) {
+      // include → exclude.
+      nextInclude.delete(value);
+      nextExclude.add(value);
+    } else if (exclude.has(value)) {
+      // exclude → off.
+      nextExclude.delete(value);
+    } else {
+      // off → include.
+      nextInclude.add(value);
+    }
+    setInclude(nextInclude);
+    setExclude(nextExclude);
+    setPage(0);
+  }
+
+  function cycleSeverity(value: string) {
+    cycleAxis(value, activeSevs, sevsExclude, setActiveSevs, setSevsExclude);
+  }
+  function cycleCodec(value: string) {
+    cycleAxis(value, activeCodecs, codecsExclude, setActiveCodecs, setCodecsExclude);
+  }
+  function cycleContainer(value: string) {
+    cycleAxis(
+      value,
+      activeContainers,
+      containersExclude,
+      setActiveContainers,
+      setContainersExclude,
+    );
+  }
+  function cycleCategory(value: string) {
+    cycleAxis(
+      value,
+      categoryInclude,
+      categoryExclude,
+      setCategoryInclude,
+      setCategoryExclude,
+    );
+  }
+  function cycleExtension(value: string) {
+    cycleAxis(
+      value,
+      extensionInclude,
+      extensionExclude,
+      setExtensionInclude,
+      setExtensionExclude,
+    );
+  }
+  // Tags and rules already have include/exclude sets in v1.10 but
+  // exposed only as separate toggle handlers. The new popover wants
+  // a single ``cycle`` call per value, so wrap them in matching
+  // semantics.
+  function cycleTag(value: string) {
+    cycleAxis(value, tagsInclude, tagsExclude, setTagsInclude, setTagsExclude);
+  }
+  function cycleRule(value: string) {
+    cycleAxis(
+      value,
+      rulesInclude,
+      rulesExclude,
+      setRulesInclude,
+      setRulesExclude,
+    );
+  }
+  function clearColumnFilter(column: string) {
+    switch (column) {
+      case "severity":
+        setActiveSevs(new Set(SEVERITY_KEYS));
+        setSevsExclude(new Set());
+        break;
+      case "codec":
+        setActiveCodecs(new Set());
+        setCodecsExclude(new Set());
+        break;
+      case "container":
+        setActiveContainers(new Set());
+        setContainersExclude(new Set());
+        break;
+      case "category":
+        setCategoryInclude(new Set());
+        setCategoryExclude(new Set());
+        setCategory("");
+        break;
+      case "extension":
+        setExtensionInclude(new Set());
+        setExtensionExclude(new Set());
+        break;
+      case "tags":
+        setTagsInclude(new Set());
+        setTagsExclude(new Set());
+        break;
+      case "matched_rules":
+        setRulesInclude(new Set());
+        setRulesExclude(new Set());
+        break;
+      case "subs":
+        setHasSubtitles(undefined);
+        break;
+      case "resolution":
+        setResolutionBucket("");
+        break;
+      case "filename":
+        setPerColumnFilter("filename", "");
+        break;
+    }
     setPage(0);
   }
 
@@ -634,6 +848,22 @@ export function useFilesPageState(): UseFilesPageState {
     activeContainers,
     toggleContainer,
     clearCodecsAndContainers,
+    // v1.9.x — exclude axes + cycle helpers.
+    sevsExclude,
+    codecsExclude,
+    containersExclude,
+    categoryInclude,
+    categoryExclude,
+    extensionInclude,
+    extensionExclude,
+    cycleSeverity,
+    cycleCodec,
+    cycleContainer,
+    cycleCategory,
+    cycleExtension,
+    cycleTag,
+    cycleRule,
+    clearColumnFilter,
     // v1.10 — tag / rule include & exclude and column-axis filters.
     tagsInclude,
     tagsExclude,

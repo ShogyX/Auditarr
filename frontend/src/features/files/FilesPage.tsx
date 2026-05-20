@@ -118,15 +118,8 @@ export function FilesPage() {
               libraries={s.libraries.data ?? []}
               libraryId={s.libraryId}
               onLibrary={s.setLibraryId}
-              category={s.category}
-              onCategory={s.setCategory}
               search={s.search}
               onSearch={s.setSearch}
-              activeCodecs={s.activeCodecs}
-              activeContainers={s.activeContainers}
-              onToggleCodec={s.toggleCodec}
-              onToggleContainer={s.toggleContainer}
-              onClearCodecsAndContainers={s.clearCodecsAndContainers}
               visibleColumns={s.visibleColumns}
               onToggleColumn={s.toggleColumn}
               onResetColumns={s.resetColumns}
@@ -143,56 +136,6 @@ export function FilesPage() {
                   ]),
                 )
               }
-              showColumnFilters={s.showColumnFilters}
-              onToggleColumnFilters={() =>
-                s.setShowColumnFilters(!s.showColumnFilters)
-              }
-              tagsInclude={s.tagsInclude}
-              tagsExclude={s.tagsExclude}
-              tagsIncludeAll={s.tagsIncludeAll}
-              onToggleTagInclude={(tag) => {
-                const next = new Set(s.tagsInclude);
-                if (next.has(tag)) next.delete(tag);
-                else next.add(tag);
-                s.setTagsInclude(next);
-              }}
-              onToggleTagExclude={(tag) => {
-                const next = new Set(s.tagsExclude);
-                if (next.has(tag)) next.delete(tag);
-                else next.add(tag);
-                s.setTagsExclude(next);
-              }}
-              onTagsIncludeAll={s.setTagsIncludeAll}
-              rulesInclude={s.rulesInclude}
-              rulesExclude={s.rulesExclude}
-              rulesIncludeAll={s.rulesIncludeAll}
-              onToggleRuleInclude={(id) => {
-                const next = new Set(s.rulesInclude);
-                if (next.has(id)) next.delete(id);
-                else next.add(id);
-                s.setRulesInclude(next);
-              }}
-              onToggleRuleExclude={(id) => {
-                const next = new Set(s.rulesExclude);
-                if (next.has(id)) next.delete(id);
-                else next.add(id);
-                s.setRulesExclude(next);
-              }}
-              onRulesIncludeAll={s.setRulesIncludeAll}
-              hasSubtitles={s.hasSubtitles}
-              onHasSubtitles={s.setHasSubtitles}
-              resolutionBucket={s.resolutionBucket}
-              onResolutionBucket={s.setResolutionBucket}
-              onClearAdvanced={() => {
-                s.setTagsInclude(new Set());
-                s.setTagsExclude(new Set());
-                s.setTagsIncludeAll(false);
-                s.setRulesInclude(new Set());
-                s.setRulesExclude(new Set());
-                s.setRulesIncludeAll(false);
-                s.setHasSubtitles(undefined);
-                s.setResolutionBucket("");
-              }}
             />
 
             <FilesTable
@@ -208,9 +151,39 @@ export function FilesPage() {
               onOpenDrawer={s.setDrawerFile}
               columnWidths={s.columnWidths}
               onColumnResize={s.setColumnWidth}
-              perColumnFilters={s.perColumnFilters}
-              onPerColumnFilterChange={s.setPerColumnFilter}
-              showColumnFilters={s.showColumnFilters}
+              filterState={{
+                libraryId: s.libraryId,
+                activeSevs: s.activeSevs,
+                sevsExclude: s.sevsExclude,
+                activeCodecs: s.activeCodecs,
+                codecsExclude: s.codecsExclude,
+                activeContainers: s.activeContainers,
+                containersExclude: s.containersExclude,
+                categoryInclude: s.categoryInclude,
+                categoryExclude: s.categoryExclude,
+                extensionInclude: s.extensionInclude,
+                extensionExclude: s.extensionExclude,
+                tagsInclude: s.tagsInclude,
+                tagsExclude: s.tagsExclude,
+                rulesInclude: s.rulesInclude,
+                rulesExclude: s.rulesExclude,
+                hasSubtitles: s.hasSubtitles,
+                resolutionBucket: s.resolutionBucket,
+                filenameSearch: s.perColumnFilters.filename ?? "",
+              }}
+              filterActions={{
+                cycleSeverity: s.cycleSeverity,
+                cycleCodec: s.cycleCodec,
+                cycleContainer: s.cycleContainer,
+                cycleCategory: s.cycleCategory,
+                cycleExtension: s.cycleExtension,
+                cycleTag: s.cycleTag,
+                cycleRule: s.cycleRule,
+                setHasSubtitles: s.setHasSubtitles,
+                setResolutionBucket: s.setResolutionBucket,
+                setFilenameSearch: (v) => s.setPerColumnFilter("filename", v),
+                clearColumnFilter: s.clearColumnFilter,
+              }}
             />
             {s.totalPages > 1 ? (
               <FilesPager

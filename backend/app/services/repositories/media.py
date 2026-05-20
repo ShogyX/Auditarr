@@ -179,6 +179,23 @@ class MediaFilter:
     mtime_after: object | None = None  # datetime | None
     mtime_before: object | None = None  # datetime | None
 
+    # v1.9.x Files-page column filter redesign — exclude axes that
+    # mirror the existing include axes. Each is a CSV string for
+    # parity with its include sibling (single-value collapses to
+    # equality; multi-value uses NOT IN). Empty / whitespace-only
+    # entries are dropped so the UI can send a trailing comma
+    # safely. ``None`` and empty-after-split both mean "no exclude
+    # filter on this axis".
+    #
+    # These let the column-header popovers cycle each value through
+    # off → include → exclude in one click without piling on a
+    # second top-level "Advanced" menu.
+    severity_exclude: str | None = None
+    video_codec_exclude: str | None = None
+    container_exclude: str | None = None
+    category_exclude: str | None = None
+    extension_exclude: str | None = None
+
 
 SORTABLE_COLUMNS: tuple[str, ...] = (
     "path",
@@ -265,7 +282,25 @@ class MediaRepository:
         if filt.library_id:
             conditions.append(MediaFile.library_id == filt.library_id)
         if filt.category:
-            conditions.append(MediaFile.category == filt.category)
+            # Stage 9 audit follow-up + v1.9.x — accept either a
+            # single value (legacy single-select toolbar dropdown)
+            # or a CSV list (new per-column header popover with
+            # multi-include).
+            cats = [c.strip() for c in filt.category.split(",") if c.strip()]
+            if len(cats) == 1:
+                conditions.append(MediaFile.category == cats[0])
+            elif len(cats) > 1:
+                conditions.append(MediaFile.category.in_(cats))
+        if filt.category_exclude:
+            cats_x = [
+                c.strip()
+                for c in filt.category_exclude.split(",")
+                if c.strip()
+            ]
+            if len(cats_x) == 1:
+                conditions.append(MediaFile.category != cats_x[0])
+            elif len(cats_x) > 1:
+                conditions.append(MediaFile.category.notin_(cats_x))
         # Stage 3: scope tri-state. Applied independently of the exact
         # ``category`` filter; if both are set, the more specific one
         # (category equality) wins because it's a strict subset of any
@@ -284,8 +319,38 @@ class MediaRepository:
                 conditions.append(MediaFile.severity == severities[0])
             elif len(severities) > 1:
                 conditions.append(MediaFile.severity.in_(severities))
+        if filt.severity_exclude:
+            sevs_x = [
+                s.strip()
+                for s in filt.severity_exclude.split(",")
+                if s.strip()
+            ]
+            if len(sevs_x) == 1:
+                conditions.append(MediaFile.severity != sevs_x[0])
+            elif len(sevs_x) > 1:
+                conditions.append(MediaFile.severity.notin_(sevs_x))
         if filt.extension:
-            conditions.append(MediaFile.extension == filt.extension.lower())
+            # Accept either single value (legacy) or CSV (new
+            # per-column popover multi-include).
+            exts = [
+                e.strip().lstrip(".").lower()
+                for e in filt.extension.split(",")
+                if e.strip()
+            ]
+            if len(exts) == 1:
+                conditions.append(MediaFile.extension == exts[0])
+            elif len(exts) > 1:
+                conditions.append(MediaFile.extension.in_(exts))
+        if filt.extension_exclude:
+            exts_x = [
+                e.strip().lstrip(".").lower()
+                for e in filt.extension_exclude.split(",")
+                if e.strip()
+            ]
+            if len(exts_x) == 1:
+                conditions.append(MediaFile.extension != exts_x[0])
+            elif len(exts_x) > 1:
+                conditions.append(MediaFile.extension.notin_(exts_x))
         if filt.is_orphaned is not None:
             conditions.append(MediaFile.is_orphaned.is_(filt.is_orphaned))
         # Stage 27's ``quarantined`` predicate was removed in Stage 05
@@ -305,6 +370,16 @@ class MediaRepository:
                 conditions.append(MediaFile.video_codec == codecs[0])
             elif len(codecs) > 1:
                 conditions.append(MediaFile.video_codec.in_(codecs))
+        if filt.video_codec_exclude:
+            codecs_x = [
+                c.strip()
+                for c in filt.video_codec_exclude.split(",")
+                if c.strip()
+            ]
+            if len(codecs_x) == 1:
+                conditions.append(MediaFile.video_codec != codecs_x[0])
+            elif len(codecs_x) > 1:
+                conditions.append(MediaFile.video_codec.notin_(codecs_x))
         if filt.container:
             containers = [
                 c.strip()
@@ -315,6 +390,16 @@ class MediaRepository:
                 conditions.append(MediaFile.container == containers[0])
             elif len(containers) > 1:
                 conditions.append(MediaFile.container.in_(containers))
+        if filt.container_exclude:
+            conts_x = [
+                c.strip()
+                for c in filt.container_exclude.split(",")
+                if c.strip()
+            ]
+            if len(conts_x) == 1:
+                conditions.append(MediaFile.container != conts_x[0])
+            elif len(conts_x) > 1:
+                conditions.append(MediaFile.container.notin_(conts_x))
         if filt.search:
             like = f"%{filt.search.lower()}%"
             conditions.append(func.lower(MediaFile.path).like(like))

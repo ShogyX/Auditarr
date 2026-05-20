@@ -1,21 +1,26 @@
 /**
- * Stage 3 — Files toolbar.
+ * Files toolbar — v1.9.x slimmed for the column-filter redesign.
  *
- * Extracted from the inline ``FilterToolbar`` in ``FilesPage.tsx``.
- * Preserves the exact CSS contract (``.files-toolbar``,
- * ``.files-toolbar-search``) and DOM shape so the existing
- * ``FilesPage.test.tsx`` selectors continue to match.
+ * The pre-redesign toolbar carried the full filter surface: library
+ * picker, category picker, codec/container popover, "Advanced"
+ * popover (tags / rules / subs / resolution), and the per-column
+ * filter-row toggle. All of those moved INTO the column-header
+ * popovers in v1.9.x — every column header now has its own
+ * search-and-include/exclude dialog, so the toolbar's job shrinks
+ * to:
  *
- * Owns layout only — all state and handlers flow in from the parent so
- * the FilesPage hook (``useFilesPageState``) remains the single source
- * of truth for filter values and URL deep-link state.
+ *   * Global path search (fast scan across every column)
+ *   * Library scope select (page-level, not a column)
+ *   * Column visibility menu
+ *   * Result count
+ *   * Selection action bar (delete, optimise, tag, …)
  *
- * Composition note: the search input keeps its ``.settings-input`` class
- * deliberately. Migrating to the Stage 1 ``Input variant="search"``
- * primitive would change the rendered DOM and require updating the
- * stage 31 codec-filter test which selects on placeholder text. We
- * defer that swap to "Stage 3b: DataGrid adoption" once a visual-diff
- * baseline locks the current rendering.
+ * Per-column axes — category, codec, container, severity, codec,
+ * tags, rules, subs, resolution, extension, filename — are now
+ * filtered exclusively via the FilesColumnFilter popover on each
+ * column header. The toolbar no longer needs handlers for them.
+ *
+ * Selection actions are unchanged from the pre-redesign shape.
  */
 
 import { Icon } from "@/components/ui/Icon";
@@ -25,11 +30,6 @@ import {
   type FilesColumnKey,
 } from "@/stores/filesPrefsStore";
 
-import type { ResolutionBucket } from "@/hooks/useMedia";
-
-import { AdvancedFilterMenu } from "./AdvancedFilterMenu";
-import { CATEGORY_OPTIONS } from "./filesShared";
-import { CodecFilterMenu } from "./CodecFilterMenu";
 import { ColumnVisibilityMenu } from "./ColumnVisibilityMenu";
 import { FilesSelectionActions } from "./FilesSelectionActions";
 
@@ -37,22 +37,8 @@ export interface FilesToolbarProps {
   libraries: { id: string; name: string }[];
   libraryId: string;
   onLibrary: (v: string) => void;
-  category: string;
-  onCategory: (v: string) => void;
-  // Stage 27's ``quarantineView`` + ``onQuarantineView`` props
-  // lived here. Stage 05 (v1.7) retired the quarantine workflow
-  // (Section A.0 — "delete means delete"); the toolbar no longer
-  // exposes a quarantine select.
   search: string;
   onSearch: (v: string) => void;
-  /** Stage 31: codec + container filter sets. The picker lives in its
-   *  own popover (``CodecFilterMenu``); the toolbar just forwards the
-   *  state and the per-checkbox handlers. */
-  activeCodecs: Set<string>;
-  activeContainers: Set<string>;
-  onToggleCodec: (codec: string) => void;
-  onToggleContainer: (container: string) => void;
-  onClearCodecsAndContainers: () => void;
   visibleColumns: FilesColumnKey[];
   onToggleColumn: (key: FilesColumnKey) => void;
   onResetColumns: () => void;
@@ -60,39 +46,11 @@ export interface FilesToolbarProps {
   shown: number;
   selectionCount: number;
   selectedIds: Set<string>;
-  /** v1.9 Stage 2.4 — optional id→filename map for the delete
-   *  confirmation dialog. The page passes the currently-rendered
-   *  rows; the toolbar threads it through to the selection bar.
-   *  Optional so callers that don't have names on hand still work
-   *  (the dialog falls back to a placeholder). */
+  /** v1.9 Stage 2.4 — id→filename map for the delete-confirmation
+   *  dialog so it can show real names instead of placeholders.
+   *  Optional so callers without names on hand still work. */
   selectedNames?: Map<string, string>;
   onClearSelection: () => void;
-  /** Stage 02 — per-column filter row toggle. When true, the
-   *  ``<FilesTable>`` renders a filter input beneath each
-   *  sortable column header. Defaults off so the toolbar shows
-   *  the same on a fresh install. */
-  showColumnFilters?: boolean;
-  onToggleColumnFilters?: () => void;
-  /** v1.10 — Advanced filter axes (tags + rules include/exclude,
-   *  subtitles tri-state, resolution bucket). All optional so test
-   *  mounts that don't care about the menu still type-check. */
-  tagsInclude?: Set<string>;
-  tagsExclude?: Set<string>;
-  tagsIncludeAll?: boolean;
-  onToggleTagInclude?: (tag: string) => void;
-  onToggleTagExclude?: (tag: string) => void;
-  onTagsIncludeAll?: (v: boolean) => void;
-  rulesInclude?: Set<string>;
-  rulesExclude?: Set<string>;
-  rulesIncludeAll?: boolean;
-  onToggleRuleInclude?: (ruleId: string) => void;
-  onToggleRuleExclude?: (ruleId: string) => void;
-  onRulesIncludeAll?: (v: boolean) => void;
-  hasSubtitles?: boolean | undefined;
-  onHasSubtitles?: (v: boolean | undefined) => void;
-  resolutionBucket?: ResolutionBucket | "";
-  onResolutionBucket?: (v: ResolutionBucket | "") => void;
-  onClearAdvanced?: () => void;
 }
 
 export function FilesToolbar(props: FilesToolbarProps) {
@@ -100,15 +58,8 @@ export function FilesToolbar(props: FilesToolbarProps) {
     libraries,
     libraryId,
     onLibrary,
-    category,
-    onCategory,
     search,
     onSearch,
-    activeCodecs,
-    activeContainers,
-    onToggleCodec,
-    onToggleContainer,
-    onClearCodecsAndContainers,
     visibleColumns,
     onToggleColumn,
     onResetColumns,
@@ -117,8 +68,6 @@ export function FilesToolbar(props: FilesToolbarProps) {
     selectionCount,
     selectedIds,
     onClearSelection,
-    showColumnFilters = false,
-    onToggleColumnFilters,
   } = props;
 
   return (
@@ -153,101 +102,11 @@ export function FilesToolbar(props: FilesToolbarProps) {
         ))}
       </select>
 
-      <select
-        className="settings-input"
-        value={category}
-        onChange={(e) => onCategory(e.target.value)}
-        aria-label="Category filter"
-      >
-        {CATEGORY_OPTIONS.map((opt) => (
-          <option key={opt.value} value={opt.value}>
-            {opt.label}
-          </option>
-        ))}
-      </select>
-
-      {/* Stage 27 rendered a tri-state quarantine view select here
-          (hide/include/only). Stage 05 (v1.7) removed it — the
-          quarantine workflow it served is gone. */}
-
-      {/* Stage 31: codec + container picker. Lives between the
-          built-in <select>s and the column-visibility menu — its
-          popover sits in the same row visually but opens
-          downward, matching the column menu. */}
-      <CodecFilterMenu
-        selectedCodecs={activeCodecs}
-        selectedContainers={activeContainers}
-        onToggleCodec={onToggleCodec}
-        onToggleContainer={onToggleContainer}
-        onClear={onClearCodecsAndContainers}
-      />
-
-      {/* v1.10 — Advanced filter popover lives next to the codec
-          menu so all the "narrow the view" affordances cluster
-          together visually. Only renders when the page passes
-          the handlers, so test mounts without these still work. */}
-      {props.onToggleTagInclude &&
-      props.onToggleTagExclude &&
-      props.onToggleRuleInclude &&
-      props.onToggleRuleExclude &&
-      props.onHasSubtitles &&
-      props.onResolutionBucket &&
-      props.onClearAdvanced &&
-      props.onTagsIncludeAll &&
-      props.onRulesIncludeAll ? (
-        <AdvancedFilterMenu
-          tagsInclude={props.tagsInclude ?? new Set()}
-          tagsExclude={props.tagsExclude ?? new Set()}
-          tagsIncludeAll={!!props.tagsIncludeAll}
-          onToggleTagInclude={props.onToggleTagInclude}
-          onToggleTagExclude={props.onToggleTagExclude}
-          onTagsIncludeAll={props.onTagsIncludeAll}
-          rulesInclude={props.rulesInclude ?? new Set()}
-          rulesExclude={props.rulesExclude ?? new Set()}
-          rulesIncludeAll={!!props.rulesIncludeAll}
-          onToggleRuleInclude={props.onToggleRuleInclude}
-          onToggleRuleExclude={props.onToggleRuleExclude}
-          onRulesIncludeAll={props.onRulesIncludeAll}
-          hasSubtitles={props.hasSubtitles}
-          onHasSubtitles={props.onHasSubtitles}
-          resolutionBucket={props.resolutionBucket ?? ""}
-          onResolutionBucket={props.onResolutionBucket}
-          onClearAll={props.onClearAdvanced}
-        />
-      ) : null}
-
       <div className="flex-1" />
 
       <span className="text-[12px] text-muted whitespace-nowrap">
         {fmtNum(shown)} of {fmtNum(total)} files
       </span>
-
-      {/* Stage 02 — per-column filter toggle. Renders a small icon
-          button between the count and the column-visibility menu.
-          Off by default; pressing it surfaces the filter row in
-          the table header. Kept optional so existing test mounts
-          of FilesToolbar without these props still work. */}
-      {onToggleColumnFilters ? (
-        <button
-          type="button"
-          className="settings-input flex items-center gap-1 px-2"
-          aria-pressed={showColumnFilters}
-          aria-label={
-            showColumnFilters
-              ? "Hide per-column filters"
-              : "Show per-column filters"
-          }
-          onClick={onToggleColumnFilters}
-          title={
-            showColumnFilters
-              ? "Hide per-column filters"
-              : "Show per-column filters"
-          }
-        >
-          <Icon name="filter" size={14} />
-          <span className="text-[11.5px]">Filter</span>
-        </button>
-      ) : null}
 
       <ColumnVisibilityMenu
         columns={FILES_COLUMNS}

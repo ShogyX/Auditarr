@@ -13,12 +13,28 @@
  */
 import { describe, expect, it, beforeEach } from "vitest";
 import { render } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import { FilesTable } from "./FilesTable";
+import {
+  EMPTY_FILTER_STATE,
+  NOOP_FILTER_ACTIONS,
+} from "./_testFixtures";
 import {
   useFilesPrefs,
   effectiveColumnWidth,
 } from "@/stores/filesPrefsStore";
+
+// v1.9.x — the FilesColumnHeaderFilter calls ``useRules`` and a
+// tag-catalog ``useQuery``, so every render of the FilesTable
+// needs a QueryClient context, even when this test never
+// exercises those code paths.
+function wrap(node: React.ReactNode) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return <QueryClientProvider client={client}>{node}</QueryClientProvider>;
+}
 
 function makeListMock() {
   return {
@@ -60,7 +76,6 @@ describe("FilesTable — Stage 02 column resize", () => {
     // Reset the persisted store so each test starts from defaults.
     useFilesPrefs.setState({
       columnWidths: {},
-      perColumnFilters: {},
     });
     // Make sure localStorage doesn't leak between tests.
     window.localStorage.clear();
@@ -69,7 +84,7 @@ describe("FilesTable — Stage 02 column resize", () => {
   it("commits a new width on pointerup", () => {
     const noop = () => {};
     const { container } = render(
-      <FilesTable
+      wrap(<FilesTable
         list={makeListMock() as never}
         visibleColumns={["filename", "category", "severity", "size", "codec"]}
         sort={{ key: "severity", dir: "desc" }}
@@ -84,10 +99,9 @@ describe("FilesTable — Stage 02 column resize", () => {
         onColumnResize={(key, width) => {
           useFilesPrefs.getState().setColumnWidth(key, width);
         }}
-        perColumnFilters={{}}
-        onPerColumnFilterChange={noop}
-        showColumnFilters={false}
-      />,
+        filterState={EMPTY_FILTER_STATE}
+        filterActions={NOOP_FILTER_ACTIONS}
+      />),
     );
 
     // Find the resize handle on the size column.
@@ -147,7 +161,7 @@ describe("FilesTable — Stage 02 column resize", () => {
     const noop = () => {};
     let commits = 0;
     const { container } = render(
-      <FilesTable
+      wrap(<FilesTable
         list={makeListMock() as never}
         visibleColumns={["filename", "severity", "size"]}
         sort={{ key: "severity", dir: "desc" }}
@@ -162,10 +176,9 @@ describe("FilesTable — Stage 02 column resize", () => {
         onColumnResize={() => {
           commits += 1;
         }}
-        perColumnFilters={{}}
-        onPerColumnFilterChange={noop}
-        showColumnFilters={false}
-      />,
+        filterState={EMPTY_FILTER_STATE}
+        filterActions={NOOP_FILTER_ACTIONS}
+      />),
     );
     const handle = container.querySelector<HTMLSpanElement>(
       'span[aria-label="Adjust size column width"]',
