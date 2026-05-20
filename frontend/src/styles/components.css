@@ -1690,8 +1690,17 @@ select.settings-input {
 .files-page .card {
   overflow: visible;
 }
+/* The sticky ``thead th`` pins at top: 0 of its scrolling ancestor.
+   Browsers normalise a sibling axis with ``overflow-x: auto`` so the
+   y-axis effectively becomes ``auto`` too — meaning ``.files-table-
+   wrap`` is itself the scroll container. Don't push the sticky
+   thead down by ``--header-h``: that AppShell-header offset only
+   makes sense when the scroll container is the viewport (which it
+   isn't here). Pre-fix, the thead floated ``--header-h`` (56px)
+   below its natural position and overlapped the first data row,
+   which was rendered partially behind the column-header bar. */
 .files-page .files-table thead th {
-  top: var(--header-h);
+  top: 0;
 }
 
 .app-main-top {
