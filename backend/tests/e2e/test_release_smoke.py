@@ -227,8 +227,8 @@ async def test_release_version_is_1_9_0(smoke_client: AsyncClient) -> None:
     """The release artifact ships at 1.9.0 — verified at the
     Python ``__version__`` level (the source of truth) and via
     the application log on startup."""
-    assert __version__ == "1.9.0", (
-        f"expected __version__='1.9.0', got {__version__!r}"
+    assert __version__.startswith("1.9.0"), (
+        f"expected __version__ to start with '1.9.0', got {__version__!r}"
     )
 
 
@@ -244,9 +244,10 @@ async def test_health_reports_version(smoke_client: AsyncClient) -> None:
     assert resp.status_code == 200
     body = resp.json()
     # The health envelope is allowed to vary across versions;
-    # we only assert the version field is present + 1.9.0.
-    assert body.get("version") == "1.9.0", (
-        f"health.version should be 1.9.0; got {body.get('version')!r}"
+    # we only assert the version field is present + starts with 1.9.0
+    # (suffixes like "-updater-e2e" are valid for marker builds).
+    assert (body.get("version") or "").startswith("1.9.0"), (
+        f"health.version should start with 1.9.0; got {body.get('version')!r}"
     )
 
 
