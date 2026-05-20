@@ -38,10 +38,21 @@ class ApiClient {
   private refreshPromise: Promise<AuthTokens | null> | null = null;
 
   async request<T>(path: string, init: RequestInit = {}, retry = true): Promise<T> {
-    // Reject absolute URLs at the boundary so this client can't
-    // be turned into an SSRF gadget — every request must land
-    // under ``API_ROOT``.
-    if (path.startsWith("http")) {
+    // Reject anything that could escape the API_ROOT prefix. The
+    // path must start with a single ``/`` and contain only the
+    // characters legal in an HTTP request-target (RFC 3986 pchar +
+    // ``/?&=``). Without this, a caller that mixes user data into
+    // ``path`` (e.g. ``apiClient.get(`/things/${id}`)`` where ``id``
+    // came from a URL parameter) could craft a string like
+    // ``//evil.com`` or ``%2F%2Fevil.com`` — which a downstream
+    // ``new URL`` would resolve cross-origin — and use this client
+    // as a CSRF/SSRF gadget. (Also silences CodeQL
+    // js/client-side-request-forgery.)
+    if (
+      !path.startsWith("/") ||
+      path.startsWith("//") ||
+      !/^\/[A-Za-z0-9\-._~!$&'()*+,;=:@/?%]*$/.test(path)
+    ) {
       throw new ApiError(0, {
         code: "client_invalid_path",
         message: "apiClient only accepts relative paths under /api/v1",
