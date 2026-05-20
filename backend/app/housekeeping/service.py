@@ -33,6 +33,7 @@ from app.models.housekeeping_run import HousekeepingRun
 from app.models.job_run import JobRun
 from app.models.notification_delivery import NotificationDelivery
 from app.models.rule_evaluation import RuleEvaluation
+from app.models.update_apply import UpdateApply
 from app.models.update_check import UpdateCheck
 from app.utils.datetime import utcnow
 
@@ -45,6 +46,10 @@ class HousekeepingReport:
 
     notification_deliveries: int = 0
     update_checks: int = 0
+    # v1.9.x — terminal-state UpdateApply rows trimmed past
+    # ``housekeeping_update_apply_retention_days``. Open / running
+    # rows are deliberately left alone — the reaper handles those.
+    update_applies: int = 0
     rule_evaluations: int = 0
     job_runs: int = 0
     # v1.9 OP-10 (caveat 7) — count of PlaybackSession rows
@@ -59,6 +64,7 @@ class HousekeepingReport:
         return (
             self.notification_deliveries
             + self.update_checks
+            + self.update_applies
             + self.rule_evaluations
             + self.job_runs
             + self.stuck_sessions_swept
@@ -100,6 +106,25 @@ class HousekeepingService:
                     delete(UpdateCheck).where(UpdateCheck.checked_at < cutoff)
                 )
                 report.update_checks = result.rowcount or 0
+
+            # v1.9.x — age out completed / failed / cancelled UpdateApply
+            # rows so the Updates panel's recent-applies list doesn't
+            # accumulate forever. The reaper handles the open-state
+            # rows; this only trims terminal ones — running rows older
+            # than the retention window would be ``stale`` (a bug worth
+            # surfacing), so we exclude them explicitly.
+            applies_days = self._settings.housekeeping_update_apply_retention_days
+            if applies_days > 0:
+                cutoff = now - _dt.timedelta(days=applies_days)
+                result = await self._session.execute(
+                    delete(UpdateApply).where(
+                        UpdateApply.started_at < cutoff,
+                        UpdateApply.status.in_(
+                            ("completed", "failed", "cancelled")
+                        ),
+                    )
+                )
+                report.update_applies = result.rowcount or 0
 
             rules_days = self._settings.housekeeping_rule_evaluation_retention_days
             if rules_days > 0:
@@ -176,6 +201,7 @@ class HousekeepingService:
             trigger=trigger,
             deliveries=report.notification_deliveries,
             update_checks=report.update_checks,
+            update_applies=report.update_applies,
             rule_evaluations=report.rule_evaluations,
             job_runs=report.job_runs,
             stuck_sessions=report.stuck_sessions_swept,
@@ -201,6 +227,7 @@ class HousekeepingService:
                 finished_at=finished_at,
                 deliveries_deleted=report.notification_deliveries,
                 update_checks_deleted=report.update_checks,
+                update_applies_deleted=report.update_applies,
                 rule_evaluations_deleted=report.rule_evaluations,
                 job_runs_deleted=report.job_runs,
                 error=error,

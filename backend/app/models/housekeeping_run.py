@@ -48,6 +48,12 @@ class HousekeepingRun(Base):
     update_checks_deleted: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0
     )
+    # v1.9.x — terminal-state UpdateApply rows trimmed. ``server_default``
+    # backfills pre-existing rows to 0 on the additive migration so the
+    # column can stay NOT NULL.
+    update_applies_deleted: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default="0", default=0
+    )
     rule_evaluations_deleted: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0
     )

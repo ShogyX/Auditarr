@@ -241,6 +241,11 @@ class Settings(BaseSettings):
     housekeeping_update_check_retention_days: int = 90
     housekeeping_rule_evaluation_retention_days: int = 0  # kept indefinitely
     housekeeping_job_run_retention_days: int = 60
+    # v1.9.x — Updates panel's recent-applies list. The default is
+    # the same 90 days as update_checks; pre-fix-chain failed applies
+    # (e.g. the triple-printed URL bug) lingered visibly otherwise
+    # because nothing aged them out.
+    housekeeping_update_apply_retention_days: int = 90
 
     # ── Rate limiting (Stage 13) ───────────────────────────────
     # Sliding-window rate limit on auth endpoints. The default — 10

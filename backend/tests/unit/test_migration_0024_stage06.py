@@ -93,7 +93,10 @@ def test_full_chain_reaches_head_without_errors(fresh_db: Path) -> None:
     # v1.9 Stage 1 (updater commit-based feed) bumps to
     # 0031_updater_commit_columns for the commit SHA / date
     # columns on update_checks.
-    assert row[0] == "0031_updater_commit_columns"
+    # v1.9.x housekeeping follow-up bumps to
+    # 0032_hk_update_applies_col adding the
+    # update_applies_deleted counter to housekeeping_runs.
+    assert row[0] == "0032_hk_update_applies_col"
 
 
 def test_vt_status_column_exists(fresh_db: Path) -> None:

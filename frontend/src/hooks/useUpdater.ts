@@ -57,6 +57,14 @@ export interface UpdateApply {
 }
 
 // ── Hooks ─────────────────────────────────────────────────────
+//
+// Every updater query opts into ``refetchOnWindowFocus``. The Updates
+// panel lingers in a browser tab between operator visits; without
+// this, a transient feed failure ("HTTP 404") stays painted on the
+// Pill until the next ``refetchInterval`` tick fires, even though
+// returning focus is the strongest signal the operator wants fresh
+// state. With it, switching back to the tab kicks a refetch and the
+// panel reconciles immediately.
 export function useUpdaterStatus() {
   return useQuery({
     queryKey: ["updater", "status"],
@@ -64,6 +72,7 @@ export function useUpdaterStatus() {
     // Poll every 30s so the sidebar badge picks up new release activity.
     refetchInterval: 30_000,
     staleTime: 15_000,
+    refetchOnWindowFocus: true,
   });
 }
 
@@ -72,6 +81,7 @@ export function useUpdateChecks(limit = 20) {
     queryKey: ["updater", "checks", limit],
     queryFn: () => apiClient.get<UpdateCheck[]>(`/updater/checks?limit=${limit}`),
     staleTime: 30_000,
+    refetchOnWindowFocus: true,
   });
 }
 
@@ -81,6 +91,7 @@ export function useUpdateApplies(limit = 20) {
     queryFn: () => apiClient.get<UpdateApply[]>(`/updater/applies?limit=${limit}`),
     refetchInterval: 10_000,
     staleTime: 5_000,
+    refetchOnWindowFocus: true,
   });
 }
 
