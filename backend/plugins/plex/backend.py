@@ -328,7 +328,6 @@ class PlexProvider(IntegrationProvider):
 
             entries: list[dict] = []
             pages_walked = 0
-            stop_reason = "unknown"
             for page_idx in range(self._HISTORY_PAGE_CAP):
                 container_start = page_idx * self._HISTORY_PAGE_SIZE
                 try:

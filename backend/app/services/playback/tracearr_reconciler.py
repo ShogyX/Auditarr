@@ -82,13 +82,6 @@ _RECONCILE_BATCH_LIMIT = 200
 # media_file_id-NULL is the queue cursor.
 _RECONCILE_WALL_BUDGET_SECONDS = 25
 
-# Cross-source pairing window — used by the legacy title-fuzzy
-# branch when neither side has a resolved media_file_id yet. 60 s
-# is a clock-skew floor; the smarter same-server match (see
-# ``_shadow_tracearr_against_other_sources``) uses a wider
-# duration-aware window instead.
-_CROSS_SOURCE_WINDOW = _dt.timedelta(seconds=60)
-
 # v1.9.x — same-server pairing window. Plex's history endpoint
 # returns ``viewedAt`` ≈ the time the play crossed the "watched"
 # threshold (typically near the end of the play); Tracearr's
@@ -255,7 +248,6 @@ def parse_tracearr_pseudo_path(path: str) -> ParsedIdentity | None:
 
 # ── Matching helpers ───────────────────────────────────────────
 _NORMALIZE_RE = re.compile(r"[^a-z0-9]+")
-_SE_PATTERN_RE = re.compile(r"s(\d{1,3})e(\d{1,4})", re.IGNORECASE)
 
 
 def _normalize(text: str) -> str:

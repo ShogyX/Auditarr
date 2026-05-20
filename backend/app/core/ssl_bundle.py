@@ -81,7 +81,6 @@ _OS_BUNDLE_CANDIDATES: tuple[str, ...] = (
 # do the filesystem walk.
 _resolved_path: str | None = None
 _resolved_lock = threading.Lock()
-_resolve_attempted = False
 
 
 def _try_certifi() -> str | None:
@@ -162,7 +161,7 @@ def resolve_ca_bundle() -> str:
             usable file. The exception message lists every path
             tried so the operator can fix their deployment.
     """
-    global _resolved_path, _resolve_attempted
+    global _resolved_path
 
     if _resolved_path is not None:
         return _resolved_path
@@ -175,11 +174,9 @@ def resolve_ca_bundle() -> str:
             path = resolver()
             if path is not None:
                 _resolved_path = path
-                _resolve_attempted = True
                 log.info("ssl.ca_bundle_resolved", path=path)
                 return path
 
-        _resolve_attempted = True
         tried_env_vars = ", ".join(
             f"{v}={os.environ.get(v) or '<unset>'}"
             for v in ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE")
@@ -245,7 +242,6 @@ def startup_sanity_check(*, fatal: bool = False) -> bool:
 def reset_cache_for_tests() -> None:
     """Test hook — clears the resolved-path cache so a test can
     monkeypatch the filesystem / env and re-resolve."""
-    global _resolved_path, _resolve_attempted
+    global _resolved_path
     with _resolved_lock:
         _resolved_path = None
-        _resolve_attempted = False
