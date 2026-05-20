@@ -9,6 +9,7 @@
  * filename column's search input writes through the parent's
  * ``setFilenameSearch`` callback.
  */
+import type { ReactNode } from "react";
 import { describe, expect, it, beforeEach } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -49,7 +50,7 @@ function makeListMock() {
   };
 }
 
-function wrap(node: React.ReactNode) {
+function wrap(node: ReactNode) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });

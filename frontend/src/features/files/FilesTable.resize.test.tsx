@@ -11,6 +11,7 @@
  * table and we don't need the route / scope-bar / toolbar context
  * to exercise it.
  */
+import type { ReactNode } from "react";
 import { describe, expect, it, beforeEach } from "vitest";
 import { render } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -29,7 +30,7 @@ import {
 // tag-catalog ``useQuery``, so every render of the FilesTable
 // needs a QueryClient context, even when this test never
 // exercises those code paths.
-function wrap(node: React.ReactNode) {
+function wrap(node: ReactNode) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
