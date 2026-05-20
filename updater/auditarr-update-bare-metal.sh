@@ -100,12 +100,25 @@ write_status() {
 }
 
 # Pull a URL with curl, retry up to 3 times, with a hard wall clock.
-# Honors template ``%s`` substitution. Returns 0 on success.
+# Substitutes every ``%s`` in ``template`` with ``version``. Returns 0
+# on success.
+#
+# v1.9.x: the previous implementation used ``printf "$template"
+# "$version" "$version" "$version"`` to accommodate templates that
+# referenced the version three times (the legacy checksum URL form).
+# That worked for those, but for the common single-``%s`` GitHub
+# commit-archive template printf RECYCLES the format string for each
+# extra argument:
+#
+#   printf "%s" a b c  →  abc
+#
+# So a single-slot template was emitted three times concatenated,
+# yielding a bogus URL like ``…/<sha>.tar.gz…/<sha>.tar.gz…/<sha>.tar.gz``
+# that GitHub returns 404 on. Use bash parameter expansion instead
+# — it replaces every ``%s`` regardless of count, and never recycles.
 fetch() {
     local template="$1" version="$2" dest="$3"
-    local url
-    # shellcheck disable=SC2059
-    url="$(printf "$template" "$version" "$version" "$version")"
+    local url="${template//%s/$version}"
     log "fetching $url"
     curl --silent --show-error --fail --location \
          --max-time "$DOWNLOAD_TIMEOUT" --connect-timeout 30 \

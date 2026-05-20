@@ -416,29 +416,91 @@ if [[ "$PKG_MGR" == "apt" ]]; then
     # path; falling back to compiling from source is out of scope for
     # this script — the operator should run Ubuntu 24.04 or pick
     # a 3.12-bearing distro.
+    # Resolve a Python 3.12+ interpreter. Order:
+    #   1. apt-managed python3.12 / python3.13 already on PATH.
+    #   2. apt's repo carries python3.12 (Ubuntu 24.04+) — install it.
+    #   3. ``uv`` (https://docs.astral.sh/uv/) is on PATH — bootstrap
+    #      a portable CPython 3.12. Works on Debian 12 where 3.12 isn't
+    #      in the distro repos.
+    #   4. A python3.12 binary on PATH that didn't come from apt
+    #      (e.g. the operator pre-installed via uv / pyenv / asdf).
     PYTHON_BIN=""
+    PYTHON_FROM_UV=0
+
+    # Helper: is the given python binary one apt manages? Used to
+    # decide whether we should ask apt for the matching -venv -dev
+    # packages or trust that the toolchain ships its own.
+    _is_apt_python() {
+        local bin="$1"
+        local resolved
+        resolved="$(readlink -f "$bin" 2>/dev/null || echo "$bin")"
+        # apt-installed Pythons live under /usr/bin or /usr/lib.
+        [[ "$resolved" == /usr/bin/* || "$resolved" == /usr/lib/* ]]
+    }
+
     for candidate in python3.12 python3.13; do
         if command -v "$candidate" >/dev/null 2>&1; then
-            PYTHON_BIN="$candidate"
+            if _is_apt_python "$(command -v "$candidate")"; then
+                PYTHON_BIN="$candidate"
+            else
+                # Found on PATH but not under /usr — uv / pyenv / asdf
+                # / similar. Use its absolute path and skip the apt
+                # ``-venv`` / ``-dev`` follow-ups.
+                PYTHON_BIN="$(command -v "$candidate")"
+                PYTHON_FROM_UV=1
+                ok "Found non-apt Python 3.12 at $PYTHON_BIN"
+            fi
             break
         fi
     done
 
     if [[ -z "$PYTHON_BIN" ]]; then
-        # Try to install python3.12 from the distro repo first.
-        if apt-cache show python3.12 >/dev/null 2>&1; then
+        # Try to install python3.12 from the distro repo first. We
+        # require an EXACT package-name match here; ``apt-cache show
+        # python3.12`` matches ``postgresql-plpython3-12`` on Debian
+        # 12 (substring search), which would route us into the
+        # apt-get install path and then fail with "Unable to locate
+        # package python3.12-venv". ``--names-only`` + the explicit
+        # ^...$ anchor avoids the false positive.
+        if apt-cache --names-only search '^python3\.12$' 2>/dev/null \
+                | grep -q '^python3\.12 '; then
             apt-get install -y -qq python3.12 python3.12-venv python3.12-dev
             PYTHON_BIN="python3.12"
+        elif command -v uv >/dev/null 2>&1; then
+            # Debian 12 / older Ubuntus don't carry python3.12 in their
+            # repos. ``uv`` ships portable CPython builds — no PPA,
+            # no compile, no operator action.
+            info "python3.12 not in apt; bootstrapping via uv"
+            uv python install 3.12 >/dev/null 2>&1 || true
+            UV_PY_312="$(uv python find 3.12 2>/dev/null || true)"
+            if [[ -n "$UV_PY_312" && -x "$UV_PY_312" ]]; then
+                PYTHON_BIN="$UV_PY_312"
+                PYTHON_FROM_UV=1
+                ok "Using uv-managed Python 3.12 at $UV_PY_312"
+            else
+                warn "uv is installed but failed to provide python3.12."
+                die "Python 3.12 is required."
+            fi
         else
             warn "python3.12 not available in this distro's repository."
-            warn "On Debian 12, add deadsnakes or run Ubuntu 24.04 instead."
+            warn "Options:"
+            warn "  - On Debian 12: install \`uv\` (curl -LsSf https://astral.sh/uv/install.sh | sh)"
+            warn "                  and re-run; uv will provide a portable 3.12."
+            warn "  - Or use Ubuntu 24.04 which carries 3.12 natively."
+            warn "  - Or add the deadsnakes PPA before re-running."
             die "Python 3.12 is required."
         fi
     fi
 
-    # Base packages.
+    # Base packages. uv- (or pyenv-) managed Python already bundles
+    # venv + headers, so we only ask apt for the matching ``-venv`` /
+    # ``-dev`` packages when we landed on a distro-provided interpreter.
+    APT_PYTHON_PKGS=()
+    if [[ "$PYTHON_FROM_UV" -eq 0 ]]; then
+        APT_PYTHON_PKGS+=("${PYTHON_BIN}-venv" "${PYTHON_BIN}-dev")
+    fi
     apt-get install -y -qq \
-        "${PYTHON_BIN}-venv" "${PYTHON_BIN}-dev" \
+        "${APT_PYTHON_PKGS[@]}" \
         build-essential \
         postgresql postgresql-contrib \
         redis-server \
@@ -447,7 +509,8 @@ if [[ "$PKG_MGR" == "apt" ]]; then
         ca-certificates \
         curl \
         openssl \
-        sudo
+        sudo \
+        rsync
 
     # Node 22 (LTS) for the frontend build. If the operator's
     # release tarball already contains frontend/dist/, we skip the

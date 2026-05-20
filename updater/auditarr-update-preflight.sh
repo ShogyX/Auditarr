@@ -81,13 +81,20 @@ else
 fi
 
 # ── 4. Release URL configured or derivable ───────────────────────
+# The watcher's ``derive_release_url`` accepts two GitHub feed shapes:
+#   * ``commits/<branch>``       → archive/<sha>.tar.gz   (rolling-edge)
+#   * ``releases/latest``        → archive/refs/tags/v<ver>.tar.gz
+# Keep this preflight aligned so a commits/main install (the default
+# install-bare-metal.sh writes) doesn't trip this check.
 if [[ -n "$RELEASE_URL_TEMPLATE" ]]; then
     record "ok" "release URL" "explicit (AUDITARR_RELEASE_TARBALL_URL)"
+elif [[ "$UPDATE_FEED_URL" =~ ^https://api\.github\.com/repos/[^/]+/[^/]+/commits/[^/]+$ ]]; then
+    record "ok" "release URL" "will derive commit tarball from GitHub commits feed"
 elif [[ "$UPDATE_FEED_URL" =~ ^https://api\.github\.com/repos/[^/]+/[^/]+/releases/latest$ ]]; then
-    record "ok" "release URL" "will derive from GitHub feed URL"
+    record "ok" "release URL" "will derive tag tarball from GitHub releases feed"
 else
     record "FAIL" "release URL" \
-        "set AUDITARR_RELEASE_TARBALL_URL or point AUDITARR_UPDATE_FEED_URL at api.github.com/repos/.../releases/latest"
+        "set AUDITARR_RELEASE_TARBALL_URL or point AUDITARR_UPDATE_FEED_URL at api.github.com/repos/.../commits/<branch> or .../releases/latest"
 fi
 
 # ── 5. Free disk space ───────────────────────────────────────────
