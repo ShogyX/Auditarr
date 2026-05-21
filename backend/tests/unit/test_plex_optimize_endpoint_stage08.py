@@ -6,11 +6,14 @@ Plan §459:
 
 Addendum B.6:
     The supported endpoint is
-    ``/library/optimize?itemKey=/library/metadata/{ratingKey}`` with body params
+    ``PUT /library/metadata/{ratingKey}/optimize`` with body params
     ``targetTagID`` (1=Original, 2=Mobile, 3=TV) and
-    ``videoQuality`` / ``videoResolution``. Smart playlists at
-    ``/playlists/all?playlistType=video&smart=1``. The
-    implementer does NOT invent or guess endpoints.
+    ``videoQuality`` / ``videoResolution``. PMS 1.40+ removed
+    this endpoint along with the Optimize Versions feature;
+    the provider now version-detects via ``/identity`` and
+    rejects the submission on 1.40+ rather than silently
+    triggering Plex's DATABASE optimize task. Smart playlists
+    remain at ``/playlists/all?playlistType=video&smart=1``.
 
 This file pins the request shapes for all three Stage 08 Plex
 methods plus the smart-playlist enumeration, and ensures the
@@ -96,6 +99,28 @@ def _install_transport(
     monkeypatch.setattr("plugins.plex.backend.httpx.AsyncClient", _patched)
 
 
+# Plex 1.40 removed the per-item Optimize Versions endpoint. The
+# provider version-detects via ``/identity`` before submitting and
+# rejects 1.40+. For tests that exercise the LEGACY submit path
+# we mock /identity with a pre-1.40 version so the code reaches
+# ``PUT /library/metadata/{rk}/optimize``. The 1.40+ rejection has
+# its own dedicated test below.
+_LEGACY_VERSION_PAYLOAD = json.dumps(
+    {"MediaContainer": {"version": "1.39.2.10000-pretend-legacy"}}
+).encode()
+
+
+def _identity_handler(
+    version_payload: bytes = _LEGACY_VERSION_PAYLOAD,
+) -> tuple[str, httpx.Response]:
+    """Tuple to drop into a ``_MockTransport`` handler list so the
+    provider's PMS-version probe resolves to the requested
+    version. Substring match on ``/identity`` because every Plex
+    server exposes that exact path."""
+    return ("/identity", httpx.Response(200, content=version_payload))
+
+
+
 # ── Built-in target constants pinned ───────────────────────────
 
 
@@ -124,6 +149,7 @@ async def test_submit_rejects_when_auto_lookup_cannot_find_path(
     # No video sections returned → auto-lookup fails fast.
     transport = _MockTransport(
         [
+            _identity_handler(),
             (
                 "/library/sections",
                 httpx.Response(
@@ -148,7 +174,7 @@ async def test_submit_rejects_when_auto_lookup_cannot_find_path(
     # optimize endpoint, because the lookup failed first.
     paths_called = {r.url.path for r in transport.requests}
     assert "/library/sections" in paths_called
-    assert "/library/optimize" not in paths_called
+    assert "/library/metadata/12345/optimize" not in paths_called
 
 
 @pytest.mark.asyncio
@@ -169,13 +195,16 @@ async def test_submit_rejects_without_provider_profile_id(
 async def test_submit_calls_documented_optimize_endpoint(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Addendum B.6: ``/library/optimize?itemKey=/library/metadata/{ratingKey}``.
+    """Addendum B.6: ``PUT /library/metadata/{ratingKey}/optimize``.
     Pin the URL pattern explicitly so a typo can't redirect to
-    a non-documented endpoint."""
+    a non-documented endpoint (and so the regression that briefly
+    pointed it at ``/library/optimize`` — Plex's DATABASE optimize
+    endpoint — can't reappear)."""
     transport = _MockTransport(
         [
+            _identity_handler(),
             (
-                "/library/optimize",
+                "/library/metadata/12345/optimize",
                 httpx.Response(200, content=b""),
             ),
         ]
@@ -185,16 +214,25 @@ async def test_submit_calls_documented_optimize_endpoint(
     result = await _provider().submit_transcode_job(_config(), _job_spec())
     assert result.status == "accepted"
 
-    assert len(transport.requests) == 1
-    req = transport.requests[0]
-    # Plex's optimize endpoint is PUT /library/optimize with the
-    # source identified by ``itemKey`` and the target named by
-    # ``targetTagID``. The pre-PR shape
-    # ``PUT /library/metadata/{ratingKey}/optimize`` returned 404
-    # on every Plex release.
+    # Two requests: the version probe (/identity) and the optimize
+    # submission. NEITHER should be against /library/optimize on
+    # any 4xx code-path — that endpoint triggers the DATABASE
+    # vacuum task on PMS 1.40+, which is the bug this fix prevents.
+    paths = [r.url.path for r in transport.requests]
+    assert "/identity" in paths
+    assert "/library/metadata/12345/optimize" in paths
+    assert "/library/optimize" not in paths
+
+    # Find the optimize request specifically (the /identity probe
+    # is the other entry; asserting on requests[0] is brittle if
+    # the probe ordering changes).
+    optimize_reqs = [
+        r for r in transport.requests
+        if r.url.path == "/library/metadata/12345/optimize"
+    ]
+    assert len(optimize_reqs) == 1
+    req = optimize_reqs[0]
     assert req.method == "PUT"
-    assert req.url.path == "/library/optimize"
-    assert req.url.params["itemKey"] == "/library/metadata/12345"
     assert req.url.params["targetTagID"] == "2"
     # async=1 matches Plex's web client default — tells PMS to queue
     # rather than block on the request.
@@ -211,8 +249,9 @@ async def test_submit_forwards_video_quality_and_resolution(
     are the documented body params. Pin them."""
     transport = _MockTransport(
         [
+            _identity_handler(),
             (
-                "/library/optimize",
+                "/library/metadata/12345/optimize",
                 httpx.Response(200, content=b""),
             ),
         ]
@@ -229,7 +268,13 @@ async def test_submit_forwards_video_quality_and_resolution(
     )
     await _provider().submit_transcode_job(_config(), spec)
 
-    req = transport.requests[0]
+    # /identity probe runs first; filter to the optimize submission.
+    optimize_reqs = [
+        r for r in transport.requests
+        if r.url.path == "/library/metadata/12345/optimize"
+    ]
+    assert len(optimize_reqs) == 1
+    req = optimize_reqs[0]
     assert req.url.params["videoQuality"] == "90"
     assert req.url.params["videoResolution"] == "1920x1080"
 
@@ -242,8 +287,9 @@ async def test_submit_returns_synthetic_job_id(
     synthesize ``plex:<ratingKey>:<targetID>`` for poller use."""
     transport = _MockTransport(
         [
+            _identity_handler(),
             (
-                "/library/optimize",
+                "/library/metadata/12345/optimize",
                 httpx.Response(200, content=b""),
             ),
         ]
@@ -259,8 +305,9 @@ async def test_submit_handles_4xx_5xx_as_error(
 ) -> None:
     transport = _MockTransport(
         [
+            _identity_handler(),
             (
-                "/library/optimize",
+                "/library/metadata/12345/optimize",
                 httpx.Response(401, content=b"unauthorized"),
             ),
         ]
@@ -280,8 +327,9 @@ async def test_submit_returns_rejected_for_403(
     ``rejected`` so the worker doesn't retry forever."""
     transport = _MockTransport(
         [
+            _identity_handler(),
             (
-                "/library/optimize",
+                "/library/metadata/12345/optimize",
                 httpx.Response(403, content=b"forbidden"),
             ),
         ]
@@ -302,8 +350,9 @@ async def test_submit_returns_rejected_for_404(
     and the operator sees an actionable error rather than retry spam."""
     transport = _MockTransport(
         [
+            _identity_handler(),
             (
-                "/library/optimize",
+                "/library/metadata/12345/optimize",
                 httpx.Response(404, content=b"not found"),
             ),
         ]
@@ -312,6 +361,180 @@ async def test_submit_returns_rejected_for_404(
     result = await _provider().submit_transcode_job(_config(), _job_spec())
     assert result.status == "rejected"
     assert "404" in (result.detail or "")
+
+
+# ── PMS 1.40+ Optimize Versions replacement (local ffmpeg) ─────
+
+
+def _pms_140_identity_handler() -> tuple[str, httpx.Response]:
+    return (
+        "/identity",
+        httpx.Response(
+            200,
+            content=json.dumps(
+                {"MediaContainer": {"version": "1.43.2.10687-563d026ea"}}
+            ).encode(),
+        ),
+    )
+
+
+@pytest.mark.asyncio
+async def test_submit_on_pms_1_40_plus_spawns_local_ffmpeg(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+) -> None:
+    """Plex Media Server 1.40 dropped the per-item Optimize
+    Versions endpoint AND every adjacent submission surface
+    (``/library/optimize`` is now the database vacuum, ``/sync/
+    items`` is gone, every ``/playlists?type=42`` POST returns
+    500). The provider synthesises what the Optimizer used to do
+    internally: spawns ffmpeg locally into the source's "Plex
+    Versions" sibling and triggers a library refresh when the
+    output lands.
+    """
+    # A source file that actually exists. The provider refuses
+    # to submit when the file isn't reachable from the Auditarr
+    # host (Plex 1.40+ needs Auditarr to do the work locally; it
+    # can't transcode a path it can't read).
+    source = tmp_path / "movie.mkv"
+    source.write_bytes(b"x" * 1024)
+
+    # Capture subprocess invocations so we don't really spawn
+    # ffmpeg from a unit test.
+    spawned: list[dict[str, Any]] = []
+
+    class _FakeProc:
+        def __init__(self, pid: int) -> None:
+            self.pid = pid
+
+    def _fake_popen(cmd, **kwargs):
+        spawned.append({"cmd": cmd, "kwargs": kwargs})
+        return _FakeProc(pid=99999)
+
+    monkeypatch.setattr(
+        "plugins.plex.backend.subprocess.Popen", _fake_popen
+    )
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    monkeypatch.setenv("AUDITARR_STATE_DIR", str(state_dir))
+
+    transport = _MockTransport([_pms_140_identity_handler()])
+    _install_transport(monkeypatch, transport)
+
+    spec = _job_spec(
+        input_path=str(source),
+        metadata={"ratingKey": "12345", "provider_profile_id": "2"},
+    )
+    result = await _provider().submit_transcode_job(_config(), spec)
+
+    assert result.status == "accepted"
+    assert result.upstream_job_id is not None
+    assert result.upstream_job_id.startswith("plex-local:")
+
+    paths = [r.url.path for r in transport.requests]
+    assert "/identity" in paths
+    assert "/library/optimize" not in paths
+    assert "/library/metadata/12345/optimize" not in paths
+
+    # Subprocess was invoked with an ffmpeg argv writing into the
+    # "Plex Versions" sibling.
+    assert len(spawned) == 1
+    cmd = spawned[0]["cmd"]
+    assert cmd[0] == "ffmpeg"
+    output_path = cmd[-1]
+    assert "Plex Versions" in output_path
+    # Output is a .partial.<ext> atomic write — the poller
+    # promotes it to the final name once ffmpeg exits cleanly.
+    # The extension is preserved so ffmpeg's muxer inference
+    # picks MP4 from the suffix.
+    assert ".partial." in output_path
+    assert output_path.endswith(".mp4")
+    # ``start_new_session`` keeps the ffmpeg subprocess alive
+    # across worker restarts.
+    assert spawned[0]["kwargs"].get("start_new_session") is True
+
+    # Sentinel landed where the poller looks for it.
+    sentinel = state_dir / "plex-transcodes" / f"{spec.item_id}.json"
+    assert sentinel.exists()
+    sentinel_data = json.loads(sentinel.read_text())
+    assert sentinel_data["pid"] == 99999
+    assert sentinel_data["rating_key"] == "12345"
+    assert sentinel_data["target_id"] == "2"
+
+
+@pytest.mark.asyncio
+async def test_submit_on_1_40_rejects_when_source_unreachable(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+) -> None:
+    """On 1.40+ the provider needs read access to the source path
+    to run the transcode. When the path doesn't exist on the
+    Auditarr host (operator forgot to set path_mappings, NAS
+    mount is missing, etc.), reject with an actionable message
+    rather than spawning ffmpeg against a missing input."""
+    monkeypatch.setenv("AUDITARR_STATE_DIR", str(tmp_path))
+    transport = _MockTransport([_pms_140_identity_handler()])
+    _install_transport(monkeypatch, transport)
+
+    result = await _provider().submit_transcode_job(
+        _config(),
+        _job_spec(
+            input_path="/nope/does/not/exist.mkv",
+            metadata={"ratingKey": "12345", "provider_profile_id": "2"},
+        ),
+    )
+    assert result.status == "rejected"
+    detail = (result.detail or "").lower()
+    assert "doesn't exist" in detail or "doesn’t exist" in detail
+    assert "path_mappings" in detail or "auditarr host" in detail
+
+
+@pytest.mark.asyncio
+async def test_submit_fail_safe_when_identity_unreachable(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+) -> None:
+    """When /identity fails (network blip, auth failure, malformed
+    payload), the version probe returns None. The version-check
+    helper treats unknown as 1.40+ (fail-safe — we'd rather try
+    a local ffmpeg than silently fire the DB-vacuum endpoint).
+    Combined with the source-file probe, that means an unreachable
+    Plex still returns ``rejected`` cleanly when the source path
+    can't be opened either."""
+    monkeypatch.setenv("AUDITARR_STATE_DIR", str(tmp_path))
+    transport = _MockTransport(
+        [("/identity", httpx.Response(503, content=b"down"))],
+    )
+    _install_transport(monkeypatch, transport)
+    result = await _provider().submit_transcode_job(_config(), _job_spec())
+    assert result.status == "rejected"
+    paths = [r.url.path for r in transport.requests]
+    assert "/library/optimize" not in paths
+
+
+def test_media_optimize_removed_version_check() -> None:
+    """Pure-function pin on the version-comparison helper. The cliff
+    is PMS 1.40 — 1.39 and earlier get the legacy endpoint, 1.40+
+    get rejected. Unknown / unparseable versions also reject (fail
+    safe). 2.x (if Plex ever ships one) is presumed to keep the
+    feature removed."""
+    from plugins.plex.backend import _media_optimize_removed
+
+    # Legacy versions: feature still present.
+    assert _media_optimize_removed("1.39.2.10000-build") is False
+    assert _media_optimize_removed("1.32.7") is False
+    assert _media_optimize_removed("1.39") is False
+    # The cliff.
+    assert _media_optimize_removed("1.40.0.1") is True
+    assert _media_optimize_removed("1.43.2.10687") is True
+    # Future major versions: presumed removed (and we have no
+    # reason to special-case them — Plex hasn't announced a 2.x).
+    assert _media_optimize_removed("2.0.0") is True
+    # Unknown / unparseable: fail safe.
+    assert _media_optimize_removed(None) is True
+    assert _media_optimize_removed("") is True
+    assert _media_optimize_removed("not-a-version") is True
+    assert _media_optimize_removed("1") is False  # 1.x with no minor = pre-1.40
 
 
 # ── Auto-lookup of ratingKey from path ─────────────────────────
@@ -351,6 +574,7 @@ async def test_submit_auto_resolves_ratingKey_when_not_supplied(
     }
     transport = _MockTransport(
         [
+            _identity_handler(),
             (
                 "/library/sections/1/all",
                 httpx.Response(
@@ -364,7 +588,7 @@ async def test_submit_auto_resolves_ratingKey_when_not_supplied(
                 ),
             ),
             (
-                "/library/optimize",
+                "/library/metadata/99999/optimize",
                 httpx.Response(200, content=b""),
             ),
         ]
@@ -386,7 +610,7 @@ async def test_submit_auto_resolves_ratingKey_when_not_supplied(
     paths = [r.url.path for r in transport.requests]
     assert "/library/sections" in paths
     assert "/library/sections/1/all" in paths
-    assert "/library/optimize" in paths
+    assert "/library/metadata/99999/optimize" in paths
 
 
 @pytest.mark.asyncio
@@ -423,6 +647,7 @@ async def test_submit_auto_lookup_applies_path_mappings_inverse(
     }
     transport = _MockTransport(
         [
+            _identity_handler(),
             (
                 "/library/sections/1/all",
                 httpx.Response(
@@ -436,7 +661,7 @@ async def test_submit_auto_lookup_applies_path_mappings_inverse(
                 ),
             ),
             (
-                "/library/optimize",
+                "/library/metadata/88888/optimize",
                 httpx.Response(200, content=b""),
             ),
         ]
@@ -484,6 +709,7 @@ async def test_submit_auto_lookup_no_match_returns_actionable_error(
     }
     transport = _MockTransport(
         [
+            _identity_handler(),
             (
                 "/library/sections/1/all",
                 httpx.Response(
@@ -522,8 +748,9 @@ async def test_submit_explicit_ratingKey_bypasses_auto_lookup(
     call /library/sections when ratingKey is supplied."""
     transport = _MockTransport(
         [
+            _identity_handler(),
             (
-                "/library/optimize",
+                "/library/metadata/12345/optimize",
                 httpx.Response(200, content=b""),
             ),
         ]
@@ -534,7 +761,7 @@ async def test_submit_explicit_ratingKey_bypasses_auto_lookup(
     assert result.upstream_job_id == "plex:12345:2"
     paths = {r.url.path for r in transport.requests}
     assert "/library/sections" not in paths
-    assert "/library/optimize" in paths
+    assert "/library/metadata/12345/optimize" in paths
 
 
 @pytest.mark.asyncio
@@ -569,6 +796,7 @@ async def test_submit_auto_lookup_walks_multiple_sections(
     }
     transport = _MockTransport(
         [
+            _identity_handler(),
             (
                 # Section 1 has no match.
                 "/library/sections/1/all",
@@ -611,7 +839,7 @@ async def test_submit_auto_lookup_walks_multiple_sections(
                 ),
             ),
             (
-                "/library/optimize",
+                "/library/metadata/77777/optimize",
                 httpx.Response(200, content=b""),
             ),
         ]
@@ -744,6 +972,7 @@ async def test_status_returns_running_when_ratingKey_in_queue(
     """Plex queue contains the ratingKey → job still running."""
     transport = _MockTransport(
         [
+            _identity_handler(),
             (
                 "/library/optimize",
                 httpx.Response(
@@ -820,6 +1049,7 @@ async def test_status_returns_completed_when_ratingKey_absent(
     documented Plex behaviour."""
     transport = _MockTransport(
         [
+            _identity_handler(),
             (
                 "/library/optimize",
                 httpx.Response(
