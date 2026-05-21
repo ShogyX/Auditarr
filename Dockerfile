@@ -38,6 +38,14 @@ ARG APP_USER=auditarr
 ARG APP_UID=10001
 ARG APP_GID=10001
 
+# Build provenance: populated by the docker-publish workflow so the
+# running image's /api/v1/health and Updates panel can show the
+# commit + ref the image was built from. Unset on local builds, in
+# which case the backend treats the values as ``unknown`` and the
+# Updates panel falls back to "build provenance not pinned".
+ARG AUDITARR_BUILD_SHA=""
+ARG AUDITARR_BUILD_REF=""
+
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PATH="/opt/venv/bin:$PATH" \
@@ -45,7 +53,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     AUDITARR_BUILTIN_PLUGIN_DIR=/app/builtin-plugins \
     AUDITARR_PLUGIN_DIR=/app/plugins \
     AUDITARR_HOST=0.0.0.0 \
-    AUDITARR_PORT=8000
+    AUDITARR_PORT=8000 \
+    AUDITARR_APP_COMMIT_SHA=${AUDITARR_BUILD_SHA} \
+    AUDITARR_APP_COMMIT_REF=${AUDITARR_BUILD_REF}
 
 # ffprobe for media analysis (used in Stage 4+, but the binary is part of the
 # runtime contract so production images are upgrade-safe).
