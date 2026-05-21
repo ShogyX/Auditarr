@@ -1,0 +1,159 @@
+name: docker-publish
+
+# Builds Auditarr's runtime image and pushes it to GitHub Container
+# Registry (ghcr.io). The image is the one ``docker-compose.yml``
+# references for the Docker install path — operators run
+# ``docker compose pull && docker compose up -d`` to install or
+# upgrade without ever cloning the repo.
+#
+# Triggers:
+#   * push to ``main`` → publishes ``:latest`` + ``:main-<sha>``
+#     + ``:sha-<short>``.
+#   * push of a ``v*.*.*`` tag → publishes the SemVer set
+#     (``:1.10.0``, ``:1.10``, ``:1``) alongside ``:latest``.
+#   * manual ``workflow_dispatch`` for one-off rebuilds (e.g.
+#     after a base-image CVE without an app-code change).
+#
+# Multi-arch: ``linux/amd64`` + ``linux/arm64``. The Plex / Jellyfin
+# crowd runs Auditarr on ARM SBCs frequently enough that the second
+# arch isn't optional. QEMU + buildx do the cross-build inside one
+# runner so we don't fan out into separate jobs.
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      tag_suffix:
+        description: "Extra tag suffix to push alongside the default set"
+        required: false
+        default: ""
+
+concurrency:
+  group: docker-publish-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  build-and-push:
+    name: Build + push (amd64 + arm64)
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      packages: write
+      # ``id-token: write`` is reserved for future SLSA / cosign
+      # signing. Leaving the permission off keeps the runner's
+      # token surface minimal until we wire signing in.
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      # GHCR rejects mixed-case image names — ``ShogyX/Auditarr``
+      # has to become ``shogyx/auditarr``. ``github.repository``
+      # preserves the original casing, so lowercase it once here
+      # and reference it via ``env.IMAGE_NAME`` for the rest of
+      # the job. Forks at any-case owner inherit this automatically.
+      - name: Compute image name (lowercase for GHCR)
+        run: |
+          echo "IMAGE_NAME=$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
+
+      # QEMU registers binfmt handlers so the runner (amd64) can
+      # execute arm64 instructions inside the build context. This
+      # is the standard pattern; cross-compiling pip wheels +
+      # native deps natively would require a per-arch matrix.
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: linux/arm64
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # ``docker/metadata-action`` derives a stable matrix of tags
+      # + OCI annotations from the triggering ref. The result:
+      #   * push to ``main``       → :latest, :main, :main-<sha>,
+      #                              :sha-<7-char>
+      #   * push tag ``v1.10.0``  → :1.10.0, :1.10, :1, :latest
+      #   * workflow_dispatch     → :<branch>, :<branch>-<sha>
+      # Every image carries source.url / source.revision
+      # annotations so ``docker inspect`` ties the image back to a
+      # commit (helps support: "what's actually running in prod").
+      - name: Compute image tags + labels
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=ref,event=branch
+            type=ref,event=pr
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}
+            type=sha,format=short
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=raw,value=${{ inputs.tag_suffix }},enable=${{ inputs.tag_suffix != '' }}
+          labels: |
+            org.opencontainers.image.title=Auditarr
+            org.opencontainers.image.description=Library audit / rule engine / transcode orchestrator for self-hosted media
+            org.opencontainers.image.vendor=ShogyX
+            org.opencontainers.image.licenses=MIT
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+
+      - name: Build + push
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          # GitHub Actions cache: warm restores of the base
+          # images + the slow uv install + npm install steps cut
+          # CI build time from ~12 min to ~3 min after the first
+          # green run on a branch. ``mode=max`` caches every
+          # intermediate stage (frontend-build, backend-deps),
+          # not just the final layer.
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          # Pass the commit SHA as a build arg so the running image
+          # can surface it in /api/v1/health and on the Updates
+          # panel — operators can confirm what's actually deployed
+          # without re-running ``docker inspect``.
+          build-args: |
+            AUDITARR_BUILD_SHA=${{ github.sha }}
+            AUDITARR_BUILD_REF=${{ github.ref_name }}
+          provenance: false
+
+      - name: Publish digest summary
+        run: |
+          {
+            echo '### docker-publish'
+            echo ''
+            echo "**Digest:** \`${{ steps.build.outputs.digest }}\`"
+            echo ''
+            echo '**Tags pushed:**'
+            echo ''
+            echo '```'
+            echo "${{ steps.meta.outputs.tags }}"
+            echo '```'
+            echo ''
+            echo '**Pull:**'
+            echo ''
+            echo '```sh'
+            echo "docker pull ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

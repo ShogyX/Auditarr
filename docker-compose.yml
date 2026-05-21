@@ -33,10 +33,16 @@ services:
     networks: [auditarr]
 
   app:
+    # Pulled from GitHub Container Registry by default. Set
+    # ``AUDITARR_IMAGE`` in .env (e.g. ``auditarr:dev``) and run
+    # ``docker compose build`` to build locally instead — the
+    # ``build:`` block below still works for development. ``:latest``
+    # tracks the main branch; pin to ``:1.x.y`` for production
+    # upgrades on your schedule.
+    image: ${AUDITARR_IMAGE:-ghcr.io/shogyx/auditarr:latest}
     build:
       context: .
       dockerfile: Dockerfile
-    image: auditarr:dev
     restart: unless-stopped
     depends_on:
       postgres:
@@ -89,8 +95,12 @@ services:
   worker:
     # Optional ARQ worker for out-of-process scans. Opt in with:
     #   docker compose --profile worker up -d
+    # Shares the app image so a single ``docker compose pull`` keeps
+    # both in lockstep — without that, an in-flight rolling upgrade
+    # could leave the worker on the old image emitting events the
+    # API doesn't understand.
     profiles: ["worker"]
-    image: auditarr:dev
+    image: ${AUDITARR_IMAGE:-ghcr.io/shogyx/auditarr:latest}
     build:
       context: .
       dockerfile: Dockerfile
