@@ -841,11 +841,29 @@ class PlexProvider(IntegrationProvider):
                 ),
             )
 
-        # Plex's optimize endpoint accepts form-encoded body OR
-        # query parameters; we use query params because Plex
-        # historically tolerated both and query params are easier
-        # to mock cleanly in tests.
-        params: dict[str, str] = {"targetTagID": target_id}
+        # Plex's optimize endpoint lives at ``PUT /library/optimize``
+        # and identifies the source media via the ``itemKey`` query
+        # parameter (the URL path of the metadata node) plus
+        # ``targetTagID`` for the optimize target (1=Original,
+        # 2=Mobile, 3=TV, or a smart-playlist ratingKey).
+        #
+        # The pre-PR shape used ``PUT /library/metadata/{ratingKey}/
+        # optimize`` — that endpoint does not exist on any Plex
+        # release we can find and is rejected with HTML 404 on a
+        # live PMS. Every operator on the affected branch saw items
+        # routed to Plex flip to ``failed`` with "Plex returned 404
+        # for /library/metadata/<rk>/optimize", which is exactly
+        # the symptom this PR fixes.
+        #
+        # We URL-encode ``itemKey`` via the ``params`` dict so the
+        # slashes in the metadata path stay intact when httpx builds
+        # the query string. ``async=1`` matches Plex's web client's
+        # default and tells Plex to queue rather than block.
+        params: dict[str, str] = {
+            "async": "1",
+            "itemKey": f"/library/metadata/{rating_key}",
+            "targetTagID": target_id,
+        }
         vq = job_spec.metadata.get("video_quality")
         if vq is not None:
             params["videoQuality"] = str(vq)
@@ -853,7 +871,7 @@ class PlexProvider(IntegrationProvider):
         if vr is not None:
             params["videoResolution"] = str(vr)
 
-        endpoint = f"/library/metadata/{rating_key}/optimize"
+        endpoint = "/library/optimize"
         try:
             async with self._client(config) as client:
                 response = await client.put(endpoint, params=params)

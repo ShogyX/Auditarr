@@ -1084,7 +1084,17 @@ PrivateDevices=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
-ReadWritePaths=$APP_STATE_DIR $APP_LOG_DIR $APP_HOME
+# ProtectSystem=strict makes the entire FS read-only except for the
+# paths listed here. The first three cover Auditarr's own state. The
+# trailing four cover common library mount points — without them the
+# Files page Delete (and the rule-engine hard-delete) trip "Errno 30
+# Read-only file system" when the operator's media lives under /mnt
+# (NAS / ZFS), /media (auto-mounted removable), /data (the convention
+# for cattle-style server hosts), or /srv. The leading ``-`` marks
+# each optional so the unit doesn't fail-start on hosts where the
+# directory doesn't exist. Operators with media outside these roots
+# add a drop-in at /etc/systemd/system/auditarr-api.service.d/.
+ReadWritePaths=$APP_STATE_DIR $APP_LOG_DIR $APP_HOME -/mnt -/media -/data -/srv
 ProtectClock=yes
 RestrictRealtime=yes
 LockPersonality=yes
@@ -1129,7 +1139,17 @@ PrivateDevices=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
-ReadWritePaths=$APP_STATE_DIR $APP_LOG_DIR $APP_HOME
+# ProtectSystem=strict makes the entire FS read-only except for the
+# paths listed here. The first three cover Auditarr's own state. The
+# trailing four cover common library mount points — without them the
+# Files page Delete (and the rule-engine hard-delete) trip "Errno 30
+# Read-only file system" when the operator's media lives under /mnt
+# (NAS / ZFS), /media (auto-mounted removable), /data (the convention
+# for cattle-style server hosts), or /srv. The leading ``-`` marks
+# each optional so the unit doesn't fail-start on hosts where the
+# directory doesn't exist. Operators with media outside these roots
+# add a drop-in at /etc/systemd/system/auditarr-api.service.d/.
+ReadWritePaths=$APP_STATE_DIR $APP_LOG_DIR $APP_HOME -/mnt -/media -/data -/srv
 ProtectClock=yes
 RestrictRealtime=yes
 LockPersonality=yes

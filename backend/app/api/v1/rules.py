@@ -680,11 +680,31 @@ async def update_rule(
         rule.name = body.name
     if body.description is not None:
         rule.description = body.description
+    enable_transition: bool | None = None
     if body.enabled is not None:
+        # Capture the transition so we can run the rule's tag
+        # cleanup AFTER the row is flushed — cleanup_tags_for_rule
+        # joins on ``rules.enabled`` to figure out which other
+        # rules are still backing each tag, so the row needs to
+        # show the new enabled state before the cleanup runs.
+        if rule.enabled and not body.enabled:
+            enable_transition = False
         rule.enabled = body.enabled
     if body.priority is not None:
         rule.priority = body.priority
     await session.flush()
+
+    if enable_transition is False:
+        # Rule just flipped enabled→disabled. Reverse its tagging
+        # so the Files page reflects the new enabled-rule set
+        # immediately, rather than waiting for the next library
+        # re-evaluation to drift the tag set back. Counts go to
+        # the structured log; we don't surface them in the
+        # response because the caller PATCHed an enabled flag,
+        # not a "purge my tags" intent.
+        await RulesService(session=session).cleanup_tags_for_rule(rule.id)
+        await session.flush()
+
     return RuleRead.model_validate(rule)
 
 
@@ -708,6 +728,14 @@ async def delete_rule(
             "Cannot delete a built-in rule. Disable it instead.",
             details={"rule_id": rule_id, "rule_name": rule.name},
         )
+    # Reverse the rule's tagging BEFORE deleting the row.
+    # ``rule_evaluations.rule_id`` has ``ON DELETE CASCADE`` — the
+    # join cleanup_tags_for_rule relies on would be wiped out the
+    # moment we delete the rule, leaving rule-sourced tags
+    # orphaned on every previously-matched file. Running it first
+    # mirrors the disable path: tags only stick around when some
+    # OTHER enabled rule is still backing them.
+    await RulesService(session=session).cleanup_tags_for_rule(rule.id)
     await repo.delete(rule)
 
 

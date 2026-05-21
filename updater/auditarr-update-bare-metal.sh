@@ -351,13 +351,56 @@ apply_update() {
     # process mid-apply and leave the install half-done. The
     # installer still daemon-reloads, so any unit-file changes get
     # picked up the next time the watcher spawns.
+    #
+    # The watcher unit applies several hardening flags
+    # (NoNewPrivileges + ProtectKernelTunables + ProtectKernelModules
+    # + ProtectControlGroups + LockPersonality + RestrictSUIDSGID
+    # + PrivateTmp). install-bare-metal.sh needs an essentially-
+    # normal root view of the system:
+    #
+    # * apt's HTTPS transport drops to the ``_apt`` user via
+    #   setresuid(_apt, _apt, 0), which the kernel rejects under
+    #   NoNewPrivileges and apt aborts with "seteuid 42 failed —
+    #   Operation not permitted".
+    # * The installer shells out to ``sudo -u`` (and the postgres
+    #   bootstrap to ``sudo -u postgres``). sudo's setuid bit is
+    #   ignored under NoNewPrivileges, so sudo cannot load sudoers
+    #   and aborts before doing anything ("unable to open /etc/
+    #   sudoers — Operation not permitted").
+    # * Even substituting ``runuser`` doesn't help on its own: the
+    #   combination of PrivateTmp + the kernel-protection flags
+    #   above strips CAP_SETUID from the watcher's effective set,
+    #   so any direct setresuid call fails with "Operation not
+    #   permitted".
+    #
+    # Rather than weaken the watcher's hardening (defence-in-depth
+    # for the long-running watcher process), we launch the installer
+    # in a fresh transient unit via ``systemd-run``. That unit
+    # starts from systemd's default property set — no inherited
+    # NoNewPrivileges, no inherited PrivateTmp, full CAP_SETUID —
+    # so apt + sudo + runuser all behave normally inside it. The
+    # watcher process itself stays sandboxed; only the installer
+    # detaches.
     write_status "$apply_id" "running" "Running install-bare-metal.sh --auto"
     chmod +x "$extract_dir/install-bare-metal.sh"
     local installer_rc=0
-    if ! timeout "$INSTALLER_TIMEOUT" \
-            env AUDITARR_FROM_UPDATER=1 \
-            bash "$extract_dir/install-bare-metal.sh" --auto >>"$APPLY_LOG" 2>&1; then
-        installer_rc=$?
+    # ``--pipe --wait --collect`` runs the unit synchronously and
+    # cleans up the transient unit on exit. ``RuntimeMaxSec`` is the
+    # equivalent of the old ``timeout`` wrapper. The previous
+    # ``if ! cmd; then installer_rc=$?; fi`` pattern always recorded
+    # exit=0 because ``$?`` after ``! cmd`` is the inverted (zero)
+    # exit code of ``!``; this form captures the real installer rc.
+    systemd-run \
+        --quiet --pipe --wait --collect \
+        --unit="auditarr-installer-${apply_id}.service" \
+        --uid=root --gid=root \
+        --setenv=AUDITARR_FROM_UPDATER=1 \
+        --setenv=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+        -p "RuntimeMaxSec=${INSTALLER_TIMEOUT}s" \
+        --working-directory="$extract_dir" \
+        -- bash "$extract_dir/install-bare-metal.sh" --auto \
+        >>"$APPLY_LOG" 2>&1 || installer_rc=$?
+    if (( installer_rc != 0 )); then
         rollback_and_fail "$apply_id" \
             "install-bare-metal.sh --auto failed (exit=$installer_rc)"
         return

@@ -884,3 +884,212 @@ async def test_delete_rule_removes_it_from_listing(
     # A second delete returns 404 (idempotency boundary).
     second = await client.delete(f"/api/v1/rules/{rule_id}", headers=headers)
     assert second.status_code == 404
+
+
+# ── Tag reversal on disable / delete ───────────────────────────
+
+
+async def _count_rule_tags(media_id: str, tag: str) -> int:
+    """Helper: how many MediaTag rows exist on this file for ``tag``
+    with source='rule'?"""
+    from sqlalchemy import select
+    from app.models.tag import MediaTag
+
+    async with get_database().session() as sess:
+        rows = await sess.execute(
+            select(MediaTag).where(
+                MediaTag.media_file_id == media_id,
+                MediaTag.name == tag,
+                MediaTag.source == "rule",
+            )
+        )
+        return len(rows.scalars().all())
+
+
+@pytest.mark.asyncio
+async def test_disable_rule_removes_rule_sourced_tags(
+    client: AsyncClient,
+) -> None:
+    """PATCH ``enabled=false`` must reverse the tagging the rule
+    contributed. Without this, disabling a rule leaves orphan
+    ``source='rule'`` tags on every previously-matched file — the
+    operator sees the chip persist on the Files page and has no
+    way to clear it short of editing media_tags by hand.
+    """
+    headers = await _admin_headers(client)
+    library_id, media_id = await _seed_one_file()
+
+    create = await client.post(
+        "/api/v1/rules",
+        headers=headers,
+        json={
+            "name": "Tag HEVC",
+            "definition": {
+                "match": {"field": "video_codec", "op": "eq", "value": "hevc"},
+                "actions": [{"type": "add_tag", "tag": "hevc-flag"}],
+            },
+        },
+    )
+    assert create.status_code == 201
+    rule_id = create.json()["id"]
+
+    # Run the library evaluation so the rule actually fires and
+    # writes both the MediaTag row and the rule_evaluations row.
+    eval_resp = await client.post(
+        f"/api/v1/rules/libraries/{library_id}/evaluate", headers=headers
+    )
+    assert eval_resp.status_code == 200
+    assert await _count_rule_tags(media_id, "hevc-flag") == 1
+
+    # Disable the rule. Expect a 200 + the tag gone.
+    patch = await client.patch(
+        f"/api/v1/rules/{rule_id}",
+        headers=headers,
+        json={"enabled": False},
+    )
+    assert patch.status_code == 200
+    assert patch.json()["enabled"] is False
+    assert await _count_rule_tags(media_id, "hevc-flag") == 0
+
+
+@pytest.mark.asyncio
+async def test_disable_rule_keeps_tag_when_another_rule_still_backs_it(
+    client: AsyncClient,
+) -> None:
+    """When two enabled rules both contribute the same tag, disabling
+    one must NOT remove the tag — the second rule is still backing
+    it. Re-enable + re-evaluate is the operator's way to fully purge.
+    """
+    headers = await _admin_headers(client)
+    library_id, media_id = await _seed_one_file()
+
+    rule_a = (await client.post(
+        "/api/v1/rules",
+        headers=headers,
+        json={
+            "name": "Tag A",
+            "definition": {
+                "match": {"field": "video_codec", "op": "eq", "value": "hevc"},
+                "actions": [{"type": "add_tag", "tag": "transcode"}],
+            },
+        },
+    )).json()["id"]
+    rule_b = (await client.post(
+        "/api/v1/rules",
+        headers=headers,
+        json={
+            "name": "Tag B",
+            "definition": {
+                "match": {"field": "container", "op": "eq", "value": "matroska"},
+                "actions": [{"type": "add_tag", "tag": "transcode"}],
+            },
+        },
+    )).json()["id"]
+
+    eval_resp = await client.post(
+        f"/api/v1/rules/libraries/{library_id}/evaluate", headers=headers
+    )
+    assert eval_resp.status_code == 200
+    assert await _count_rule_tags(media_id, "transcode") == 1
+
+    # Disable rule A. Rule B still backs the tag, so it stays.
+    patch_a = await client.patch(
+        f"/api/v1/rules/{rule_a}",
+        headers=headers,
+        json={"enabled": False},
+    )
+    assert patch_a.status_code == 200
+    assert await _count_rule_tags(media_id, "transcode") == 1
+
+    # Now disable rule B too. No more backing → tag removed.
+    patch_b = await client.patch(
+        f"/api/v1/rules/{rule_b}",
+        headers=headers,
+        json={"enabled": False},
+    )
+    assert patch_b.status_code == 200
+    assert await _count_rule_tags(media_id, "transcode") == 0
+
+
+@pytest.mark.asyncio
+async def test_delete_rule_removes_rule_sourced_tags(
+    client: AsyncClient,
+) -> None:
+    """Rule deletion must reverse tagging too. Because
+    ``rule_evaluations.rule_id`` has ON DELETE CASCADE, the cleanup
+    runs BEFORE the row is removed (otherwise the audit trail
+    needed to identify the rule's tag contributions would be gone).
+    """
+    headers = await _admin_headers(client)
+    library_id, media_id = await _seed_one_file()
+
+    create = await client.post(
+        "/api/v1/rules",
+        headers=headers,
+        json={
+            "name": "Will be deleted",
+            "definition": {
+                "match": {"field": "video_codec", "op": "eq", "value": "hevc"},
+                "actions": [{"type": "add_tag", "tag": "delete-me"}],
+            },
+        },
+    )
+    rule_id = create.json()["id"]
+
+    await client.post(
+        f"/api/v1/rules/libraries/{library_id}/evaluate", headers=headers
+    )
+    assert await _count_rule_tags(media_id, "delete-me") == 1
+
+    deleted = await client.delete(f"/api/v1/rules/{rule_id}", headers=headers)
+    assert deleted.status_code == 204
+    assert await _count_rule_tags(media_id, "delete-me") == 0
+
+
+@pytest.mark.asyncio
+async def test_disable_then_reenable_does_not_auto_restore_tags(
+    client: AsyncClient,
+) -> None:
+    """Symmetry check: re-enabling a rule must NOT silently re-add
+    the tags. The rule is just enabled again; tags only come back
+    when the operator runs evaluate-now or the next library scan
+    triggers a re-evaluation. Without this guarantee, a toggle-off-
+    toggle-on would race with the operator's intent (they may have
+    deliberately disabled it on a specific file via a manual tag
+    edit between toggles).
+    """
+    headers = await _admin_headers(client)
+    library_id, media_id = await _seed_one_file()
+
+    rule_id = (await client.post(
+        "/api/v1/rules",
+        headers=headers,
+        json={
+            "name": "Re-enable test",
+            "definition": {
+                "match": {"field": "video_codec", "op": "eq", "value": "hevc"},
+                "actions": [{"type": "add_tag", "tag": "round-trip"}],
+            },
+        },
+    )).json()["id"]
+    await client.post(
+        f"/api/v1/rules/libraries/{library_id}/evaluate", headers=headers
+    )
+    assert await _count_rule_tags(media_id, "round-trip") == 1
+
+    await client.patch(
+        f"/api/v1/rules/{rule_id}", headers=headers, json={"enabled": False}
+    )
+    assert await _count_rule_tags(media_id, "round-trip") == 0
+
+    await client.patch(
+        f"/api/v1/rules/{rule_id}", headers=headers, json={"enabled": True}
+    )
+    # Still zero — re-enabling alone doesn't re-tag.
+    assert await _count_rule_tags(media_id, "round-trip") == 0
+
+    # evaluate-now restores it.
+    await client.post(
+        f"/api/v1/rules/{rule_id}/evaluate-now", headers=headers
+    )
+    assert await _count_rule_tags(media_id, "round-trip") == 1

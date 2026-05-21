@@ -1085,7 +1085,8 @@ class RulesService:
         """Add a tag to a media file if not already present.
 
         Tags added by rules carry ``source='rule'`` so they can be cleaned
-        up if a rule is later removed (Stage 7 housekeeping job).
+        up when a rule is disabled or deleted (see
+        :meth:`cleanup_tags_for_rule`).
         """
         existing = await self._session.execute(
             select(MediaTag).where(
@@ -1099,3 +1100,98 @@ class RulesService:
         self._session.add(
             MediaTag(media_file_id=media_file_id, name=tag, source="rule")
         )
+
+    # ── Tag reversal on rule disable / delete ───────────────────
+    async def cleanup_tags_for_rule(self, rule_id: str) -> int:
+        """Remove rule-sourced tags this rule added that no other
+        currently-enabled rule is contributing.
+
+        Background: ``_upsert_tag`` writes every rule-added tag with
+        ``source='rule'`` (NOT keyed on rule_id), so there's no direct
+        "tag X came from rule Y" link in ``media_tags``. The audit
+        trail that DOES carry that link is ``rule_evaluations`` —
+        each row stores ``actions_summary.add_tags`` listing the tags
+        the rule contributed on that match. We use that audit log to
+        derive what to remove: for every (file, tag) pair this rule
+        contributed, drop the MediaTag iff no other still-enabled
+        rule's evaluation on the same file is also contributing it.
+
+        Two callers, same semantics:
+          * **Rule disabled** (PATCH ``enabled=false``): reverse the
+            tagging immediately so the Files page reflects the new
+            enabled-rule set within one request, rather than waiting
+            for the next library re-evaluation.
+          * **Rule deleted**: ``ON DELETE CASCADE`` on
+            ``rule_evaluations.rule_id`` wipes the audit trail before
+            we'd have a chance to read it, so call this method
+            BEFORE removing the rule.
+
+        Returns the number of MediaTag rows removed. Idempotent — a
+        second call after the cleanup ran finds nothing to do and
+        returns 0.
+        """
+        from sqlalchemy import delete as sa_delete
+
+        # Collect (file_id, tag_name) pairs this rule contributed.
+        # Rule evaluations are the only place the rule→tag link is
+        # captured (MediaTag stores ``source='rule'`` without a rule
+        # FK, so we can't query by rule_id on the tag table alone).
+        my_evals = await self._session.execute(
+            select(RuleEvaluation).where(RuleEvaluation.rule_id == rule_id)
+        )
+        contributions: dict[str, set[str]] = {}
+        for ev in my_evals.scalars():
+            tags = (ev.actions_summary or {}).get("add_tags") or []
+            if tags:
+                contributions.setdefault(ev.media_file_id, set()).update(
+                    str(t) for t in tags if isinstance(t, str)
+                )
+
+        if not contributions:
+            return 0
+
+        # Single query for every other enabled rule's evaluation row
+        # on the affected files — avoids one-round-trip-per-file on
+        # bulk disables of a heavily-matched rule.
+        file_ids = list(contributions.keys())
+        backing_q = await self._session.execute(
+            select(
+                RuleEvaluation.media_file_id,
+                RuleEvaluation.actions_summary,
+            )
+            .join(Rule, Rule.id == RuleEvaluation.rule_id)
+            .where(
+                RuleEvaluation.media_file_id.in_(file_ids),
+                RuleEvaluation.rule_id != rule_id,
+                Rule.enabled.is_(True),
+            )
+        )
+        backed: dict[str, set[str]] = {}
+        for file_id, summary in backing_q.all():
+            tags = (summary or {}).get("add_tags") or []
+            if tags:
+                backed.setdefault(file_id, set()).update(
+                    str(t) for t in tags if isinstance(t, str)
+                )
+
+        removed = 0
+        for file_id, tag_names in contributions.items():
+            to_remove = tag_names - backed.get(file_id, set())
+            if not to_remove:
+                continue
+            result = await self._session.execute(
+                sa_delete(MediaTag).where(
+                    MediaTag.media_file_id == file_id,
+                    MediaTag.name.in_(to_remove),
+                    MediaTag.source == "rule",
+                )
+            )
+            removed += int(result.rowcount or 0)
+
+        log.info(
+            "rules.cleanup_tags",
+            rule_id=rule_id,
+            files_touched=len(contributions),
+            tags_removed=removed,
+        )
+        return removed
