@@ -32,7 +32,16 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv pip install --python /opt/venv/bin/python --no-deps .
 
 # Stage 3 - runtime
-FROM python:3.14-slim-bookworm AS runtime
+#
+# Python version MUST match the deps stage (3.12). The deps stage's
+# venv is just symlinks into ``/usr/local/bin/python3.12``; copying
+# it into a runtime image that ships a different Python (3.13, 3.14)
+# leaves every shebang-driven entry-point (alembic, gunicorn, the
+# auditarr CLI) pointing at a binary that doesn't exist — every
+# command in the container then errors with "not found" even though
+# ``ls`` shows the file. Pin the runtime base to the SAME minor
+# Python as Stage 2.
+FROM python:3.12-slim-bookworm AS runtime
 
 ARG APP_USER=auditarr
 ARG APP_UID=10001

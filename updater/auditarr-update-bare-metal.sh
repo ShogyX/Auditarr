@@ -311,12 +311,20 @@ apply_update() {
     fi
 
     # Sanity-check the extracted layout matches what the installer
-    # expects. install-bare-metal.sh assumes ``$PWD/backend`` and
-    # ``$PWD/install-bare-metal.sh`` exist at exec time.
-    if [[ ! -f "$extract_dir/install-bare-metal.sh" ]]; then
+    # expects. Auditarr v1.10+ moved install-bare-metal.sh into
+    # ``scripts/install/`` as part of the unified ``install.sh``
+    # wrapper; pre-1.10 tarballs still ship it at the root. Try the
+    # new location first, fall back to the root for backward
+    # compatibility with operators upgrading from an older release.
+    local installer_script=""
+    if [[ -f "$extract_dir/scripts/install/install-bare-metal.sh" ]]; then
+        installer_script="$extract_dir/scripts/install/install-bare-metal.sh"
+    elif [[ -f "$extract_dir/install-bare-metal.sh" ]]; then
+        installer_script="$extract_dir/install-bare-metal.sh"
+    else
         write_status "$apply_id" "failed" \
             "Extracted tarball is missing install-bare-metal.sh" \
-            "The tarball at $RELEASE_URL_TEMPLATE doesn't look like an Auditarr release. Check the URL."
+            "Checked scripts/install/install-bare-metal.sh and install-bare-metal.sh at the tarball root. The tarball at $RELEASE_URL_TEMPLATE doesn't look like an Auditarr release."
         return
     fi
     if [[ ! -f "$extract_dir/backend/pyproject.toml" ]]; then
@@ -382,7 +390,6 @@ apply_update() {
     # watcher process itself stays sandboxed; only the installer
     # detaches.
     write_status "$apply_id" "running" "Running install-bare-metal.sh --auto"
-    chmod +x "$extract_dir/install-bare-metal.sh"
     local installer_rc=0
     # ``--pipe --wait --collect`` runs the unit synchronously and
     # cleans up the transient unit on exit. ``RuntimeMaxSec`` is the
@@ -390,6 +397,7 @@ apply_update() {
     # ``if ! cmd; then installer_rc=$?; fi`` pattern always recorded
     # exit=0 because ``$?`` after ``! cmd`` is the inverted (zero)
     # exit code of ``!``; this form captures the real installer rc.
+    chmod +x "$installer_script" 2>/dev/null || true
     systemd-run \
         --quiet --pipe --wait --collect \
         --unit="auditarr-installer-${apply_id}.service" \
@@ -398,7 +406,7 @@ apply_update() {
         --setenv=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
         -p "RuntimeMaxSec=${INSTALLER_TIMEOUT}s" \
         --working-directory="$extract_dir" \
-        -- bash "$extract_dir/install-bare-metal.sh" --auto \
+        -- bash "$installer_script" --auto \
         >>"$APPLY_LOG" 2>&1 || installer_rc=$?
     if (( installer_rc != 0 )); then
         rollback_and_fail "$apply_id" \

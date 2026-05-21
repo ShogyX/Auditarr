@@ -91,7 +91,11 @@ When the operator clicks **Apply** (or hits `POST /api/v1/updater/apply`):
    verifies the optional checksum, extracts to a staging dir,
    snapshots `/opt/auditarr/{backend,frontend,plugins}` to a
    rollback dir, stops services with a hard timeout, then hands
-   off to `install-bare-metal.sh --auto` from the extracted tree.
+   off to the installer from the extracted tree. v1.10+ tarballs
+   ship the installer at `scripts/install/install-bare-metal.sh`;
+   the watcher also accepts the pre-v1.10 path
+   (`install-bare-metal.sh` at the tarball root) for backward
+   compatibility.
 5. The installer does what it always did: file swap, venv refresh,
    `alembic upgrade head`, `systemctl restart auditarr-api
    auditarr-worker`, and a health probe. With `--auto` set, the

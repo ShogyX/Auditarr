@@ -23,16 +23,18 @@ differ only in how the runtime is packaged and supervised.
 
 ## Docker install
 
-The recommended Docker path uses `install-docker.sh`, which walks you
-through prerequisites, secrets, the first admin user, library
-mounts, and starting the stack.
+The recommended path is the unified `install.sh` wrapper at the repo
+root: it prompts for the install type (Docker, bare-metal, or dev),
+runs prerequisite checks, and delegates to the per-type installer
+in `scripts/install/`. For the Docker path it walks you through
+prerequisites, secrets, the first admin user, library mounts, and
+starting the stack.
 
-> **v1.7 rename.** Pre-v1.7 the Docker installer was `install.sh`,
-> ambiguously named next to the bare-metal installer. v1.7
-> renamed it to `install-docker.sh`. A stub `install.sh` still
-> exists at the repo root — it prints the new name and exits, so
-> operators running `./install.sh` out of muscle memory get a
-> clear message instead of a silent miss.
+> **v1.10 layout.** `install.sh` is the single entry point. The
+> per-type installers — `install-docker.sh`, `install-bare-metal.sh`,
+> `install-dev.sh` — moved into `scripts/install/`. You can still
+> invoke them directly if you want, but `install.sh --type docker`
+> is the recommended call shape.
 
 If you'd rather configure everything by hand, the **Manual setup**
 section below describes what the installer is doing under the hood.
@@ -54,9 +56,11 @@ section below describes what the installer is doing under the hood.
 ## Quick install
 
 ```bash
-# Download the release tarball, extract, then:
-cd auditarr-1.7.0
-./install-docker.sh
+# Clone the repo (or extract the release tarball), then:
+cd Auditarr
+./install.sh --type docker
+# or interactively, just:
+#   ./install.sh
 ```
 
 The script will:
@@ -179,7 +183,7 @@ across major versions.
 
 ## Manual setup
 
-If you'd rather not use `install-docker.sh`:
+If you'd rather not use `install.sh --type docker`:
 
 ```bash
 # 1. Generate a secret key

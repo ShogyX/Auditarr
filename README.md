@@ -53,16 +53,37 @@ It **is** an audit-and-decision layer that sits next to your existing stack and 
 
 ## Installation
 
-Two ways in: Docker (`install-docker.sh`) for most operators, or bare-metal (`install-bare-metal.sh`) for LXC / VMs without Docker.
-
-### Docker (recommended)
-
-The installer walks you through generating a secret key, creating the first admin, and bind-mounting your libraries.
+One entry point. Three flavours:
 
 ```bash
 git clone https://github.com/ShogyX/Auditarr.git
 cd Auditarr
-./install-docker.sh
+./install.sh
+```
+
+`install.sh` prompts for the install type (Docker, bare-metal, dev), runs the prerequisite checks, and delegates to the matching installer in [`scripts/install/`](scripts/install/). Run it non-interactively with `--type docker|bare-metal|dev` and an optional `--auto`; everything after the wrapper's own flags is forwarded to the per-type installer verbatim.
+
+```bash
+./install.sh --type docker --auto                       # unattended Docker
+sudo ./install.sh --type bare-metal --auto              # unattended LXC / VM
+./install.sh --type dev                                 # local dev environment
+./install.sh --help                                     # full usage
+```
+
+### Docker (recommended)
+
+The Docker path pulls the published image (`ghcr.io/shogyx/auditarr:latest`), provisions a Postgres + Redis stack via `docker compose`, and brings the app up on port 8000. The installer walks you through generating a secret key, creating the first admin, and bind-mounting your libraries.
+
+```bash
+./install.sh --type docker
+```
+
+In auto mode the installer auto-generates the admin password (printed at the end of the run), skips the library-mount prompt, and brings up the worker profile by default. Override with `AUDITARR_ADMIN_USERNAME` / `AUDITARR_ADMIN_EMAIL` / `AUDITARR_ADMIN_PASSWORD` and friends:
+
+```bash
+AUDITARR_ADMIN_EMAIL=admin@example.com \
+AUDITARR_ADMIN_PASSWORD='at-least-sixteen-chars' \
+  ./install.sh --type docker --auto
 ```
 
 If you'd rather drive Docker yourself:
@@ -94,15 +115,13 @@ docker compose --profile worker up -d
 Tested on Debian 12, Ubuntu 22.04, Ubuntu 24.04. Installs Python 3.12, PostgreSQL 16, Redis 7, ffmpeg, and (optionally) nginx; creates a service user, lays the app under `/opt/auditarr`, runs migrations, registers systemd units.
 
 ```bash
-sudo ./install-bare-metal.sh           # interactive
-sudo ./install-bare-metal.sh --auto    # non-interactive, auto-generates admin
-sudo ./install-bare-metal.sh -y        # same as --auto
-sudo ./install-bare-metal.sh --help    # full flag and env-var reference
+sudo ./install.sh --type bare-metal             # interactive
+sudo ./install.sh --type bare-metal --auto      # unattended; auto-generates admin
 ```
 
 The interactive flow asks (in order) email, username, password — with password confirmation and a 12-char minimum.
 
-In non-interactive mode (`--auto`), credentials and paths come from `AUDITARR_*` environment variables. The full set lives in the comment block at the top of `install-bare-metal.sh` — that script is the canonical reference for the variable names and defaults, so it can't drift out of sync with this README. Common ones:
+In non-interactive mode (`--auto`), credentials and paths come from `AUDITARR_*` environment variables. The full set lives in the comment block at the top of [`scripts/install/install-bare-metal.sh`](scripts/install/install-bare-metal.sh) — that script is the canonical reference for the variable names and defaults, so it can't drift out of sync with this README. Common ones:
 
 - `AUDITARR_ADMIN_EMAIL`, `AUDITARR_ADMIN_USERNAME`, `AUDITARR_ADMIN_PASSWORD`
 - `AUDITARR_HOME` (defaults to `/opt/auditarr`)
@@ -115,7 +134,21 @@ Full operator guide: [`docs/getting-started/install-bare-metal.md`](docs/getting
 
 ### Local development
 
-Prerequisites: Python 3.12+, Node 22+, [uv](https://docs.astral.sh/uv/) (`pipx install uv`), PostgreSQL 16, Redis 7.
+The dev installer creates a Python 3.12 venv, installs the backend with the `dev` extra, builds the frontend once, and writes a SQLite-backed `.env.dev` so you can run the API without postgres / redis on the host.
+
+```bash
+./install.sh --type dev
+# then:
+source .venv/bin/activate
+set -a; . .env.dev; set +a
+cd backend && uvicorn app.main:app --reload   # backend on :8000
+# in a second shell:
+cd frontend && npm run dev                    # vite hot-reload on :5173
+```
+
+Prerequisites: Python 3.12+ (the installer can bootstrap one via [`uv`](https://docs.astral.sh/uv/) if you have it), Node 22+.
+
+If you prefer the make-based loop:
 
 ```bash
 make bootstrap                # install backend + frontend deps
@@ -347,8 +380,8 @@ auditarr/
 ├── docs/                          user-facing docs (rendered in-app + on GitHub)
 ├── docker/                        Dockerfile, entrypoint, updater watcher
 ├── docker-compose.yml             app + postgres + redis (+ optional worker)
-├── install-docker.sh              Docker installer (was install.sh in v1.6)
-├── install-bare-metal.sh          LXC / VM installer
+├── install.sh                     unified wrapper — prompts for docker / bare-metal / dev
+├── scripts/install/               per-type installers the wrapper delegates to
 └── Makefile                       day-to-day developer commands
 ```
 
