@@ -62,7 +62,31 @@
 
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# SCRIPT_DIR refers to the source tree the installer is laying down —
+# every ``cp`` / rsync / build step assumes ``$SCRIPT_DIR/backend``,
+# ``$SCRIPT_DIR/frontend``, ``$SCRIPT_DIR/updater`` exist.
+#
+# v1.10+ moved this installer to ``scripts/install/install-bare-metal.sh``
+# under the unified ``install.sh`` wrapper. The actual source tree
+# still lives at the repo root (``scripts/install/../..``), so we
+# resolve SCRIPT_DIR to that root rather than to this script's
+# directory. Older tarballs that ship the installer at the root keep
+# working — the ``backend/`` probe below confirms we're sitting on a
+# real source tree, with a clear error if not.
+_THIS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -d "$_THIS_DIR/../../backend" ]]; then
+    # New layout: ``scripts/install/install-bare-metal.sh``
+    SCRIPT_DIR="$(cd "$_THIS_DIR/../.." && pwd)"
+elif [[ -d "$_THIS_DIR/backend" ]]; then
+    # Legacy layout: installer at the tarball root.
+    SCRIPT_DIR="$_THIS_DIR"
+else
+    printf "✗ ERROR: Cannot locate Auditarr source tree.\n" >&2
+    printf "  Looked for backend/ at %s and %s.\n" \
+        "$_THIS_DIR" "$_THIS_DIR/../.." >&2
+    printf "  Run install-bare-metal.sh from the repo root (or via ./install.sh).\n" >&2
+    exit 64
+fi
 cd "$SCRIPT_DIR"
 
 # ── Flag parsing ──────────────────────────────────────────────
@@ -260,7 +284,8 @@ cat <<'BANNER'
 
   ┌──────────────────────────────────────────────────┐
   │   Auditarr bare-metal setup (LXC / VM)           │
-  │   For Docker installs use ./install-docker.sh    │
+  │   For Docker installs use ./install.sh           │
+  │   (run ./install-docker.sh from scripts/install) │
   └──────────────────────────────────────────────────┘
 
 BANNER

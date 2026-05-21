@@ -51,7 +51,8 @@ sudo rm -rf /opt/auditarr/backend
 sudo rm -rf /opt/auditarr/frontend
 sudo rm -rf /opt/auditarr/plugins
 sudo rm -rf /opt/auditarr/.venv
-sudo rm -rf /opt/auditarr/install-bare-metal.sh
+sudo rm -rf /opt/auditarr/install-bare-metal.sh   # pre-v1.10 layout
+sudo rm -rf /opt/auditarr/install.sh /opt/auditarr/scripts/install
 sudo rm -rf /opt/auditarr/*.tar.gz   # if you extracted there too
 ```
 
@@ -74,7 +75,7 @@ cd /tmp/auditarr-release
 ### 4. Run the installer
 
 ```bash
-sudo ./install-bare-metal.sh
+sudo ./install.sh --type bare-metal
 ```
 
 The new same-directory guard will refuse the previous broken

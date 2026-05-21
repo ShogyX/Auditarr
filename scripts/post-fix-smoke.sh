@@ -137,16 +137,22 @@ src_check() {
 echo
 echo "== Stage 16 v1.7 source-tree validation against ${REPO_ROOT} =="
 
-# Stage 01 — installer rename. install-docker.sh + install-bare-metal.sh
-# exist; install.sh is the stub.
-if [[ -f "${REPO_ROOT}/install-docker.sh" && -f "${REPO_ROOT}/install-bare-metal.sh" ]]; then
-    if grep -q "has been renamed" "${REPO_ROOT}/install.sh" 2>/dev/null; then
-        src_check "installer rename (Stage 01)" "ok"
+# v1.10 unified-installer layout: ``install.sh`` at the repo root is
+# the wrapper; per-type installers live under ``scripts/install/``.
+if [[ -f "${REPO_ROOT}/install.sh" \
+   && -f "${REPO_ROOT}/scripts/install/install-docker.sh" \
+   && -f "${REPO_ROOT}/scripts/install/install-bare-metal.sh" \
+   && -f "${REPO_ROOT}/scripts/install/install-dev.sh" ]]; then
+    if grep -q "Unified installer\|--type docker\|--type bare-metal\|--type dev" \
+            "${REPO_ROOT}/install.sh" 2>/dev/null; then
+        src_check "unified installer layout (v1.10)" "ok"
     else
-        src_check "installer rename (Stage 01)" "install.sh exists but isn't the rename stub"
+        src_check "unified installer layout (v1.10)" \
+            "install.sh exists but doesn't look like the unified wrapper"
     fi
 else
-    src_check "installer rename (Stage 01)" "missing install-docker.sh or install-bare-metal.sh"
+    src_check "unified installer layout (v1.10)" \
+        "expected install.sh + scripts/install/{docker,bare-metal,dev}.sh"
 fi
 
 # Stage 02 — Files page resize wiring. Look for the column-width

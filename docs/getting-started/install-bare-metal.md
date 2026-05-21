@@ -12,7 +12,8 @@ related: [getting-started/installation, updater/overview]
 
 If you'd rather not run Docker — for example because Auditarr lives in a
 Proxmox LXC container, on a small VM, or on a host where Docker
-conflicts with your network setup — use `install-bare-metal.sh`.
+conflicts with your network setup — use `install.sh --type bare-metal`
+(the wrapper delegates to `scripts/install/install-bare-metal.sh`).
 
 It runs the same backend, worker, and frontend as the Docker image, but
 under native systemd services with PostgreSQL and Redis installed
@@ -41,9 +42,9 @@ directly on the host. The data layout matches the
 ## Quick install
 
 ```bash
-# Extract the release tarball, then:
-cd auditarr-1.2.1
-sudo ./install-bare-metal.sh
+# Clone the repo (or extract the release tarball), then:
+cd Auditarr
+sudo ./install.sh --type bare-metal
 ```
 
 The installer walks you through:
@@ -79,7 +80,7 @@ sudo AUDITARR_NONINTERACTIVE=1 \
      AUDITARR_ADMIN_USERNAME=admin \
      AUDITARR_ADMIN_PASSWORD='use-a-strong-one' \
      AUDITARR_INSTALL_NGINX=yes \
-     ./install-bare-metal.sh
+     ./install.sh --type bare-metal
 ```
 
 Other knobs (with their defaults):
@@ -157,8 +158,10 @@ updates** and the watcher will:
 2. Download the release tarball and (optionally) verify its SHA256.
 3. Snapshot the current `/opt/auditarr` tree for rollback.
 4. Stop services with a hard timeout (force-kill if a unit hangs).
-5. Re-run `install-bare-metal.sh --auto` from the extracted tree —
-   the same idempotent installer you ran by hand the first time.
+5. Re-run `scripts/install/install-bare-metal.sh --auto` from the
+   extracted tree — the same idempotent installer you ran by hand
+   the first time (the watcher also accepts the pre-v1.10 layout
+   where the installer sat at the tarball root).
 6. Probe `/api/v1/health` until it responds, or roll back if not.
 
 If anything fails the snapshot is restored, services are restarted
@@ -194,8 +197,10 @@ before installing it):
 2. Download and extract the new tarball alongside the current one.
 3. Re-run the installer from the new tarball:
    ```bash
-   cd auditarr-1.9.1
-   sudo ./install-bare-metal.sh --auto
+   cd auditarr-1.10.0
+   sudo ./install.sh --type bare-metal --auto
+   # or directly:
+   #   sudo ./scripts/install/install-bare-metal.sh --auto
    ```
    `--auto` is what the watcher uses; running it the same way means
    your manual flow exercises the same code path. The installer
