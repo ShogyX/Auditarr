@@ -168,9 +168,20 @@ class OutputSettings(BaseModel):
 
     container: str = Field(default="mkv")
     # Replace the input with the output (with backup) when finished.
+    # When False the worker honours ``alternative_version`` below to
+    # decide where the new file lands (defaults to writing a sibling
+    # next to the source).
     replace_input: bool = True
     # Keep a ``.bak`` alongside the original after a successful swap.
+    # Only consulted when ``replace_input`` is True.
     keep_backup: bool = True
+    # When ``replace_input`` is False, controls how the alternative
+    # version is named + located. ``None`` (the default) preserves
+    # the pre-v1.10 behaviour of writing
+    # ``<input>.auditarr.tmp.<ext>`` next to the source and stashing
+    # the path in ``item.item_metadata.output_path``. Non-None
+    # opts into a discoverable layout — see ``AlternativeVersion``.
+    alternative_version: "AlternativeVersion | None" = None
 
     @field_validator("container")
     @classmethod
@@ -181,6 +192,62 @@ class OutputSettings(BaseModel):
                 f"Supported: {SUPPORTED_CONTAINERS}"
             )
         return v
+
+
+class AlternativeVersion(BaseModel):
+    """How to name and locate a non-destructive transcode output.
+
+    The default profile transcode replaces the source file. Operators
+    who want to keep the original alongside a new optimised version
+    (e.g. a 4K source + a 1080p mobile version) set
+    ``replace_input=False`` and configure this block to choose the
+    layout. Three layouts are supported, each tuned for a different
+    consumer:
+
+    * ``layout='radarr_edition'`` (default when this block is set):
+      writes ``<source_dir>/<source_base> {edition-<name>}.<ext>``.
+      Radarr's parser recognises the ``{edition-<name>}`` tag as
+      an "alternative edition" of the same movie — they don't
+      collide on the Movie row, and the edition shows up in the
+      Movie file view. Plex's library scanner also groups files
+      with this naming as multi-version entries, so the file is
+      visible in BOTH Plex and Radarr without extra plumbing. The
+      one caveat: Sonarr doesn't have an analogous concept for
+      TV; an episode-level alt version with this layout is
+      visible as a separate file but not as an edition.
+
+    * ``layout='plex_versions'``: writes ``<source_dir>/Plex
+      Versions/<name>/<source_base>.<ext>``. This is Plex's native
+      "Optimized Versions" layout — Plex picks it up as a
+      multi-version entry on the source ratingKey. Radarr/Sonarr
+      ignore this path because their library scanner doesn't
+      descend into ``Plex Versions/`` by default. Use this when
+      the alt version is for Plex consumption ONLY (e.g. a Mobile
+      transcode that Plex serves; Radarr should keep tracking the
+      original Bluray remux).
+
+    * ``layout='sibling_suffix'``: writes
+      ``<source_dir>/<source_base> - <name>.<ext>``. The
+      lowest-common-denominator layout — most media tools see a
+      separate file with a related name. Plex groups as multi-
+      version. Radarr/Sonarr may treat it as a duplicate import
+      candidate depending on their filename parser; the operator
+      may need to configure the *arr to ignore it. Use only when
+      the operator's stack doesn't have Radarr or Sonarr watching
+      the source directory.
+
+    ``name`` is the human-friendly qualifier ("Mobile", "1080p",
+    "HEVC", "Optimized"). The 1..64-char bounds match Plex's own
+    edition-name limits. Spaces are allowed and preserved as-is in
+    the filename; some operators put release-group tags here.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    layout: Literal[
+        "radarr_edition", "plex_versions", "sibling_suffix"
+    ] = "radarr_edition"
+    name: str = Field(min_length=1, max_length=64)
 
 
 class ScheduleWindow(BaseModel):
