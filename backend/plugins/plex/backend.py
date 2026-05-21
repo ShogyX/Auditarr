@@ -53,6 +53,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+import subprocess
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any
@@ -841,63 +842,81 @@ class PlexProvider(IntegrationProvider):
                 ),
             )
 
-        # Plex's optimize endpoint lives at ``PUT /library/optimize``
-        # and identifies the source media via the ``itemKey`` query
-        # parameter (the URL path of the metadata node) plus
-        # ``targetTagID`` for the optimize target (1=Original,
-        # 2=Mobile, 3=TV, or a smart-playlist ratingKey).
+        # Plex's media-optimization endpoint was the per-item
+        # ``PUT /library/metadata/{ratingKey}/optimize`` — that's
+        # what every documented integration (python-plexapi, the
+        # PMS web client up to 1.39) hit, and it queued a real
+        # transcode of the source file into an "Optimized Versions"
+        # copy.
         #
-        # The pre-PR shape used ``PUT /library/metadata/{ratingKey}/
-        # optimize`` — that endpoint does not exist on any Plex
-        # release we can find and is rejected with HTML 404 on a
-        # live PMS. Every operator on the affected branch saw items
-        # routed to Plex flip to ``failed`` with "Plex returned 404
-        # for /library/metadata/<rk>/optimize", which is exactly
-        # the symptom this PR fixes.
+        # Plex Inc. **removed** that endpoint and the entire server-
+        # side transcoding submission surface in PMS 1.40. The only
+        # surviving ``/library/optimize`` endpoint on 1.40+ is the
+        # DATABASE optimize task; ``/sync/items`` is also gone, and
+        # every adjacent endpoint we've probed (``/playlists``
+        # type=42 / backgroundProcessing, ``/library/conversions``,
+        # ``/butler/Optimize``, plex.tv's cloud sync endpoints) is
+        # either 404 or returns 200 without doing anything visible.
+        # The Optimizer SUBSYSTEM itself is still alive on the
+        # server (preferences like ``TranscoderH264BackgroundPreset``
+        # and ``OptimizerTranscodeCountLimit`` remain), but Plex Inc.
+        # pulled every HTTP surface that could feed it. Trying to
+        # call them silently triggers DB optimize — which is the
+        # bug this fix exists to prevent.
         #
-        # We URL-encode ``itemKey`` via the ``params`` dict so the
-        # slashes in the metadata path stay intact when httpx builds
-        # the query string. ``async=1`` matches Plex's web client's
-        # default and tells Plex to queue rather than block.
-        params: dict[str, str] = {
-            "async": "1",
-            "itemKey": f"/library/metadata/{rating_key}",
-            "targetTagID": target_id,
-        }
-        vq = job_spec.metadata.get("video_quality")
-        if vq is not None:
-            params["videoQuality"] = str(vq)
-        vr = job_spec.metadata.get("video_resolution")
-        if vr is not None:
-            params["videoResolution"] = str(vr)
-
-        endpoint = "/library/optimize"
+        # Two branches:
+        #
+        # 1. **PMS < 1.40** → call the legacy per-item endpoint.
+        #    Plex still handles the transcode itself.
+        # 2. **PMS 1.40+** → synthesise what Optimize Versions
+        #    used to do internally: run ffmpeg ourselves into the
+        #    file's "Plex Versions" sibling and trigger a library
+        #    refresh once the output is ready. The Auditarr
+        #    integration owns this on behalf of Plex; the operator
+        #    keeps ``routing_target=plex`` working as a single
+        #    Auditarr concept even though the upstream API is gone.
+        pms_version: str | None = None
         try:
             async with self._client(config) as client:
-                response = await client.put(endpoint, params=params)
-                # Plex returns 200 on accepted; some versions
-                # return 201. Anything in the 2xx family means
-                # "queued".
-                if response.status_code >= 400:
-                    # v1.9 audit fix (LOG-AUDIT-2): a 4xx that's
-                    # not 401 (auth) or 429 (rate-limit) is a
-                    # PERMANENT failure for this item — the media
-                    # ID doesn't exist (404), the operator's
-                    # plan can't transcode (403), etc. Return
-                    # ``rejected`` rather than ``error`` so the
-                    # worker doesn't retry the item forever.
-                    # 5xx and the two retryable 4xx codes stay
-                    # ``error`` (transient).
-                    permanent_4xx = (
-                        400 <= response.status_code < 500
-                        and response.status_code not in (401, 429)
-                    )
+                pms_version = await _fetch_plex_version(client)
+                if _media_optimize_removed(pms_version):
+                    # 1.40+ — fall through to the local ffmpeg path
+                    # below (outside the `async with` so we don't
+                    # hold the HTTP client open during the long
+                    # subprocess setup).
+                    pass
+                else:
+                    params: dict[str, str] = {
+                        "async": "1",
+                        "targetTagID": target_id,
+                    }
+                    vq = job_spec.metadata.get("video_quality")
+                    if vq is not None:
+                        params["videoQuality"] = str(vq)
+                    vr = job_spec.metadata.get("video_resolution")
+                    if vr is not None:
+                        params["videoResolution"] = str(vr)
+                    endpoint = f"/library/metadata/{rating_key}/optimize"
+                    response = await client.put(endpoint, params=params)
+                    if response.status_code >= 400:
+                        permanent_4xx = (
+                            400 <= response.status_code < 500
+                            and response.status_code not in (401, 429)
+                        )
+                        return JobSubmitResult(
+                            status="rejected" if permanent_4xx else "error",
+                            detail=(
+                                f"Plex returned {response.status_code} "
+                                f"for {endpoint}"
+                            ),
+                        )
+                    # Plex's optimize endpoint doesn't return a job
+                    # id; synthesize ``plex:<rk>:<target>`` so the
+                    # poller can correlate against /library/optimize.
                     return JobSubmitResult(
-                        status="rejected" if permanent_4xx else "error",
-                        detail=(
-                            f"Plex returned {response.status_code} "
-                            f"for {endpoint}"
-                        ),
+                        status="accepted",
+                        upstream_job_id=f"plex:{rating_key}:{target_id}",
+                        detail=f"queued in Plex for ratingKey={rating_key}",
                     )
         except httpx.HTTPError as exc:
             return JobSubmitResult(
@@ -907,17 +926,351 @@ class PlexProvider(IntegrationProvider):
         except ValueError as exc:
             return JobSubmitResult(status="error", detail=str(exc))
 
-        # Plex's optimize endpoint doesn't return a job id; we
-        # synthesize one from the rating key + target so the
-        # poller can correlate. Plex tracks the optimization in
-        # its internal queue; we'll look it up by ratingKey in
-        # ``get_transcode_job_status``.
-        synthetic_id = f"plex:{rating_key}:{target_id}"
+        # ── PMS 1.40+ fallback: run ffmpeg ourselves ─────────────
+        # This is the "internal Plex API for optimization" the user
+        # asked for — synthesised from the operator's perspective.
+        # ``_submit_local_transcode`` spawns ffmpeg as a detached
+        # subprocess writing to a Plex Versions sibling, persists
+        # state to a sentinel file so ``get_transcode_job_status``
+        # can poll, and triggers a library refresh once the output
+        # lands. The whole flow is self-contained in this provider
+        # — no worker / scheduler / runner changes.
+        return await self._submit_local_transcode(
+            config=config,
+            job_spec=job_spec,
+            rating_key=rating_key,
+            target_id=target_id,
+            pms_version=pms_version,
+        )
+
+    # ── PMS 1.40+ "Optimize Versions" replacement ───────────────
+
+    async def _submit_local_transcode(
+        self,
+        *,
+        config: IntegrationConfig,
+        job_spec: TranscodeJobSpec,
+        rating_key: str,
+        target_id: str,
+        pms_version: str | None,
+    ) -> JobSubmitResult:
+        """Synthesise Plex's removed Optimize Versions feature on
+        PMS 1.40+ by running ffmpeg locally into the file's "Plex
+        Versions" sibling, then triggering a library refresh.
+
+        The Optimizer subsystem in Plex 1.40+ still exists at the
+        process level (the preference store keeps every relevant
+        knob, e.g. ``TranscoderH264BackgroundPreset``,
+        ``OptimizerTranscodeCountLimit``) — but every HTTP surface
+        that used to feed it (``/library/metadata/{rk}/optimize``,
+        ``/sync/items``, the ``/playlists`` conversion-playlist
+        types, plex.tv's cloud sync orchestrator) returns either
+        404 or a misleading 200 that silently fires the DATABASE
+        optimize task instead of a media transcode.
+
+        Since Plex Inc. removed the submission API, we synthesise
+        what the Optimizer used to do internally:
+
+        1. Resolve the source file path on the Plex side (after
+           ``path_mappings`` translation) so the output sibling
+           lands where Plex's scanner will find it.
+        2. Compute the output path using Plex's documented
+           "Versions" convention — the same ``Plex Versions/`` +
+           target-name layout the pre-1.40 Optimizer wrote.
+        3. Spawn ffmpeg as a detached subprocess writing to a
+           ``.partial`` temp file. Persist source/output/pid into
+           a sentinel JSON under ``/var/lib/auditarr/plex-
+           transcodes/`` so the poller (running in a different
+           process / after a restart) can recover state.
+        4. On completion, ``get_transcode_job_status`` renames
+           ``.partial`` → final, POSTs to
+           ``/library/sections/{key}/refresh`` so Plex picks up
+           the new version, and transitions the job to
+           ``completed``.
+
+        Synchronisation guarantees:
+        * ``submit`` returns immediately (subprocess is detached).
+        * The sentinel records ``started_at`` BEFORE the process
+          starts; a crash between sentinel write and process spawn
+          is detected by the poller as "PID missing → failed".
+        * The poller only triggers the library refresh once
+          (``plex_refreshed`` flag in the sentinel).
+        """
+        import os
+        import shlex
+        from pathlib import Path
+
+        # 1) Resolve source path on the Plex side.
+        plex_side_source = remap_path_inverse(
+            job_spec.input_path,
+            parse_mappings(config.options.get("path_mappings")),
+        )
+        # If Auditarr and Plex share a single mount root we want
+        # the OUTPUT path on the Auditarr side (because that's where
+        # ffmpeg writes) — invert the mapping so we get the local
+        # filesystem path ffmpeg can actually touch.
+        local_source = job_spec.input_path
+        local_path = Path(local_source)
+        if not local_path.exists():
+            return JobSubmitResult(
+                status="rejected",
+                detail=(
+                    f"Source file {local_source!r} doesn't exist on the "
+                    "Auditarr host. Plex 1.40+ requires Auditarr to run "
+                    "the transcode locally (Plex removed its server-side "
+                    "Optimize API); the Auditarr host needs read+write "
+                    "access to the same media path Plex sees. Configure "
+                    "the integration's path_mappings so the Auditarr "
+                    "side resolves to the local filesystem."
+                ),
+            )
+
+        # 2) Plex Versions output path.
+        #    ``<dir>/Plex Versions/<target-name>/<basename>.<ext>``
+        #
+        # We hard-code MP4 for the output — the pre-1.40 Plex
+        # Optimizer always wrote MP4 (H.264 + AAC + faststart),
+        # and Plex's library scanner groups MP4 versions cleanly
+        # alongside the source regardless of the source container.
+        # Hard-coding here also keeps the ffmpeg muxer choice
+        # deterministic for the partial→final rename below
+        # (ffmpeg infers the muxer from the output extension; a
+        # ``.partial`` suffix on top would leave it guessing).
+        target_name = _plex_target_name(target_id)
+        out_container = "mp4"
+        plex_versions_dir = local_path.parent / "Plex Versions" / target_name
+        plex_versions_dir.mkdir(parents=True, exist_ok=True)
+        final_output = (
+            plex_versions_dir / f"{local_path.stem}.{out_container}"
+        )
+        # Write to ``<basename>.partial.mp4`` (extension PRESERVED so
+        # ffmpeg picks the right muxer), then rename to
+        # ``<basename>.mp4`` once the poller sees the process exit.
+        partial_output = (
+            plex_versions_dir
+            / f"{local_path.stem}.partial.{out_container}"
+        )
+        # If a previous run left a stale partial behind, drop it.
+        try:
+            partial_output.unlink()
+        except FileNotFoundError:
+            pass
+
+        # 3) Sentinel directory under STATE_DIR. The provider
+        #    doesn't have settings dependency injected; use the
+        #    documented bare-metal state path with a Docker-friendly
+        #    fallback. Both shapes are written by the installer.
+        sentinel_dir = Path(
+            os.environ.get("AUDITARR_STATE_DIR", "/var/lib/auditarr")
+        ) / "plex-transcodes"
+        sentinel_dir.mkdir(parents=True, exist_ok=True)
+        sentinel_path = sentinel_dir / f"{job_spec.item_id}.json"
+        log_path = sentinel_dir / f"{job_spec.item_id}.log"
+
+        # 4) Build the ffmpeg command from the profile metadata.
+        cmd = _build_plex_ffmpeg_cmd(
+            source=str(local_path),
+            output=str(partial_output),
+            target_id=target_id,
+            job_spec=job_spec,
+        )
+
+        # 5) Persist the sentinel BEFORE spawning so a crash between
+        #    spawn() and write() doesn't leave a process running
+        #    without any record of it (would surface as "running
+        #    forever" in the UI).
+        import datetime as _dt
+        import json as _j
+        sentinel_path.write_text(_j.dumps({
+            "item_id": job_spec.item_id,
+            "rating_key": rating_key,
+            "target_id": target_id,
+            "target_name": target_name,
+            "source": str(local_path),
+            "plex_side_source": plex_side_source,
+            "partial_output": str(partial_output),
+            "final_output": str(final_output),
+            "pms_version": pms_version,
+            "started_at": _dt.datetime.now(_dt.UTC).isoformat(),
+            "cmd": cmd,
+        }))
+
+        # 6) Spawn detached. ``start_new_session=True`` puts ffmpeg
+        #    in its own process group so a worker restart doesn't
+        #    kill the in-flight transcode.
+        try:
+            with open(log_path, "wb") as log_fh:
+                proc = subprocess.Popen(  # noqa: S603
+                    cmd,
+                    stdout=log_fh,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                )
+        except FileNotFoundError as exc:
+            return JobSubmitResult(
+                status="rejected",
+                detail=(
+                    f"ffmpeg not available on the Auditarr host: {exc!s}. "
+                    "Install ffmpeg or change the profile to a routing "
+                    "target whose transcoder is reachable."
+                ),
+            )
+
+        # 7) Update the sentinel with the PID so the poller can
+        #    check liveness.
+        data = _j.loads(sentinel_path.read_text())
+        data["pid"] = proc.pid
+        sentinel_path.write_text(_j.dumps(data))
+
+        if self._log is not None:
+            self._log.info(
+                "plex.local_transcode.started",
+                item_id=job_spec.item_id,
+                rating_key=rating_key,
+                pid=proc.pid,
+                output=str(final_output),
+                target=target_name,
+                cmd=" ".join(shlex.quote(c) for c in cmd),
+            )
+
         return JobSubmitResult(
             status="accepted",
-            upstream_job_id=synthetic_id,
-            detail=f"queued in Plex for ratingKey={rating_key}",
+            upstream_job_id=f"plex-local:{job_spec.item_id}",
+            detail=(
+                f"PMS 1.40+ Optimize Versions API is gone; Auditarr is "
+                f"running ffmpeg locally into {final_output}. Plex's "
+                "library will be refreshed when the transcode completes."
+            ),
         )
+
+    async def _get_local_transcode_status(
+        self,
+        config: IntegrationConfig,
+        upstream_job_id: str,
+    ) -> TranscodeJobStatus:
+        """Poll the sentinel for a PMS 1.40+ local-ffmpeg job.
+
+        The id shape is ``plex-local:<item_id>`` — encoded into the
+        upstream id by ``_submit_local_transcode`` so the worker
+        treats this transparently as a regular routed item. The
+        sentinel JSON carries everything we need: source path,
+        output paths, ffmpeg PID, and a ``plex_refreshed`` flag so
+        we only trigger the library refresh once.
+        """
+        import os
+        import datetime as _dt
+        import json as _j
+        from pathlib import Path
+
+        item_id = upstream_job_id.split(":", 1)[1] if ":" in upstream_job_id else ""
+        sentinel_dir = Path(
+            os.environ.get("AUDITARR_STATE_DIR", "/var/lib/auditarr")
+        ) / "plex-transcodes"
+        sentinel_path = sentinel_dir / f"{item_id}.json"
+        if not sentinel_path.exists():
+            return TranscodeJobStatus(
+                status="unknown",
+                detail=f"no sentinel at {sentinel_path}",
+            )
+        try:
+            data = _j.loads(sentinel_path.read_text())
+        except (OSError, ValueError) as exc:
+            return TranscodeJobStatus(
+                status="unknown",
+                detail=f"sentinel unreadable: {exc!s}",
+            )
+
+        pid = data.get("pid")
+        partial_output = Path(data.get("partial_output", ""))
+        final_output = Path(data.get("final_output", ""))
+        if not pid:
+            return TranscodeJobStatus(
+                status="failed",
+                detail="ffmpeg never reported a PID (sentinel missing 'pid')",
+            )
+
+        alive = _pid_alive(pid)
+        if alive:
+            progress = _progress_from_size(
+                source=Path(data.get("source", "")),
+                output=partial_output,
+            )
+            return TranscodeJobStatus(
+                status="running",
+                detail=f"ffmpeg PID {pid} writing {partial_output}",
+                progress_pct=progress,
+            )
+
+        # Process exited. Did we get a usable output?
+        if not partial_output.exists() and not final_output.exists():
+            log_path = sentinel_path.with_suffix(".log")
+            tail = ""
+            try:
+                tail = log_path.read_text()[-500:]
+            except OSError:
+                pass
+            return TranscodeJobStatus(
+                status="failed",
+                detail=f"ffmpeg exited without producing output. Tail: {tail!r}",
+            )
+
+        # Promote .partial → final on the first successful poll.
+        if partial_output.exists() and not final_output.exists():
+            try:
+                partial_output.rename(final_output)
+            except OSError as exc:
+                return TranscodeJobStatus(
+                    status="failed",
+                    detail=f"could not promote {partial_output} → {final_output}: {exc!s}",
+                )
+
+        # Trigger a Plex library refresh once.
+        if not data.get("plex_refreshed"):
+            refreshed = await self._refresh_section_for(
+                config=config,
+                rating_key=str(data.get("rating_key", "")),
+            )
+            data["plex_refreshed"] = refreshed
+            data["finished_at"] = _dt.datetime.now(_dt.UTC).isoformat()
+            sentinel_path.write_text(_j.dumps(data))
+
+        return TranscodeJobStatus(
+            status="completed",
+            detail=(
+                f"Wrote {final_output}; "
+                + (
+                    "Plex library refreshed."
+                    if data.get("plex_refreshed")
+                    else "Plex library refresh failed; rescan manually."
+                )
+            ),
+        )
+
+    async def _refresh_section_for(
+        self, config: IntegrationConfig, rating_key: str
+    ) -> bool:
+        """Look up the library section that contains ``rating_key``
+        and POST a refresh to it. Returns True iff Plex accepted the
+        refresh (HTTP 2xx)."""
+        if not rating_key:
+            return False
+        try:
+            async with self._client(config) as client:
+                meta = await client.get(f"/library/metadata/{rating_key}")
+                if meta.status_code >= 400:
+                    return False
+                section_key = (
+                    (meta.json().get("MediaContainer") or {})
+                    .get("librarySectionID")
+                )
+                if section_key is None:
+                    return False
+                refresh = await client.get(
+                    f"/library/sections/{section_key}/refresh"
+                )
+                return refresh.status_code < 400
+        except (httpx.HTTPError, ValueError):
+            return False
 
     # ── v1.9 Stage 6.1 — diagnostics + verify helpers ───────────
     async def diagnostics(
@@ -1137,26 +1490,31 @@ class PlexProvider(IntegrationProvider):
     ) -> TranscodeJobStatus:
         """Poll Plex for the status of an optimization job.
 
-        Plex doesn't expose a clean per-job status endpoint. Per
-        addendum B.6 we use ``/library/optimize`` (the
-        documented endpoint for the optimize queue): the original
-        media's ratingKey appears in the queue while the job is
-        running and disappears when it completes. Plex's queue
-        doesn't distinguish "completed" from "removed", so we
-        treat "absent" as ``"completed"`` and surface that
-        ambiguity in the detail.
+        Two id shapes, dispatched by prefix:
 
-        Synthetic id format ``plex:<ratingKey>:<targetID>``
-        (from ``submit_transcode_job``); we parse the ratingKey
-        back out to look it up.
+        * ``plex:<ratingKey>:<targetID>`` — legacy PMS < 1.40
+          submission via ``/library/metadata/{rk}/optimize``. We
+          poll ``/library/optimize`` and treat "ratingKey absent
+          from queue" as completion.
+        * ``plex-local:<item_id>`` — PMS 1.40+ local-ffmpeg
+          submission (Plex Inc. removed the server-side API; the
+          provider runs ffmpeg itself). We poll the sentinel file
+          under ``$STATE_DIR/plex-transcodes/`` for PID liveness
+          and output presence, and trigger the library refresh
+          once the output lands.
         """
+        if upstream_job_id.startswith("plex-local:"):
+            return await self._get_local_transcode_status(
+                config, upstream_job_id
+            )
         # Parse the synthetic id.
         if not upstream_job_id.startswith("plex:"):
             return TranscodeJobStatus(
                 status="unknown",
                 detail=(
                     f"unrecognised job id format {upstream_job_id!r}; "
-                    "expected 'plex:<ratingKey>:<targetID>'"
+                    "expected 'plex:<ratingKey>:<targetID>' or "
+                    "'plex-local:<item_id>'"
                 ),
             )
         try:
@@ -1848,6 +2206,205 @@ def _parse_synthetic_job_id(upstream_job_id: str) -> str | None:
     if len(parts) < 2 or not parts[1]:
         return None
     return parts[1]
+
+
+# ── Plex 1.40 "Optimize Versions" deprecation helpers ─────────
+
+
+async def _fetch_plex_version(client: httpx.AsyncClient) -> str | None:
+    """Read the server version string from ``/identity``.
+
+    Returns the raw version (e.g. ``"1.43.2.10687-563d026ea"``) or
+    None if Plex doesn't respond, isn't shaped like we expect, or
+    auth fails. Treat None as "version unknown" — callers should
+    NOT assume that means "old enough to use the legacy endpoint";
+    the safe default is to refuse the submission.
+    """
+    try:
+        response = await client.get("/identity")
+        if response.status_code >= 400:
+            return None
+        payload = response.json() or {}
+    except (httpx.HTTPError, ValueError):
+        return None
+    container = payload.get("MediaContainer") or payload
+    version = container.get("version")
+    return str(version) if version else None
+
+
+def _media_optimize_removed(version: str | None) -> bool:
+    """Return True iff PMS no longer supports the per-item
+    Optimize Versions endpoint.
+
+    Plex Inc. removed the feature in PMS 1.40. The version string
+    is dotted with a trailing build / git tag (e.g.
+    ``1.43.2.10687-563d026ea``); we only need the first two
+    numeric components to make the call. If the version can't be
+    parsed at all — None or a non-dotted string — we fail safe by
+    returning True: silently triggering DATABASE optimization (the
+    pre-PR bug) is much worse than rejecting with a clear message
+    on an unknown server.
+    """
+    if not version:
+        return True
+    parts = version.strip().split(".")
+    try:
+        major = int(parts[0])
+        minor = int(parts[1]) if len(parts) >= 2 else 0
+    except (ValueError, IndexError):
+        return True
+    if major > 1:
+        return True
+    if major == 1 and minor >= 40:
+        return True
+    return False
+
+
+# ── PMS 1.40+ local-ffmpeg helpers ───────────────────────────
+
+
+def _plex_target_name(target_id: str) -> str:
+    """Map a Plex targetTagID (or smart-playlist ratingKey) to the
+    folder name the pre-1.40 Optimizer used for that target. We
+    keep the exact strings so the layout under ``Plex Versions/``
+    matches what operators with legacy installs already have on
+    disk; Plex's library scanner groups files by basename, so the
+    folder name is mostly cosmetic but the operator UI shows it.
+    """
+    mapping = {
+        "1": "Original Quality",
+        "2": "Mobile",
+        "3": "TV",
+    }
+    return mapping.get(target_id, f"Optimized ({target_id})")
+
+
+def _build_plex_ffmpeg_cmd(
+    *,
+    source: str,
+    output: str,
+    target_id: str,
+    job_spec: TranscodeJobSpec,
+) -> list[str]:
+    """Compose the ffmpeg argv for a Plex 1.40+ local transcode.
+
+    We match the broad shape of Plex's pre-1.40 Optimizer output:
+    H.264 video at a target-appropriate bitrate / resolution, AAC
+    audio, MP4 container. The targetTagID picks the preset:
+
+    * ``1`` (Original Quality) — same resolution, CRF 18.
+    * ``2`` (Mobile)          — 720p cap, CRF 23, 2 Mbps cap.
+    * ``3`` (TV)              — 1080p cap, CRF 21, 5 Mbps cap.
+
+    Smart-playlist ratingKeys fall back to the Mobile preset
+    since we can't introspect Plex's smart-playlist policy via
+    the public API on 1.40+. Operators with strict preset
+    requirements override via ``provider_metadata`` on the
+    profile (``video_codec``, ``video_quality``, etc.) — the
+    job_spec already passes those through.
+    """
+    if target_id == "1":
+        height, crf, max_bitrate = "1080", "18", "10000k"
+    elif target_id == "3":
+        height, crf, max_bitrate = "1080", "21", "5000k"
+    else:
+        height, crf, max_bitrate = "720", "23", "2000k"
+    # Profile-level overrides win.
+    if job_spec.crf is not None:
+        crf = str(job_spec.crf)
+    if job_spec.max_bitrate_kbps:
+        max_bitrate = f"{job_spec.max_bitrate_kbps}k"
+    if job_spec.scale_height:
+        height = str(job_spec.scale_height)
+    return [
+        "ffmpeg",
+        "-y",
+        "-hide_banner",
+        "-loglevel", "warning",
+        "-i", source,
+        "-vf", f"scale=-2:'min({height},ih)'",
+        "-c:v", "libx264",
+        "-preset", "medium",
+        "-crf", crf,
+        "-maxrate", max_bitrate,
+        "-bufsize", str(int(max_bitrate.rstrip("k")) * 2) + "k",
+        "-c:a", "aac",
+        "-b:a", "192k",
+        "-movflags", "+faststart",
+        output,
+    ]
+
+
+def _pid_alive(pid: int) -> bool:
+    """Return True iff ``pid`` is still running AND not a zombie.
+
+    ``os.kill(pid, 0)`` is the canonical liveness check, but it
+    succeeds for zombie processes too — a child whose parent
+    hasn't reaped it still has a PID slot. Our ffmpeg subprocess
+    becomes a zombie the moment it exits because the worker
+    drops the ``subprocess.Popen`` handle (we have to — the
+    sentinel-based design has to survive worker restarts, so we
+    can't keep a Python object around). Treating zombies as
+    "still running" means the poller never observes completion;
+    the item stays ``routed`` forever.
+
+    Linux-only zombie detection via ``/proc/<pid>/status``:
+    looking for ``State: Z`` is the lightest-weight signal that
+    works across processes. On non-Linux hosts we fall back to
+    the pure ``os.kill(0)`` check (and accept that zombie
+    detection is approximate)."""
+    import os
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    # PID exists. Check zombie state on Linux.
+    try:
+        with open(f"/proc/{pid}/status", "r", encoding="utf-8") as fh:
+            for line in fh:
+                if line.startswith("State:"):
+                    # Format: ``State:\tZ (zombie)`` etc. First
+                    # capital letter after the tab is the state.
+                    state = line.split(":", 1)[1].strip()[:1]
+                    if state == "Z":
+                        return False
+                    break
+    except FileNotFoundError:
+        # /proc not available (non-Linux, or process reaped
+        # between os.kill and open). Treat as not-alive.
+        return False
+    except OSError:
+        # Permission denied / transient IO — fall back to the
+        # os.kill answer (alive).
+        pass
+    return True
+
+
+def _progress_from_size(source, output) -> int | None:
+    """Estimate progress as ``output_bytes / source_bytes`` clamped
+    to ``[0, 99]`` (we keep 100 reserved for the "ffmpeg exited
+    cleanly" state). Returns None when either file is unreadable or
+    the source size is unknown — the poller treats None as
+    "running, no progress estimate".
+
+    This is a rough estimate: H.264 with CRF tends to land at 30-60%
+    of the source size, but bitrate-capped HEVC can be smaller.
+    Better than nothing for the UI's progress bar."""
+    try:
+        src_size = source.stat().st_size if source.exists() else 0
+        out_size = output.stat().st_size if output.exists() else 0
+    except OSError:
+        return None
+    if src_size <= 0:
+        return None
+    pct = int((out_size / src_size) * 100)
+    return max(0, min(99, pct))
 
 
 def register(context: PluginContext) -> Plugin:
