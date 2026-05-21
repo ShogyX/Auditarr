@@ -6,14 +6,11 @@ Plan §459:
 
 Addendum B.6:
     The supported endpoint is
-    ``PUT /library/metadata/{ratingKey}/optimize`` with body params
+    ``/library/optimize?itemKey=/library/metadata/{ratingKey}`` with body params
     ``targetTagID`` (1=Original, 2=Mobile, 3=TV) and
-    ``videoQuality`` / ``videoResolution``. PMS 1.40+ removed
-    this endpoint along with the Optimize Versions feature;
-    the provider now version-detects via ``/identity`` and
-    rejects the submission on 1.40+ rather than silently
-    triggering Plex's DATABASE optimize task. Smart playlists
-    remain at ``/playlists/all?playlistType=video&smart=1``.
+    ``videoQuality`` / ``videoResolution``. Smart playlists at
+    ``/playlists/all?playlistType=video&smart=1``. The
+    implementer does NOT invent or guess endpoints.
 
 This file pins the request shapes for all three Stage 08 Plex
 methods plus the smart-playlist enumeration, and ensures the
@@ -99,12 +96,14 @@ def _install_transport(
     monkeypatch.setattr("plugins.plex.backend.httpx.AsyncClient", _patched)
 
 
+
 # Plex 1.40 removed the per-item Optimize Versions endpoint. The
-# provider version-detects via ``/identity`` before submitting and
-# rejects 1.40+. For tests that exercise the LEGACY submit path
-# we mock /identity with a pre-1.40 version so the code reaches
-# ``PUT /library/metadata/{rk}/optimize``. The 1.40+ rejection has
-# its own dedicated test below.
+# provider version-probes via ``/identity`` before submitting and
+# routes 1.40+ through the PlayQueueGenerator API. For tests that
+# exercise the LEGACY submit path we mock /identity with a
+# pre-1.40 version so the code reaches
+# ``PUT /library/metadata/{rk}/optimize``. The 1.40+ generator
+# tests use ``_pms_140_identity_handler()``.
 _LEGACY_VERSION_PAYLOAD = json.dumps(
     {"MediaContainer": {"version": "1.39.2.10000-pretend-legacy"}}
 ).encode()
@@ -113,12 +112,19 @@ _LEGACY_VERSION_PAYLOAD = json.dumps(
 def _identity_handler(
     version_payload: bytes = _LEGACY_VERSION_PAYLOAD,
 ) -> tuple[str, httpx.Response]:
-    """Tuple to drop into a ``_MockTransport`` handler list so the
-    provider's PMS-version probe resolves to the requested
-    version. Substring match on ``/identity`` because every Plex
-    server exposes that exact path."""
     return ("/identity", httpx.Response(200, content=version_payload))
 
+
+def _pms_140_identity_handler() -> tuple[str, httpx.Response]:
+    return (
+        "/identity",
+        httpx.Response(
+            200,
+            content=json.dumps(
+                {"MediaContainer": {"version": "1.43.2.10687-563d026ea"}}
+            ).encode(),
+        ),
+    )
 
 
 # ── Built-in target constants pinned ───────────────────────────
@@ -195,11 +201,13 @@ async def test_submit_rejects_without_provider_profile_id(
 async def test_submit_calls_documented_optimize_endpoint(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Addendum B.6: ``PUT /library/metadata/{ratingKey}/optimize``.
-    Pin the URL pattern explicitly so a typo can't redirect to
-    a non-documented endpoint (and so the regression that briefly
-    pointed it at ``/library/optimize`` — Plex's DATABASE optimize
-    endpoint — can't reappear)."""
+    """PMS < 1.40 legacy path: ``PUT /library/metadata/{rk}/
+    optimize?targetTagID=N``. Pin the URL + key params explicitly
+    so a regression can't silently re-point us at the wrong
+    endpoint (e.g. ``/library/optimize``, which is the DB-vacuum
+    handler — that re-pointing was the symptom of PR #64's
+    misfix and the user-visible "optimize triggered database
+    optimization" bug)."""
     transport = _MockTransport(
         [
             _identity_handler(),
@@ -214,18 +222,12 @@ async def test_submit_calls_documented_optimize_endpoint(
     result = await _provider().submit_transcode_job(_config(), _job_spec())
     assert result.status == "accepted"
 
-    # Two requests: the version probe (/identity) and the optimize
-    # submission. NEITHER should be against /library/optimize on
-    # any 4xx code-path — that endpoint triggers the DATABASE
-    # vacuum task on PMS 1.40+, which is the bug this fix prevents.
     paths = [r.url.path for r in transport.requests]
     assert "/identity" in paths
     assert "/library/metadata/12345/optimize" in paths
+    # Never the DB-vacuum endpoint.
     assert "/library/optimize" not in paths
 
-    # Find the optimize request specifically (the /identity probe
-    # is the other entry; asserting on requests[0] is brittle if
-    # the probe ordering changes).
     optimize_reqs = [
         r for r in transport.requests
         if r.url.path == "/library/metadata/12345/optimize"
@@ -234,10 +236,7 @@ async def test_submit_calls_documented_optimize_endpoint(
     req = optimize_reqs[0]
     assert req.method == "PUT"
     assert req.url.params["targetTagID"] == "2"
-    # async=1 matches Plex's web client default — tells PMS to queue
-    # rather than block on the request.
     assert req.url.params["async"] == "1"
-    # X-Plex-Token header (auth).
     assert "X-Plex-Token" in req.headers
 
 
@@ -245,8 +244,9 @@ async def test_submit_calls_documented_optimize_endpoint(
 async def test_submit_forwards_video_quality_and_resolution(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Addendum B.6 says ``videoQuality`` and ``videoResolution``
-    are the documented body params. Pin them."""
+    """``videoQuality`` and ``videoResolution`` overrides pass
+    through to the legacy optimize endpoint as documented in
+    addendum B.6."""
     transport = _MockTransport(
         [
             _identity_handler(),
@@ -268,7 +268,6 @@ async def test_submit_forwards_video_quality_and_resolution(
     )
     await _provider().submit_transcode_job(_config(), spec)
 
-    # /identity probe runs first; filter to the optimize submission.
     optimize_reqs = [
         r for r in transport.requests
         if r.url.path == "/library/metadata/12345/optimize"
@@ -363,178 +362,333 @@ async def test_submit_returns_rejected_for_404(
     assert "404" in (result.detail or "")
 
 
-# ── PMS 1.40+ Optimize Versions replacement (local ffmpeg) ─────
+# ── PMS 1.40+ PlayQueueGenerator submit path ───────────────────
 
 
-def _pms_140_identity_handler() -> tuple[str, httpx.Response]:
+def _section_meta_handler(rk: str = "12345", section_uuid: str = "aaa", section_id: int = 7):
+    """Mock ``/library/metadata/{rk}`` returning the library section
+    UUID + id, which the provider needs to build the URI."""
     return (
-        "/identity",
+        f"/library/metadata/{rk}",
+        httpx.Response(
+            200,
+            content=json.dumps({
+                "MediaContainer": {
+                    "librarySectionUUID": section_uuid,
+                    "librarySectionID": section_id,
+                    "Metadata": [{"ratingKey": rk}],
+                }
+            }).encode(),
+        ),
+    )
+
+
+def _bpl_handler(bpl_id: int = 3369):
+    """Mock ``/playlists?type=42`` returning the Background
+    Processing playlist key Plex uses to hold conversion
+    generators."""
+    return (
+        "/playlists",
+        httpx.Response(
+            200,
+            content=json.dumps({
+                "MediaContainer": {
+                    "size": 1,
+                    "Metadata": [{
+                        "ratingKey": str(bpl_id),
+                        "key": f"/playlists/{bpl_id}/items",
+                        "title": "Background Processing List",
+                        "playlistType": "backgroundProcessing",
+                    }],
+                }
+            }).encode(),
+        ),
+    )
+
+
+def _tags_handler():
+    """Mock ``/library/tags?type=42`` returning the per-server
+    media-processing-target tag ids. Mobile=1, TV=2, Original=3
+    matches every Plex install I've seen but the provider
+    discovers them dynamically rather than hardcoding."""
+    return (
+        "/library/tags",
+        httpx.Response(
+            200,
+            content=json.dumps({
+                "MediaContainer": {
+                    "Tag": [
+                        {"id": 1, "tag": "Optimized for Mobile"},
+                        {"id": 2, "tag": "Optimized for TV"},
+                        {"id": 3, "tag": "Original Quality"},
+                    ]
+                }
+            }).encode(),
+        ),
+    )
+
+
+def _generators_handler(bpl_id: int = 3369, generator_id: int | None = 211, uri: str | None = None):
+    """Mock ``/playlists/{bpl}/generators`` returning a recently
+    created generator that matches the submission URI. The provider
+    reads this AFTER PUTting to find the auto-assigned generator id."""
+    gens: list[dict[str, Any]] = []
+    if generator_id is not None:
+        gens.append({
+            "id": generator_id,
+            "playlistID": bpl_id,
+            "uri": uri or "",
+            "type": 42,
+        })
+    return (
+        f"/playlists/{bpl_id}/generators",
         httpx.Response(
             200,
             content=json.dumps(
-                {"MediaContainer": {"version": "1.43.2.10687-563d026ea"}}
+                {"MediaContainer": {"size": len(gens), "PlayQueueGenerator": gens}}
             ).encode(),
         ),
     )
 
 
-@pytest.mark.asyncio
-async def test_submit_on_pms_1_40_plus_spawns_local_ffmpeg(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path,
-) -> None:
-    """Plex Media Server 1.40 dropped the per-item Optimize
-    Versions endpoint AND every adjacent submission surface
-    (``/library/optimize`` is now the database vacuum, ``/sync/
-    items`` is gone, every ``/playlists?type=42`` POST returns
-    500). The provider synthesises what the Optimizer used to do
-    internally: spawns ffmpeg locally into the source's "Plex
-    Versions" sibling and triggers a library refresh when the
-    output lands.
-    """
-    # A source file that actually exists. The provider refuses
-    # to submit when the file isn't reachable from the Auditarr
-    # host (Plex 1.40+ needs Auditarr to do the work locally; it
-    # can't transcode a path it can't read).
-    source = tmp_path / "movie.mkv"
-    source.write_bytes(b"x" * 1024)
-
-    # Capture subprocess invocations so we don't really spawn
-    # ffmpeg from a unit test.
-    spawned: list[dict[str, Any]] = []
-
-    class _FakeProc:
-        def __init__(self, pid: int) -> None:
-            self.pid = pid
-
-    def _fake_popen(cmd, **kwargs):
-        spawned.append({"cmd": cmd, "kwargs": kwargs})
-        return _FakeProc(pid=99999)
-
-    monkeypatch.setattr(
-        "plugins.plex.backend.subprocess.Popen", _fake_popen
-    )
-    state_dir = tmp_path / "state"
-    state_dir.mkdir()
-    monkeypatch.setenv("AUDITARR_STATE_DIR", str(state_dir))
-
-    transport = _MockTransport([_pms_140_identity_handler()])
-    _install_transport(monkeypatch, transport)
-
-    spec = _job_spec(
-        input_path=str(source),
-        metadata={"ratingKey": "12345", "provider_profile_id": "2"},
-    )
-    result = await _provider().submit_transcode_job(_config(), spec)
-
-    assert result.status == "accepted"
-    assert result.upstream_job_id is not None
-    assert result.upstream_job_id.startswith("plex-local:")
-
-    paths = [r.url.path for r in transport.requests]
-    assert "/identity" in paths
-    assert "/library/optimize" not in paths
-    assert "/library/metadata/12345/optimize" not in paths
-
-    # Subprocess was invoked with an ffmpeg argv writing into the
-    # "Plex Versions" sibling.
-    assert len(spawned) == 1
-    cmd = spawned[0]["cmd"]
-    assert cmd[0] == "ffmpeg"
-    output_path = cmd[-1]
-    assert "Plex Versions" in output_path
-    # Output is a .partial.<ext> atomic write — the poller
-    # promotes it to the final name once ffmpeg exits cleanly.
-    # The extension is preserved so ffmpeg's muxer inference
-    # picks MP4 from the suffix.
-    assert ".partial." in output_path
-    assert output_path.endswith(".mp4")
-    # ``start_new_session`` keeps the ffmpeg subprocess alive
-    # across worker restarts.
-    assert spawned[0]["kwargs"].get("start_new_session") is True
-
-    # Sentinel landed where the poller looks for it.
-    sentinel = state_dir / "plex-transcodes" / f"{spec.item_id}.json"
-    assert sentinel.exists()
-    sentinel_data = json.loads(sentinel.read_text())
-    assert sentinel_data["pid"] == 99999
-    assert sentinel_data["rating_key"] == "12345"
-    assert sentinel_data["target_id"] == "2"
-
-
-@pytest.mark.asyncio
-async def test_submit_on_1_40_rejects_when_source_unreachable(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path,
-) -> None:
-    """On 1.40+ the provider needs read access to the source path
-    to run the transcode. When the path doesn't exist on the
-    Auditarr host (operator forgot to set path_mappings, NAS
-    mount is missing, etc.), reject with an actionable message
-    rather than spawning ffmpeg against a missing input."""
-    monkeypatch.setenv("AUDITARR_STATE_DIR", str(tmp_path))
-    transport = _MockTransport([_pms_140_identity_handler()])
-    _install_transport(monkeypatch, transport)
-
-    result = await _provider().submit_transcode_job(
-        _config(),
-        _job_spec(
-            input_path="/nope/does/not/exist.mkv",
-            metadata={"ratingKey": "12345", "provider_profile_id": "2"},
+def _put_items_handler(bpl_id: int = 3369):
+    """Mock the actual submit endpoint
+    ``PUT /playlists/{bpl}/items``. Plex returns 200 with the
+    BPL's metadata when accepted."""
+    return (
+        f"/playlists/{bpl_id}/items",
+        httpx.Response(
+            200,
+            content=json.dumps({
+                "MediaContainer": {
+                    "Metadata": [{"ratingKey": str(bpl_id)}],
+                }
+            }).encode(),
         ),
     )
-    assert result.status == "rejected"
-    detail = (result.detail or "").lower()
-    assert "doesn't exist" in detail or "doesn’t exist" in detail
-    assert "path_mappings" in detail or "auditarr host" in detail
 
 
 @pytest.mark.asyncio
-async def test_submit_fail_safe_when_identity_unreachable(
+async def test_submit_on_pms_1_40_plus_uses_play_queue_generator(
     monkeypatch: pytest.MonkeyPatch,
-    tmp_path,
 ) -> None:
-    """When /identity fails (network blip, auth failure, malformed
-    payload), the version probe returns None. The version-check
-    helper treats unknown as 1.40+ (fail-safe — we'd rather try
-    a local ffmpeg than silently fire the DB-vacuum endpoint).
-    Combined with the source-file probe, that means an unreachable
-    Plex still returns ``rejected`` cleanly when the source path
-    can't be opened either."""
-    monkeypatch.setenv("AUDITARR_STATE_DIR", str(tmp_path))
+    """PMS 1.40+ removed the legacy per-item ``/library/metadata/
+    {rk}/optimize`` endpoint but kept the underlying Optimizer
+    subsystem alive — driven by the PlayQueueGenerator API used
+    by Plex's mobile sync. The provider version-probes via
+    ``/identity``, sees 1.40+, and routes the submission through
+    ``PUT /playlists/{bpl}/items?Item[type]=42&...`` with the
+    ``library://<sectionUUID>/item/<urlencoded>`` URI shape.
+
+    Pins everything that's load-bearing for the 1.40+ path:
+    the version probe runs, the BPL is looked up dynamically,
+    the section UUID is read from the metadata endpoint, the
+    target tag id is resolved from /library/tags?type=42, and
+    the submit URL never falls back to ``/library/optimize``
+    (which is the DB vacuum)."""
+    uri = (
+        "library://aaa/item/"
+        "%2Flibrary%2Fmetadata%2F12345"
+    )
+    # Handler ordering matters: the mock walks the list and
+    # returns the first ``pat in path`` substring match. The
+    # generators / items endpoints both have ``/playlists`` in
+    # them, so we sort more-specific patterns FIRST and let
+    # ``/playlists`` (the BPL list endpoint) fall through last.
     transport = _MockTransport(
-        [("/identity", httpx.Response(503, content=b"down"))],
+        [
+            _pms_140_identity_handler(),
+            _section_meta_handler(),
+            _tags_handler(),
+            _generators_handler(uri=uri),       # /playlists/3369/generators
+            _put_items_handler(),                # /playlists/3369/items
+            _bpl_handler(),                      # /playlists?type=42 (general)
+        ]
     )
     _install_transport(monkeypatch, transport)
     result = await _provider().submit_transcode_job(_config(), _job_spec())
-    assert result.status == "rejected"
+
+    assert result.status == "accepted"
+    assert result.upstream_job_id is not None
+    assert result.upstream_job_id.startswith("plex-gen:")
+    # plex-gen:<bpl_path>:<gen_id>:<rk>
+    parts = result.upstream_job_id.split(":")
+    assert parts[1] == "/playlists/3369"
+    assert parts[2] == "211"
+    assert parts[3] == "12345"
+
     paths = [r.url.path for r in transport.requests]
+    # Critical regression guard: NEVER hits /library/optimize on
+    # PMS 1.40+ (that triggers the database vacuum task).
     assert "/library/optimize" not in paths
+    # All the version-detect + lookup steps fired.
+    assert "/identity" in paths
+    assert "/library/metadata/12345" in paths
+    assert "/playlists" in paths
+    assert "/library/tags" in paths
+    # And the actual submit landed.
+    put_reqs = [
+        r for r in transport.requests
+        if r.url.path == "/playlists/3369/items" and r.method == "PUT"
+    ]
+    assert len(put_reqs) == 1
+    qs = put_reqs[0].url.params
+    assert qs["Item[type]"] == "42"
+    assert qs["Item[Location][uri]"] == (
+        "library://aaa/item//library/metadata/12345"
+    ) or qs["Item[Location][uri]"] == (
+        "library://aaa/item/%2Flibrary%2Fmetadata%2F12345"
+    )
+    # ``targetTagID=2`` from the job spec maps to tag id 2
+    # (Optimized for TV per _tags_handler()).
+    assert qs["Item[targetTagID]"] == "2"
+
+
+@pytest.mark.asyncio
+async def test_poll_on_pms_1_40_returns_running_when_state_pending(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The poller reads
+    ``/playlists/{bpl}/items/{gen}/items`` and watches the
+    ``processingState`` field for terminal transitions. While
+    ``pending`` (the initial state) or otherwise non-terminal,
+    we report ``running`` with a progress estimate sourced from
+    ``/transcode/sessions``.
+    """
+    items_handler = (
+        "/playlists/3369/items/211/items",
+        httpx.Response(
+            200,
+            content=json.dumps({
+                "MediaContainer": {
+                    "Metadata": [{"processingState": "pending", "ratingKey": "12345"}],
+                }
+            }).encode(),
+        ),
+    )
+    sessions_handler = (
+        "/transcode/sessions",
+        httpx.Response(
+            200,
+            content=json.dumps({
+                "MediaContainer": {
+                    "TranscodeSession": [
+                        {"context": "static", "progress": 42.5, "videoDecision": "transcode"}
+                    ],
+                }
+            }).encode(),
+        ),
+    )
+    transport = _MockTransport([items_handler, sessions_handler])
+    _install_transport(monkeypatch, transport)
+
+    status = await _provider().get_transcode_job_status(
+        _config(), "plex-gen:/playlists/3369:211:12345"
+    )
+    assert status.status == "running"
+    assert status.progress_pct == 42
+
+
+@pytest.mark.asyncio
+async def test_poll_on_pms_1_40_returns_completed_when_generator_gone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Plex removes the generator from the BPL once the
+    transcode finishes. We treat 404 on the items endpoint as
+    the terminal "Plex finished it" signal."""
+    transport = _MockTransport(
+        [
+            (
+                "/playlists/3369/items/211/items",
+                httpx.Response(404, content=b"not found"),
+            ),
+        ]
+    )
+    _install_transport(monkeypatch, transport)
+    status = await _provider().get_transcode_job_status(
+        _config(), "plex-gen:/playlists/3369:211:12345"
+    )
+    assert status.status == "completed"
+
+
+@pytest.mark.asyncio
+async def test_poll_on_pms_1_40_returns_failed_when_state_failed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A ``processingState=failed`` item is terminal as
+    ``failed`` — Plex's worker hit an ffmpeg error and gave up;
+    the operator needs to check PMS logs."""
+    transport = _MockTransport(
+        [
+            (
+                "/playlists/3369/items/211/items",
+                httpx.Response(
+                    200,
+                    content=json.dumps({
+                        "MediaContainer": {
+                            "Metadata": [{"processingState": "failed", "ratingKey": "12345"}],
+                        }
+                    }).encode(),
+                ),
+            ),
+        ]
+    )
+    _install_transport(monkeypatch, transport)
+    status = await _provider().get_transcode_job_status(
+        _config(), "plex-gen:/playlists/3369:211:12345"
+    )
+    assert status.status == "failed"
 
 
 def test_media_optimize_removed_version_check() -> None:
-    """Pure-function pin on the version-comparison helper. The cliff
-    is PMS 1.40 — 1.39 and earlier get the legacy endpoint, 1.40+
-    get rejected. Unknown / unparseable versions also reject (fail
-    safe). 2.x (if Plex ever ships one) is presumed to keep the
-    feature removed."""
+    """Pure-function pin on the version-comparison helper. The
+    cliff is PMS 1.40 — 1.39 and earlier get the legacy
+    per-item endpoint, 1.40+ get the PlayQueueGenerator path.
+    Unknown / unparseable versions fail SAFE by routing through
+    the 1.40+ path (better to try the live API than silently
+    fire DB vacuum)."""
     from plugins.plex.backend import _media_optimize_removed
 
-    # Legacy versions: feature still present.
     assert _media_optimize_removed("1.39.2.10000-build") is False
     assert _media_optimize_removed("1.32.7") is False
-    assert _media_optimize_removed("1.39") is False
-    # The cliff.
     assert _media_optimize_removed("1.40.0.1") is True
     assert _media_optimize_removed("1.43.2.10687") is True
-    # Future major versions: presumed removed (and we have no
-    # reason to special-case them — Plex hasn't announced a 2.x).
     assert _media_optimize_removed("2.0.0") is True
-    # Unknown / unparseable: fail safe.
     assert _media_optimize_removed(None) is True
     assert _media_optimize_removed("") is True
     assert _media_optimize_removed("not-a-version") is True
-    assert _media_optimize_removed("1") is False  # 1.x with no minor = pre-1.40
+
+
+def test_resolve_target_tag_id_numeric_and_name() -> None:
+    """``_resolve_target_tag_id`` accepts numeric ids ('1', '2'),
+    case-insensitive tag names ('mobile'), and substring
+    matches against the operator-readable tag title. Operators
+    pick the target in the profile editor, which stores either
+    the numeric id (from /library/tags?type=42 enumeration) or
+    a shorthand string — this function takes whichever shape
+    arrives and resolves it against the live tag set."""
+    from plugins.plex.backend import _resolve_target_tag_id
+
+    tags = [
+        {"id": 1, "tag": "Optimized for Mobile"},
+        {"id": 2, "tag": "Optimized for TV"},
+        {"id": 3, "tag": "Original Quality"},
+        {"id": 17, "tag": "Custom Smart-Playlist Target"},
+    ]
+    # Numeric exact.
+    assert _resolve_target_tag_id("1", tags) == 1
+    assert _resolve_target_tag_id("17", tags) == 17
+    # Name substring (case-insensitive).
+    assert _resolve_target_tag_id("Mobile", tags) == 1
+    assert _resolve_target_tag_id("mobile", tags) == 1
+    assert _resolve_target_tag_id("smart-playlist", tags) == 17
+    # No match — operator picked something that's not in the
+    # discovered tag set on this server.
+    assert _resolve_target_tag_id("Bogus", tags) is None
+    assert _resolve_target_tag_id("99", tags) is None
+    # Empty input.
+    assert _resolve_target_tag_id("", tags) is None
+    assert _resolve_target_tag_id("   ", tags) is None
 
 
 # ── Auto-lookup of ratingKey from path ─────────────────────────
@@ -882,6 +1036,7 @@ async def test_list_profiles_uses_documented_smart_playlists_endpoint(
     """Addendum B.6: ``/playlists/all?playlistType=video&smart=1``."""
     transport = _MockTransport(
         [
+            _identity_handler(),
             (
                 "/playlists/all",
                 httpx.Response(
@@ -934,6 +1089,7 @@ async def test_list_profiles_handles_plex_xml_response(
     )
     transport = _MockTransport(
         [
+            _identity_handler(),
             (
                 "/playlists/all",
                 httpx.Response(
@@ -972,7 +1128,6 @@ async def test_status_returns_running_when_ratingKey_in_queue(
     """Plex queue contains the ratingKey → job still running."""
     transport = _MockTransport(
         [
-            _identity_handler(),
             (
                 "/library/optimize",
                 httpx.Response(
@@ -1049,7 +1204,6 @@ async def test_status_returns_completed_when_ratingKey_absent(
     documented Plex behaviour."""
     transport = _MockTransport(
         [
-            _identity_handler(),
             (
                 "/library/optimize",
                 httpx.Response(

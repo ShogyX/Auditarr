@@ -97,3 +97,141 @@ def test_subtitle_handling_validates() -> None:
 def test_extra_args_must_be_list() -> None:
     err = _bad({"extra_args": "-y"})
     assert "list" in str(err).lower() or "iterable" in str(err).lower()
+
+
+# ── v1.10 — alternative-version output ─────────────────────────
+
+
+def test_alternative_version_defaults_to_radarr_edition() -> None:
+    """When ``replace_input=False`` and ``alternative_version`` is
+    configured but ``layout`` is omitted, default to
+    ``radarr_edition`` — that's the layout that's discoverable by
+    BOTH Plex (multi-version grouping by basename) and Radarr
+    (the ``{edition-...}`` filename tag). Plex-Versions-only
+    (subdirectory) and bare-sibling are opt-in alternatives."""
+    p = _ok({
+        "output": {
+            "replace_input": False,
+            "alternative_version": {"name": "Mobile"},
+        }
+    })
+    assert p.output.replace_input is False
+    assert p.output.alternative_version is not None
+    assert p.output.alternative_version.layout == "radarr_edition"
+    assert p.output.alternative_version.name == "Mobile"
+
+
+def test_alternative_version_layouts_validated() -> None:
+    """Every layout the worker dispatches on must be a known
+    Literal. An unknown layout is rejected at profile-load time
+    rather than at transcode time."""
+    for layout in ("radarr_edition", "plex_versions", "sibling_suffix"):
+        p = _ok({
+            "output": {
+                "replace_input": False,
+                "alternative_version": {"layout": layout, "name": "x"},
+            }
+        })
+        assert p.output.alternative_version is not None
+        assert p.output.alternative_version.layout == layout
+
+    err = _bad({
+        "output": {
+            "replace_input": False,
+            "alternative_version": {"layout": "exotic", "name": "x"},
+        }
+    })
+    assert "layout" in str(err).lower()
+
+
+def test_alternative_version_name_required() -> None:
+    """The name field is required — it's what appears in the
+    output filename (and in Plex's multi-version label / Radarr's
+    edition tag). Empty name == no qualifier == filename collision
+    risk, so reject."""
+    err = _bad({
+        "output": {
+            "replace_input": False,
+            "alternative_version": {"name": ""},
+        }
+    })
+    assert "name" in str(err).lower() or "min_length" in str(err).lower()
+
+
+def test_alternative_version_path_radarr_edition() -> None:
+    """``radarr_edition`` writes a sibling file with the
+    ``{edition-<name>}`` filename tag — Radarr's parser groups it
+    with the source on the same Movie row; Plex's library
+    scanner groups by basename so it picks up the new file as a
+    multi-version entry. The cross-system default."""
+    from pathlib import Path
+    from app.optimization.profile_schema import AlternativeVersion
+    from app.optimization.worker import _alternative_version_path
+
+    cfg = AlternativeVersion(layout="radarr_edition", name="Mobile")
+    out = _alternative_version_path(
+        source=Path("/media/Movies/Avatar (2009)/Avatar (2009).mkv"),
+        container="mp4",
+        cfg=cfg,
+    )
+    assert str(out) == (
+        "/media/Movies/Avatar (2009)/Avatar (2009) {edition-Mobile}.mp4"
+    )
+
+
+def test_alternative_version_path_plex_versions() -> None:
+    """``plex_versions`` writes the file under Plex's documented
+    ``Plex Versions/<name>/`` subdirectory — Plex picks it up as
+    a native Optimized Versions entry; Radarr / Sonarr ignore the
+    subdir."""
+    from pathlib import Path
+    from app.optimization.profile_schema import AlternativeVersion
+    from app.optimization.worker import _alternative_version_path
+
+    cfg = AlternativeVersion(layout="plex_versions", name="Mobile")
+    out = _alternative_version_path(
+        source=Path("/media/Movies/Avatar (2009)/Avatar (2009).mkv"),
+        container="mp4",
+        cfg=cfg,
+    )
+    assert str(out) == (
+        "/media/Movies/Avatar (2009)/Plex Versions/Mobile/Avatar (2009).mp4"
+    )
+
+
+def test_alternative_version_path_sibling_suffix() -> None:
+    """``sibling_suffix`` is the lowest-common-denominator layout:
+    same directory, ``<base> - <name>.<ext>``. Plex still groups
+    by basename; the *arrs may or may not depending on their
+    parser settings."""
+    from pathlib import Path
+    from app.optimization.profile_schema import AlternativeVersion
+    from app.optimization.worker import _alternative_version_path
+
+    cfg = AlternativeVersion(layout="sibling_suffix", name="HEVC")
+    out = _alternative_version_path(
+        source=Path("/media/Movies/Avatar (2009)/Avatar (2009).mkv"),
+        container="mkv",
+        cfg=cfg,
+    )
+    assert str(out) == (
+        "/media/Movies/Avatar (2009)/Avatar (2009) - HEVC.mkv"
+    )
+
+
+def test_alternative_version_path_strips_leading_dot_from_container() -> None:
+    """Operators sometimes supply the container with a leading
+    dot (``.mp4``). Strip it so the filename has exactly one dot
+    before the extension, never two."""
+    from pathlib import Path
+    from app.optimization.profile_schema import AlternativeVersion
+    from app.optimization.worker import _alternative_version_path
+
+    cfg = AlternativeVersion(layout="sibling_suffix", name="Mobile")
+    out = _alternative_version_path(
+        source=Path("/media/Movies/Avatar (2009)/Avatar (2009).mkv"),
+        container=".mp4",
+        cfg=cfg,
+    )
+    assert str(out).endswith(".mp4")
+    assert ".." not in str(out)

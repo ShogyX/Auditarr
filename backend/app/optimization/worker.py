@@ -46,11 +46,57 @@ from app.optimization.ffmpeg_runner import (
     validate_output,
 )
 from app.optimization.profile_schema import (
+    AlternativeVersion,
     ProfileDefinition,
     schedule_window_is_open,
 )
 from app.services.repositories import OptimizationRepository
 from app.utils.datetime import utcnow
+
+
+def _alternative_version_path(
+    *,
+    source: Path,
+    container: str,
+    cfg: AlternativeVersion,
+) -> Path:
+    """Compute the on-disk path for a non-destructive transcode
+    output, per the profile's alternative-version layout.
+
+    Decoupled from the worker so it can be unit-tested without
+    instantiating a session / runner. The layouts mirror what
+    Plex / Radarr / Sonarr's library scanners expect:
+
+    * ``radarr_edition`` — ``<dir>/<stem> {edition-<name>}.<ext>``
+      Radarr's parser groups the source + edition files on the
+      same movie row; Plex picks up the file as a multi-version
+      entry from the shared basename.
+    * ``plex_versions`` — ``<dir>/Plex Versions/<name>/<stem>.<ext>``
+      Plex's native Optimize Versions layout. Radarr/Sonarr ignore
+      the subdirectory by default; use when the output is for Plex
+      only.
+    * ``sibling_suffix`` — ``<dir>/<stem> - <name>.<ext>``
+      Lowest-common-denominator naming. Plex multi-version
+      grouping works; the *arrs may or may not depending on their
+      parser settings.
+
+    ``container`` is the profile's output extension (``mkv`` / ``mp4``
+    / etc.) without the leading dot.
+    """
+    name = cfg.name.strip()
+    stem = source.stem
+    parent = source.parent
+    ext = container.lstrip(".")
+    if cfg.layout == "radarr_edition":
+        return parent / f"{stem} {{edition-{name}}}.{ext}"
+    if cfg.layout == "plex_versions":
+        return parent / "Plex Versions" / name / f"{stem}.{ext}"
+    if cfg.layout == "sibling_suffix":
+        return parent / f"{stem} - {name}.{ext}"
+    # Schema validator should prevent unknown layouts; this is a
+    # defence-in-depth fallback so the worker never crashes on
+    # data drift.
+    raise ValueError(f"unknown alternative-version layout: {cfg.layout!r}")
 
 if TYPE_CHECKING:
     from app.integrations.manager import IntegrationManager
@@ -376,9 +422,45 @@ class OptimizationWorker:
 
         # ── Swap-with-backup ──
         if not profile.output.replace_input:
-            # Profile doesn't want us to swap; just leave the temp file
-            # alongside the original and record the path in metadata.
+            # Operator opted out of replacing the source. Where the
+            # alt version lands depends on
+            # ``profile.output.alternative_version``:
+            #
+            # * Not set → keep the v1.x behaviour of leaving the
+            #   ``.auditarr.tmp.<ext>`` next to the source and
+            #   stashing the path on the item.
+            # * Set → rename to a Radarr/Plex-discoverable location
+            #   so the operator's media stack actually sees the new
+            #   version. ``_promote_alternative_version`` picks the
+            #   right path per the configured layout.
             item.item_metadata = dict(item.item_metadata or {})
+            if profile.output.alternative_version is not None:
+                try:
+                    final_path = _alternative_version_path(
+                        source=input_path,
+                        container=out_ext,
+                        cfg=profile.output.alternative_version,
+                    )
+                    final_path.parent.mkdir(parents=True, exist_ok=True)
+                    os.replace(tmp_output, final_path)
+                except OSError as exc:
+                    try:
+                        tmp_output.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                    return await self._fail(
+                        item,
+                        f"alternative-version placement failed: {exc!s}",
+                    )
+                item.item_metadata["output_path"] = str(final_path)
+                item.item_metadata["output_layout"] = (
+                    profile.output.alternative_version.layout
+                )
+                return await self._complete(
+                    item,
+                    f"transcode succeeded; wrote alt version to {final_path}",
+                )
+            # Legacy "no layout configured" fallback.
             item.item_metadata["output_path"] = str(tmp_output)
             return await self._complete(item, "transcode succeeded (no swap)")
 
