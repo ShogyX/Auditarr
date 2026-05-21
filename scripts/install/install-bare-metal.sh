@@ -284,7 +284,8 @@ cat <<'BANNER'
 
   ┌──────────────────────────────────────────────────┐
   │   Auditarr bare-metal setup (LXC / VM)           │
-  │   For Docker installs use ./install-docker.sh    │
+  │   For Docker installs use ./install.sh           │
+  │   (run ./install-docker.sh from scripts/install) │
   └──────────────────────────────────────────────────┘
 
 BANNER

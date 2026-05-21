@@ -27,7 +27,11 @@ import re
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-SCRIPT = REPO_ROOT / "install-bare-metal.sh"
+# v1.10 moved the per-type installers into ``scripts/install/``.
+# The structural assertions in this file are about the bare-metal
+# script's shape and don't care where it lives, so they just point
+# at the new home.
+SCRIPT = REPO_ROOT / "scripts" / "install" / "install-bare-metal.sh"
 
 
 def _function_body(text: str, name: str) -> str:
