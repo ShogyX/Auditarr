@@ -80,10 +80,20 @@ export function useUpdateProfile() {
   });
 }
 
+/**
+ * v1.9.x — accept an optional ``force`` flag so the page can
+ * retry a 409 ("active queue items still reference this profile")
+ * with ``?force=true``. The backend supports it; the pre-fix
+ * frontend never sent it, which left the operator with no way to
+ * delete a profile that had any stuck queue item.
+ */
 export function useDeleteProfile() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => apiClient.delete(`/optimization/profiles/${id}`),
+    mutationFn: ({ id, force = false }: { id: string; force?: boolean }) =>
+      apiClient.delete(
+        `/optimization/profiles/${id}${force ? "?force=true" : ""}`,
+      ),
     onSuccess: () => invalidateRelated(qc, "optimization"),
   });
 }

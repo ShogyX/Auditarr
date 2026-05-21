@@ -22,6 +22,8 @@ import type {
   useUpdateProfile,
   OptimizationProfile,
 } from "@/hooks/useOptimization";
+import { ApiError } from "@/services/apiClient";
+import { toast } from "@/lib/toast";
 
 import { OptimizationProfileRow } from "./OptimizationProfileRow";
 
@@ -79,9 +81,63 @@ export function OptimizationProfilesCard({
                 })
               }
               onDelete={() => {
-                if (confirm(`Delete profile "${p.name}"?`)) {
-                  remove.mutate(p.id);
-                }
+                if (!confirm(`Delete profile "${p.name}"?`)) return;
+                // v1.9.x — surface backend errors. Pre-fix the
+                // mutation had no onError handler at the call
+                // site, so a 409 ("active queue items still
+                // reference this profile") looked to the
+                // operator like the Delete button did nothing.
+                remove.mutate(
+                  { id: p.id, force: false },
+                  {
+                    onSuccess: () => {
+                      toast(`Deleted profile "${p.name}"`, "ok");
+                    },
+                    onError: (err) => {
+                      if (err instanceof ApiError && err.status === 409) {
+                        // The backend's 409 payload explains the
+                        // stuck queue. Offer the force-delete
+                        // path the backend already supports
+                        // (?force=true) so the operator can
+                        // confirm and proceed.
+                        const active =
+                          (err.details?.active_item_count as number | undefined) ??
+                          "some";
+                        if (
+                          confirm(
+                            `Cannot delete "${p.name}": ${active} active queue item(s) still reference it.\n\n` +
+                              "Delete anyway? Orphaned items will keep failing " +
+                              "until you cancel or re-queue them against another " +
+                              "profile.",
+                          )
+                        ) {
+                          remove.mutate(
+                            { id: p.id, force: true },
+                            {
+                              onSuccess: () => {
+                                toast(
+                                  `Force-deleted profile "${p.name}"`,
+                                  "ok",
+                                );
+                              },
+                              onError: (err2) => {
+                                toast(
+                                  `Failed to delete: ${(err2 as Error).message}`,
+                                  "error",
+                                );
+                              },
+                            },
+                          );
+                        }
+                      } else {
+                        toast(
+                          `Failed to delete profile: ${err.message}`,
+                          "error",
+                        );
+                      }
+                    },
+                  },
+                );
               }}
             />
           ))
