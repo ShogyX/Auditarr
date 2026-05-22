@@ -43,6 +43,19 @@ class ScanOptions:
     follow_symlinks: bool = False
     max_files: int | None = None  # safety cap, mostly for tests
     run_rules: bool = True  # evaluate rules after the scan finishes
+    # v1.10 — when set, scope the filesystem walk to a sub-path
+    # under ``library.root_path`` instead of walking the entire
+    # library. Used by:
+    #   * webhook-triggered partial scans (Sonarr / Radarr /
+    #     Bazarr "this file changed" events scan just that file's
+    #     parent directory)
+    #   * the manual ``POST /scans/libraries/{id}`` endpoint when
+    #     the operator passes ``?scope_path=…``
+    # The scope is validated against the library root before the
+    # walk starts; a value outside the root raises a ``ValueError``
+    # so a stray webhook payload can never escalate to scanning
+    # parts of the host the operator didn't configure.
+    scope_path: str | None = None
 
 
 @dataclass(slots=True)
@@ -394,9 +407,22 @@ class Scanner:
             )
 
             # Orphans: anything in this library NOT touched by this scan.
-            orphaned = await self._media.mark_orphans(
-                library.id, last_scan_id=run.id
-            )
+            # v1.10 — partial scans (``opts.scope_path`` set) deliberately
+            # SKIP the orphan sweep. A partial scan only saw files under
+            # the requested sub-path; every other file in the library
+            # would be incorrectly marked orphaned otherwise. Orphan
+            # detection is a full-scan-only responsibility.
+            if opts.scope_path:
+                orphaned = 0
+                log.info(
+                    "scan.partial_skipped_orphan_sweep",
+                    library_id=library.id,
+                    scope_path=opts.scope_path,
+                )
+            else:
+                orphaned = await self._media.mark_orphans(
+                    library.id, last_scan_id=run.id
+                )
 
             run.status = "completed"
             run.finished_at = utcnow()
@@ -408,7 +434,12 @@ class Scanner:
 
             library.last_scan_at = run.finished_at
             library.last_scan_status = "completed"
-            library.last_scan_file_count = seen
+            # v1.10 — partial scans don't update the library-level
+            # file count; that field reflects "files seen by the last
+            # full scan" and would otherwise drop to the size of the
+            # scoped slice.
+            if not opts.scope_path:
+                library.last_scan_file_count = seen
             await self._session.commit()
 
             # Re-evaluate rules against everything in this library. Done
@@ -577,11 +608,57 @@ class Scanner:
     def _enumerate(
         self, root: Path, opts: ScanOptions
     ) -> list[tuple[str, Path, os.stat_result]]:
-        """Walk *root*, returning ``(relative, absolute, stat)`` for every file."""
+        """Walk *root*, returning ``(relative, absolute, stat)`` for every file.
+
+        When ``opts.scope_path`` is set, the walk starts at that
+        sub-path instead of *root* but ``relative`` is still computed
+        against *root* so the DB's ``relative_path`` column stays
+        consistent across full + partial scans of the same library.
+
+        Scope validation: the resolved scope_path must be inside
+        ``root``. Anything outside (``../``, an absolute path
+        pointing elsewhere, a symlink leading outside the library)
+        raises ``ValueError`` before any filesystem traversal — a
+        compromised webhook payload can never escalate to scanning
+        host directories the operator didn't configure.
+        """
         if not root.exists():
             raise FileNotFoundError(f"library root does not exist: {root}")
         if not root.is_dir():
             raise NotADirectoryError(f"library root is not a directory: {root}")
+
+        # v1.10 — resolve scope_path against the library root.
+        # Both sides go through ``Path.resolve(strict=False)`` so
+        # symlinks are normalised the same way the scanner's later
+        # ``p.stat()`` calls will see them.
+        if opts.scope_path:
+            scope = Path(opts.scope_path)
+            if not scope.is_absolute():
+                scope = root / scope
+            scope_resolved = scope.resolve(strict=False)
+            root_resolved = root.resolve(strict=False)
+            try:
+                scope_resolved.relative_to(root_resolved)
+            except ValueError as exc:
+                raise ValueError(
+                    f"scope_path {opts.scope_path!r} is not under library "
+                    f"root {root}"
+                ) from exc
+            if not scope_resolved.exists():
+                # Caller asked for a partial scan of a path that no
+                # longer exists. Returning an empty list lets the
+                # scanner finish cleanly (zero files seen) — the
+                # caller likely got the path from a stale webhook
+                # whose file has since been removed.
+                log.info(
+                    "scan.scope_missing",
+                    library_root=str(root),
+                    scope_path=opts.scope_path,
+                )
+                return []
+            walk_root = scope_resolved
+        else:
+            walk_root = root
 
         out: list[tuple[str, Path, os.stat_result]] = []
         # v1.7.2 fix: filenames containing bytes that aren't valid
@@ -596,8 +673,11 @@ class Scanner:
         # filesystem level. Pinning a count tells them how big
         # the problem is at a glance.
         skipped_bad_encoding = 0
+        # v1.10 — ``walk_root`` may be a sub-path of ``root`` when a
+        # partial scan was requested. Relative paths below are still
+        # computed against ``root`` so the DB stays consistent.
         for dirpath, _dirnames, filenames in os.walk(
-            root, followlinks=opts.follow_symlinks
+            walk_root, followlinks=opts.follow_symlinks
         ):
             for name in filenames:
                 p = Path(dirpath) / name

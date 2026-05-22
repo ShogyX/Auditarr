@@ -284,21 +284,26 @@ async def test_webhook_secret_endpoint_returns_plaintext_once(
 async def test_webhook_secret_refused_for_non_receiver_kind(
     client: AsyncClient,
 ) -> None:
-    """The receiver only knows sonarr/radarr/plex/jellyfin. Minting
-    a webhook URL for any other kind (bazarr, tdarr, virustotal…)
-    hands the operator a URL that will 404 on the first delivery."""
+    """The receiver only knows sonarr/radarr/plex/jellyfin/bazarr.
+    Minting a webhook URL for any other kind (tdarr, virustotal…)
+    hands the operator a URL that will 404 on the first delivery.
+
+    v1.10 — bazarr is now a receiver kind (subtitle webhooks
+    trigger folder-scoped reprobes). Use ``tdarr`` for this
+    refusal test instead.
+    """
     from app.models.integration import Integration
     from app.storage.database import get_database
 
     headers = await _admin(client)
-    # Insert a bazarr integration directly to skip preflight/schema —
+    # Insert a tdarr integration directly to skip preflight/schema —
     # we only care about the rotate-secret refusal, not the full
-    # bazarr create path.
+    # tdarr create path.
     db = get_database()
     async with db.session() as sess:
         row = Integration(
-            name="bazarr-stub",
-            kind="bazarr",
+            name="tdarr-stub",
+            kind="tdarr",
             enabled=True,
             config={"base_url": "http://stub.test"},
         )
@@ -312,7 +317,7 @@ async def test_webhook_secret_refused_for_non_receiver_kind(
     )
     assert r.status_code == 422, r.text
     body = r.json()
-    assert "bazarr" in body["message"]
+    assert "tdarr" in body["message"]
     assert "sonarr" in body["message"]  # supported list cited
 
 

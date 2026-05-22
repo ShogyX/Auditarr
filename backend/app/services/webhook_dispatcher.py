@@ -92,11 +92,39 @@ def _extract_jellyfin(payload: dict[str, Any]) -> tuple[str, list[str]]:
     return event_type, [p for p in paths if p]
 
 
+def _extract_bazarr(payload: dict[str, Any]) -> tuple[str, list[str]]:
+    """Bazarr sends a flat custom payload on subtitle download /
+    upgrade. Common fields seen in the wild:
+
+      * ``event``: one of ``download``, ``upgrade``, ``manual``,
+        ``score``, ``upload`` — anything subtitle-shaped.
+      * ``path``: full path to the **video file** the subtitle was
+        attached to (Bazarr's own ``$Subtitles`` substitution).
+        This is the canonical anchor for our partial-scan logic —
+        we walk the folder that holds the video, picking up the
+        sidecar subtitle the operator just downloaded.
+
+    Older Bazarr custom-notification configs may use ``subtitles``
+    for the sidecar path; we also accept that.
+    """
+    event_type = str(payload.get("event") or payload.get("notification") or "").strip()
+    paths: list[str] = []
+    # Anchor on the video file (so the partial scan picks up the
+    # newly-placed subtitle sidecar in the same directory).
+    if payload.get("path"):
+        paths.append(str(payload["path"]))
+    # Fallback: the subtitle sidecar itself.
+    if payload.get("subtitles"):
+        paths.append(str(payload["subtitles"]))
+    return event_type, [p for p in paths if p]
+
+
 _EXTRACTORS = {
     "sonarr": _extract_sonarr,
     "radarr": _extract_radarr,
     "plex": _extract_plex,
     "jellyfin": _extract_jellyfin,
+    "bazarr": _extract_bazarr,
 }
 
 # Event → action lookup. Anything not here defaults to "ignored".
@@ -111,6 +139,16 @@ _ACTIONS: dict[tuple[str, str], str] = {
     ("jellyfin", "ItemAdded"): "reprobe",
     ("jellyfin", "ItemUpdated"): "reprobe",
     ("jellyfin", "ItemRemoved"): "remove",
+    # v1.10 — Bazarr subtitle events. ``download`` / ``upgrade`` /
+    # ``manual`` all reprobe the video they wrap so the new
+    # subtitle sidecar gets indexed. We treat every Bazarr event
+    # the same way; subtitle-quality scoring isn't something we
+    # branch on.
+    ("bazarr", "download"): "reprobe",
+    ("bazarr", "upgrade"): "reprobe",
+    ("bazarr", "manual"): "reprobe",
+    ("bazarr", "upload"): "reprobe",
+    ("bazarr", "score"): "reprobe",
 }
 
 
@@ -174,26 +212,32 @@ async def dispatch(
 async def _noop_reprobe(*, session, path: str, ctx: dict[str, Any]) -> None:
     """Default ``reprobe`` handler.
 
-    Looks up the file by path; if present, schedules a reprobe via
-    the existing :class:`Scanner.reprobe_one`. If absent (truly
-    new file), no-ops — a full library scan will pick it up. We do
-    NOT walk the filesystem from here; the scanner is the right
-    place for that and webhook fan-in shouldn't reimplement it.
+    Two paths:
 
-    Hashing is done in a background task using
-    :func:`app.services.file_hash.compute_sha256` so the webhook
-    handler returns promptly even for huge files. The result is
-    written via a fresh session — the request's session is closed
-    by the time the task runs.
+    * **Known file** (already indexed under ``path``): schedule a
+      single-file :class:`Scanner.reprobe_one`. Touches one file
+      only.
+
+    * **Unknown file** (brand new download — common after a Sonarr
+      ``Download`` event for a new episode): kick a *folder-scoped*
+      scan of the file's parent directory under whichever library
+      covers that path. Walks just that one folder, NOT the whole
+      library. This is the v1.10 fix for the prior behaviour where
+      unknown-path webhooks logged + returned, leaving the new file
+      unindexed until a future full scan (which we no longer
+      auto-fire — see ``library.auto_scan_enabled``).
+
+    Hashing + VT lookup are deferred — the actual work is plugged
+    in by the route handler so the dispatcher stays storage-clean.
     """
-    from app.services.media.scanner import Scanner
+    from pathlib import Path as _Path
+
+    from app.services.media.scanner import Scanner, ScanOptions
+    from app.services.repositories.library import LibraryRepository
     from app.services.repositories.media import MediaRepository
 
     repo = MediaRepository(session)
     media_file = await repo.get_by_path(path)
-    if media_file is None:
-        log.info("webhook.reprobe_unknown_path", path=path)
-        return
 
     scanner = Scanner(
         session=session,
@@ -201,15 +245,65 @@ async def _noop_reprobe(*, session, path: str, ctx: dict[str, Any]) -> None:
         ffprobe=ctx.get("ffprobe"),
         registry=ctx.get("registry"),
     )
-    await scanner.reprobe_one(media_file)
 
-    # Hashing + VT lookup are deferred — the actual work is plugged
-    # in by the route handler so the dispatcher stays storage-clean.
-    on_reprobed = ctx.get("on_reprobed")
-    if on_reprobed is not None:
-        # Fire-and-forget. We deliberately do NOT await — the goal
-        # is to keep the webhook response fast.
-        asyncio.create_task(on_reprobed(media_file_id=media_file.id))
+    if media_file is not None:
+        # Known file — single-file reprobe is the tightest scope
+        # we can offer.
+        await scanner.reprobe_one(media_file)
+        on_reprobed = ctx.get("on_reprobed")
+        if on_reprobed is not None:
+            # Fire-and-forget. We deliberately do NOT await — the
+            # goal is to keep the webhook response fast.
+            asyncio.create_task(on_reprobed(media_file_id=media_file.id))
+        return
+
+    # Unknown path — find the library this path lives under and
+    # kick a folder-scoped scan of the parent directory. If no
+    # library covers the path, log + drop (the webhook is for a
+    # file we have no business indexing).
+    libraries = await LibraryRepository(session).list_all(enabled_only=False)
+    file_path = _Path(path)
+    parent_dir = str(file_path.parent)
+    covering = None
+    for lib in libraries:
+        try:
+            file_path.resolve(strict=False).relative_to(
+                _Path(lib.root_path).resolve(strict=False)
+            )
+        except ValueError:
+            continue
+        covering = lib
+        break
+
+    if covering is None:
+        log.info(
+            "webhook.reprobe_path_outside_libraries",
+            path=path,
+        )
+        return
+
+    # Webhook-triggered partial scans are always allowed — the
+    # operator explicitly wired the webhook up. The
+    # ``auto_scan_enabled`` gate only affects schedule-driven
+    # scans; webhook scope is operator-attested.
+    log.info(
+        "webhook.reprobe_partial_scan",
+        path=path,
+        library_id=covering.id,
+        scope_path=parent_dir,
+    )
+    await scanner.scan(
+        covering,
+        options=ScanOptions(
+            mode="targeted",
+            scope_path=parent_dir,
+            # Webhook fan-in shouldn't trigger a full rules-eval
+            # pass on the whole library; the per-file rules pass
+            # inside ``scan()`` already runs on each newly-seen
+            # row.
+            run_rules=False,
+        ),
+    )
 
 
 async def _noop_remove(*, session, path: str, ctx: dict[str, Any]) -> None:

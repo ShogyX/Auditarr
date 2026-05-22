@@ -29,6 +29,10 @@ class LibraryCreate(BaseModel):
     kind: str = Field(default="movies", pattern=r"^(movies|tv|music|mixed)$")
     enabled: bool = True
     scan_interval_minutes: int = Field(default=0, ge=0, le=24 * 60 * 7)
+    # v1.10 — explicit opt-in for automatic scanning (schedule cron
+    # + webhook-triggered partial scans). Defaults False so a fresh
+    # library is silent until the operator enables it.
+    auto_scan_enabled: bool = False
     integration_link: dict | None = None
 
     _strip_text = field_validator("name", "root_path", mode="before")(_strip_str)
@@ -42,6 +46,7 @@ class LibraryUpdate(BaseModel):
     kind: str | None = Field(default=None, pattern=r"^(movies|tv|music|mixed)$")
     enabled: bool | None = None
     scan_interval_minutes: int | None = Field(default=None, ge=0, le=24 * 60 * 7)
+    auto_scan_enabled: bool | None = None
     integration_link: dict | None = None
 
     _strip_text = field_validator("name", "root_path", mode="before")(_strip_str)
@@ -56,6 +61,7 @@ class LibraryRead(BaseModel):
     kind: str
     enabled: bool
     scan_interval_minutes: int
+    auto_scan_enabled: bool
     integration_link: dict | None
     last_scan_at: _dt.datetime | None
     last_scan_status: str | None
@@ -196,3 +202,10 @@ class ScanTriggerRequest(BaseModel):
 
     mode: str = Field(default="full", pattern=r"^(full|incremental|targeted|rescan)$")
     follow_symlinks: bool = False
+    # v1.10 — optional sub-path under ``library.root_path`` that
+    # narrows the walk to one directory or file. The scanner
+    # validates that the resolved path is inside the library root
+    # before starting; bogus values (``../etc``, an absolute path
+    # outside the root) are rejected with 4xx by the scanner-level
+    # ValueError. ``None`` (the default) means a full library scan.
+    scope_path: str | None = Field(default=None, max_length=1024)

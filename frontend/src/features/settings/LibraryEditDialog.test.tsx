@@ -84,6 +84,7 @@ const LIB: Library = {
   kind: "movies",
   enabled: true,
   scan_interval_minutes: 60,
+  auto_scan_enabled: false,
   integration_link: null,
   last_scan_at: null,
   last_scan_status: null,

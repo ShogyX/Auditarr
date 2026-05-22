@@ -12,6 +12,11 @@ export interface Library {
   kind: "movies" | "tv" | "music" | "mixed";
   enabled: boolean;
   scan_interval_minutes: number;
+  /** v1.10 — explicit operator opt-in for automatic scans
+   *  (schedule cron + webhook-triggered partial scans). Defaults
+   *  ``false`` on every library; the operator flips it per
+   *  library they want auto-scanned. Manual scans always allowed. */
+  auto_scan_enabled: boolean;
   integration_link: Record<string, unknown> | null;
   last_scan_at: string | null;
   last_scan_status: string | null;
@@ -339,7 +344,15 @@ export function useUpdateLibrary() {
     }: {
       id: string;
       patch: Partial<
-        Pick<Library, "name" | "root_path" | "kind" | "enabled" | "scan_interval_minutes">
+        Pick<
+          Library,
+          | "name"
+          | "root_path"
+          | "kind"
+          | "enabled"
+          | "scan_interval_minutes"
+          | "auto_scan_enabled"
+        >
       >;
     }) => apiClient.patch<Library>(`/libraries/${id}`, patch),
     onSuccess: () => invalidateRelated(qc, "library"),

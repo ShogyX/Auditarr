@@ -106,7 +106,12 @@ async def trigger_scan(
             library_id=library.id,
             mode=body.mode,
             status="queued",
-            options={"follow_symlinks": body.follow_symlinks},
+            options={
+                "follow_symlinks": body.follow_symlinks,
+                # v1.10 — persist scope_path on the run row so
+                # the recent-scans list can flag partial scans.
+                "scope_path": body.scope_path,
+            },
         )
         await ScanRepository(session).add(run)
         await session.commit()
@@ -126,6 +131,7 @@ async def trigger_scan(
                 library.id,
                 mode=body.mode,
                 follow_symlinks=body.follow_symlinks,
+                scope_path=body.scope_path,
                 run_id=run.id,
                 _job_id=f"scan_library:{run.id}",
             )
@@ -231,7 +237,12 @@ async def trigger_scan_all(
             library_id=library.id,
             mode=body.mode,
             status="queued",
-            options={"follow_symlinks": body.follow_symlinks},
+            options={
+                "follow_symlinks": body.follow_symlinks,
+                # v1.10 — persist scope_path on the run row so
+                # the recent-scans list can flag partial scans.
+                "scope_path": body.scope_path,
+            },
         )
         await scans.add(run)
         queued.append(run)

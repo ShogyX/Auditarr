@@ -40,6 +40,7 @@ async def create_library(
         kind=body.kind,
         enabled=body.enabled,
         scan_interval_minutes=body.scan_interval_minutes,
+        auto_scan_enabled=body.auto_scan_enabled,
         integration_link=body.integration_link,
     )
     await repo.add(library)
