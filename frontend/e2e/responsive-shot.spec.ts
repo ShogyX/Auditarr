@@ -26,7 +26,7 @@ test.describe("tablet (900px)", () => {
     test(`tablet: ${p}`, async ({ page }) => {
       await loginAndSeed(page);
       await page.goto(`${LIVE_BASE}${PATHS[p]}`);
-      await expect(page.locator(".topbar")).toBeVisible({ timeout: 10_000 });
+      await expect(page.locator(".sidebar")).toBeVisible({ timeout: 10_000 });
       await page.waitForLoadState("networkidle", { timeout: 10_000 }).catch(() => {});
       await page.screenshot({ path: `/tmp/auditarr-shots/tablet-${p}.png`, fullPage: false });
     });

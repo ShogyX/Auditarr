@@ -94,7 +94,7 @@ for (const entry of NAV_ENTRIES) {
   test(`${entry.label} renders with redesigned shell`, async ({ page }) => {
     await loginAndSeed(page);
     await page.goto(`${LIVE_BASE}${entry.path}`);
-    await expect(page.locator(".topbar")).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator(".sidebar")).toBeVisible({ timeout: 10_000 });
     await expect(page.locator(".topbar")).toBeVisible();
     for (const crumb of entry.crumbs) {
       await expect(page.locator(".tb-title")).toContainText(crumb);
@@ -110,16 +110,11 @@ for (const entry of NAV_ENTRIES) {
   });
 }
 
-test("⌘K palette navigates and updates breadcrumb", async ({ page }) => {
-  // Stage 16: the persistent sidebar is gone. Nav now goes through
-  // the topbar's ⌘K command palette.
+test("sidebar click navigates and updates breadcrumb", async ({ page }) => {
   await loginAndSeed(page);
   await page.goto(`${LIVE_BASE}/`);
-  await expect(page.locator(".topbar")).toBeVisible({ timeout: 10_000 });
-  await page.keyboard.press("Control+k");
-  const search = page.getByPlaceholder(/jump to page|search files, rules/i).first();
-  await search.fill("Files");
-  await search.press("Enter");
+  await expect(page.locator(".sidebar")).toBeVisible({ timeout: 10_000 });
+  await page.getByRole("link", { name: "Files" }).first().click();
   await expect(page.locator(".tb-title")).toContainText("Library");
   await expect(page.locator(".tb-title")).toContainText("Files");
 });
@@ -127,7 +122,7 @@ test("⌘K palette navigates and updates breadcrumb", async ({ page }) => {
 test("⌘K opens command palette", async ({ page }) => {
   await loginAndSeed(page);
   await page.goto(`${LIVE_BASE}/`);
-  await expect(page.locator(".topbar")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator(".sidebar")).toBeVisible({ timeout: 10_000 });
   await page.keyboard.press("Control+k");
   // CommandPalette renders an input with the "Jump to page, setting,
   // or action…" placeholder.
@@ -143,7 +138,7 @@ test("⌘K opens command palette", async ({ page }) => {
 test("notification bell renders the dropdown", async ({ page }) => {
   await loginAndSeed(page);
   await page.goto(`${LIVE_BASE}/`);
-  await expect(page.locator(".topbar")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator(".sidebar")).toBeVisible({ timeout: 10_000 });
   await page.getByRole("button", { name: /notifications/i }).first().click();
   // Either the popover renders with entries or the "all caught up"
   // empty state. Both are valid for a fresh install.
@@ -157,7 +152,7 @@ test("notification bell renders the dropdown", async ({ page }) => {
 test("settings → proactive panel accepts an edit", async ({ page }) => {
   await loginAndSeed(page);
   await page.goto(`${LIVE_BASE}/settings?section=proactive`);
-  await expect(page.locator(".topbar")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator(".sidebar")).toBeVisible({ timeout: 10_000 });
   // Use a value that's vanishingly unlikely to already be in the
   // live DB — the Pending state only fires when the draft diverges
   // from the persisted value.

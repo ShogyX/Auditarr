@@ -77,7 +77,7 @@ async function loginAndSeed(page: Page) {
 test("dashboard renders with redesigned layout", async ({ page }) => {
   await loginAndSeed(page);
   await page.goto(`${LIVE_BASE}/`);
-  await expect(page.locator(".topbar")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator(".sidebar")).toBeVisible({ timeout: 10_000 });
   await expect(page.locator(".topbar")).toBeVisible();
   await expect(page.locator(".pulse-strip")).toBeVisible();
   await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => {});
@@ -90,7 +90,7 @@ test("dashboard renders with redesigned layout", async ({ page }) => {
 test("files page renders", async ({ page }) => {
   await loginAndSeed(page);
   await page.goto(`${LIVE_BASE}/files`);
-  await expect(page.locator(".topbar")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator(".sidebar")).toBeVisible({ timeout: 10_000 });
   await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => {});
   await page.screenshot({
     path: "/tmp/auditarr-shots/files.png",
@@ -101,7 +101,7 @@ test("files page renders", async ({ page }) => {
 test("rules page renders", async ({ page }) => {
   await loginAndSeed(page);
   await page.goto(`${LIVE_BASE}/rules`);
-  await expect(page.locator(".topbar")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator(".sidebar")).toBeVisible({ timeout: 10_000 });
   await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => {});
   await page.screenshot({
     path: "/tmp/auditarr-shots/rules.png",
@@ -112,7 +112,7 @@ test("rules page renders", async ({ page }) => {
 test("optimization page renders", async ({ page }) => {
   await loginAndSeed(page);
   await page.goto(`${LIVE_BASE}/optimization`);
-  await expect(page.locator(".topbar")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator(".sidebar")).toBeVisible({ timeout: 10_000 });
   await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => {});
   await page.screenshot({
     path: "/tmp/auditarr-shots/optimization.png",
@@ -123,7 +123,7 @@ test("optimization page renders", async ({ page }) => {
 test("integrations page renders", async ({ page }) => {
   await loginAndSeed(page);
   await page.goto(`${LIVE_BASE}/integrations`);
-  await expect(page.locator(".topbar")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator(".sidebar")).toBeVisible({ timeout: 10_000 });
   await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => {});
   await page.screenshot({
     path: "/tmp/auditarr-shots/integrations.png",
@@ -134,7 +134,7 @@ test("integrations page renders", async ({ page }) => {
 test("settings page renders", async ({ page }) => {
   await loginAndSeed(page);
   await page.goto(`${LIVE_BASE}/settings`);
-  await expect(page.locator(".topbar")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator(".sidebar")).toBeVisible({ timeout: 10_000 });
   await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => {});
   await page.screenshot({
     path: "/tmp/auditarr-shots/settings.png",
@@ -145,7 +145,7 @@ test("settings page renders", async ({ page }) => {
 test("playback page renders", async ({ page }) => {
   await loginAndSeed(page);
   await page.goto(`${LIVE_BASE}/playback`);
-  await expect(page.locator(".topbar")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator(".sidebar")).toBeVisible({ timeout: 10_000 });
   await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => {});
   await page.screenshot({
     path: "/tmp/auditarr-shots/playback.png",
@@ -156,7 +156,7 @@ test("playback page renders", async ({ page }) => {
 test("settings → proactive panel renders", async ({ page }) => {
   await loginAndSeed(page);
   await page.goto(`${LIVE_BASE}/settings?section=proactive`);
-  await expect(page.locator(".topbar")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator(".sidebar")).toBeVisible({ timeout: 10_000 });
   await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => {});
   await page.screenshot({
     path: "/tmp/auditarr-shots/settings-proactive.png",

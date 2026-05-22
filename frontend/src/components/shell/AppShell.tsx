@@ -11,6 +11,7 @@ import { useUiStore } from "@/stores/uiStore";
 
 import { CommandPalette } from "./CommandPalette";
 import { HelpDrawer } from "./HelpDrawer";
+import { Sidebar } from "./Sidebar";
 import { Topbar } from "./Topbar";
 import { TopNav } from "./TopNav";
 
@@ -93,13 +94,13 @@ export function AppShell() {
     );
   }
 
-  // Stage 16 redesign — the new design eliminates the persistent
-  // left sidebar entirely. Navigation lives in the topbar
-  // (breadcrumb + ⌘K command palette + avatar menu), and the
-  // page body takes the full viewport width. The ``.app`` grid
-  // collapses to a single column.
+  // v1.10 redesign — the design package's ``.app`` grid (sidebar
+  // column + main column) replaces the prior fixed-position sidebar
+  // overlay. The two columns share the same height so the sidebar
+  // scrolls independently of page content and never overlaps.
   return (
-    <div className="app app-no-sidebar" data-screen-label="auditarr">
+    <div className="app" data-screen-label="auditarr">
+      <Sidebar stats={badges.data} />
       <div className="main">
         <Topbar />
         <ScanProgressBar className="px-4 pt-2" />

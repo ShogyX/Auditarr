@@ -60,7 +60,7 @@ async function loginAndSeed(page: Page, theme: "dark" | "light" = "dark"): Promi
 test("integrations page with Add integration menu", async ({ page }) => {
   await loginAndSeed(page);
   await page.goto(`${LIVE_BASE}/integrations`);
-  await expect(page.locator(".topbar")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator(".sidebar")).toBeVisible({ timeout: 10_000 });
   await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => {});
   await page.getByRole("button", { name: /add integration/i }).first().click({ timeout: 5000 }).catch(() => {});
   await page.waitForTimeout(700);
@@ -74,7 +74,7 @@ test("sidebar scrollability at 1480x720", async ({ page }) => {
   await loginAndSeed(page);
   await page.setViewportSize({ width: 1480, height: 720 });
   await page.goto(`${LIVE_BASE}/`);
-  await expect(page.locator(".topbar")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator(".sidebar")).toBeVisible({ timeout: 10_000 });
   await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => {});
   // attempt to scroll the sidebar nav
   await page.locator(".sidebar nav").first().evaluate((el) => {
@@ -103,9 +103,9 @@ test("topbar settings cog opens Settings", async ({ page }) => {
 test("severity warn>10 rules badge color", async ({ page }) => {
   await loginAndSeed(page);
   await page.goto(`${LIVE_BASE}/`);
-  await expect(page.locator(".topbar")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator(".sidebar")).toBeVisible({ timeout: 10_000 });
   // Capture a tight crop of the rules badge area for inspection
-  const rulesLink = page.locator(".topbar").locator("text=Rules").first();
+  const rulesLink = page.locator(".sidebar").locator("text=Rules").first();
   await rulesLink.scrollIntoViewIfNeeded();
   const box = await rulesLink.boundingBox();
   if (box) {
@@ -119,7 +119,7 @@ test("severity warn>10 rules badge color", async ({ page }) => {
 test("files: open second row to check drawer overflow", async ({ page }) => {
   await loginAndSeed(page);
   await page.goto(`${LIVE_BASE}/files`);
-  await expect(page.locator(".topbar")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator(".sidebar")).toBeVisible({ timeout: 10_000 });
   await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => {});
   const row = page.locator("tbody tr").nth(1);
   await row.click({ timeout: 5000 }).catch(() => {});
@@ -133,7 +133,7 @@ test("files: open second row to check drawer overflow", async ({ page }) => {
 test("light theme integrations + plugins for theming gaps", async ({ page }) => {
   await loginAndSeed(page, "light");
   await page.goto(`${LIVE_BASE}/integrations`);
-  await expect(page.locator(".topbar")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator(".sidebar")).toBeVisible({ timeout: 10_000 });
   await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => {});
   await page.screenshot({ path: "/tmp/auditarr-shots/light-integrations.png", fullPage: true });
   await page.goto(`${LIVE_BASE}/plugins`);
@@ -148,7 +148,7 @@ test("400px width — emergency mobile snapshot", async ({ page }) => {
   await loginAndSeed(page);
   await page.setViewportSize({ width: 400, height: 800 });
   await page.goto(`${LIVE_BASE}/`);
-  await expect(page.locator(".topbar")).toBeVisible({ timeout: 10_000 }).catch(() => {});
+  await expect(page.locator(".sidebar")).toBeVisible({ timeout: 10_000 }).catch(() => {});
   await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => {});
   await page.screenshot({ path: "/tmp/auditarr-shots/mobile-400.png", fullPage: true });
 });
