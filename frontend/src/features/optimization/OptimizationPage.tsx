@@ -23,6 +23,7 @@ import { PageHeader } from "@/components/shell/PageHeader";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { useHelpKey } from "@/hooks/useHelpKey";
+import { fmtBytes, fmtNum } from "@/lib/format";
 import {
   useDeleteProfile,
   useOptimizationProfiles,
@@ -58,6 +59,34 @@ export function OptimizationPage() {
     [queue.data],
   );
 
+  // Stage 17 — derive the four stat-tile numbers from the queue.
+  // RUNNING / QUEUED come from the live statuses; DONE (24H) and
+  // RECLAIMED (24H) walk finished items inside the rolling window.
+  const stats = useMemo(() => {
+    const rows = queue.data ?? [];
+    const day = 24 * 3600 * 1000;
+    const now = Date.now();
+    let running = 0;
+    let queued = 0;
+    let done24 = 0;
+    let reclaimed24 = 0;
+    for (const i of rows) {
+      if (i.status === "running") running += 1;
+      else if (i.status === "queued") queued += 1;
+      else if (i.status === "completed" || i.status === "done") {
+        const fin = i.finished_at ? new Date(i.finished_at).getTime() : NaN;
+        if (!Number.isNaN(fin) && now - fin <= day) {
+          done24 += 1;
+          if (i.original_size_bytes != null && i.optimized_size_bytes != null) {
+            const saved = i.original_size_bytes - i.optimized_size_bytes;
+            if (saved > 0) reclaimed24 += saved;
+          }
+        }
+      }
+    }
+    return { running, queued, done24, reclaimed24 };
+  }, [queue.data]);
+
   return (
     <>
       <PageHeader
@@ -90,20 +119,55 @@ export function OptimizationPage() {
         }
       />
       <div className="p-6 flex flex-col gap-6 max-w-7xl xl:max-w-none">
+        {/* Stage 17 — top-of-page stat tile row from the design
+            package's .pulse-strip vocabulary. RUNNING / QUEUED come
+            from live statuses, DONE / RECLAIMED are 24h aggregates
+            from completed queue items. */}
+        <div
+          className="pulse-strip"
+          style={{ marginBottom: 0, gridTemplateColumns: "repeat(4, 1fr)" }}
+        >
+          <div className="pulse-cell">
+            <div className="pulse-label">Running</div>
+            <div
+              className="pulse-value"
+              style={{ color: stats.running > 0 ? "var(--accent)" : undefined }}
+            >
+              {fmtNum(stats.running)}
+            </div>
+          </div>
+          <div className="pulse-cell">
+            <div className="pulse-label">Queued</div>
+            <div className="pulse-value">{fmtNum(stats.queued)}</div>
+          </div>
+          <div className="pulse-cell">
+            <div className="pulse-label">Done (24h)</div>
+            <div
+              className="pulse-value"
+              style={{ color: stats.done24 > 0 ? "var(--sev-ok)" : undefined }}
+            >
+              {fmtNum(stats.done24)}
+            </div>
+          </div>
+          <div className="pulse-cell">
+            <div className="pulse-label">Reclaimed (24h)</div>
+            <div className="pulse-value">{fmtBytes(stats.reclaimed24)}</div>
+          </div>
+        </div>
+
+        {/* Stage 17 — reordered to match the new design: Jobs
+            (queue) sits above Profiles. PlaybackStatsCard stays
+            between the stats tiles and the queue so operators
+            planning the next optimization read "what's hot" before
+            the queue itself (Stage 20 contract). */}
+        <PlaybackStatsCard />
+        <OptimizationQueueCard queue={queue} pageSize={50} />
         <OptimizationProfilesCard
           profiles={profiles}
           update={update}
           remove={remove}
           onEdit={setEditing}
         />
-        {/* Stage 20 (audit follow-up): same PlaybackStatsCard the
-            dashboard uses. Operators planning what to optimize next
-            need transcode-rate + device-matrix context HERE, not
-            two pages away. The card silently no-ops when the
-            playback dataset is empty so it stays out of the way
-            during the cold-start window. */}
-        <PlaybackStatsCard />
-        <OptimizationQueueCard queue={queue} pageSize={50} />
       </div>
 
       {editing ? (

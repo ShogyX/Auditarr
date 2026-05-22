@@ -28,6 +28,7 @@ import { useSearchParams } from "react-router-dom";
 import { PageHeader } from "@/components/shell/PageHeader";
 import { Icon } from "@/components/ui/Icon";
 import { useHelpKey } from "@/hooks/useHelpKey";
+import { fmtAgo, fmtNum } from "@/lib/format";
 import {
   useDeleteIntegration,
   useIntegrationKinds,
@@ -114,6 +115,20 @@ export function IntegrationsPage() {
     };
   }, [allIntegrations.data]);
 
+  // Stage 17 — derive the "last event" stat from the most recent
+  // health_checked_at across all integrations. The new design's
+  // tile reads e.g. "22s ago"; we render the same relative timestamp.
+  const lastEventAt = useMemo(() => {
+    const rows = allIntegrations.data ?? [];
+    const checked = rows
+      .map((r) => r.health_checked_at)
+      .filter((s): s is string => Boolean(s))
+      .map((s) => new Date(s).getTime())
+      .filter((t) => !Number.isNaN(t));
+    if (!checked.length) return null;
+    return new Date(Math.max(...checked));
+  }, [allIntegrations.data]);
+
   // Resolve the kind metadata for the integration the operator is
   // editing. Returns null if the kinds list hasn't loaded or the
   // integration's kind isn't recognized — in either case we don't
@@ -148,6 +163,43 @@ export function IntegrationsPage() {
           v1.9 UI/UX Sprint 2 (4a): the directory card was the first
           child here; it's now in the header (above) as a popover. */}
       <div className="p-6 flex flex-col gap-6 max-w-4xl xl:max-w-none">
+        {/* Stage 17 — top-of-page stat tile row matching the new
+            design package. Four .pulse-cell tiles share a 1px grid
+            gap so they read as one connected strip. */}
+        {(allIntegrations.data?.length ?? 0) > 0 ? (
+          <div
+            className="pulse-strip"
+            style={{
+              marginBottom: 0,
+              gridTemplateColumns: "repeat(4, 1fr)",
+            }}
+          >
+            <div className="pulse-cell">
+              <div className="pulse-label">Healthy</div>
+              <div className="pulse-value" style={{ color: "var(--sev-ok)" }}>
+                {fmtNum(counts.ok)}
+              </div>
+            </div>
+            <div className="pulse-cell">
+              <div className="pulse-label">Need attention</div>
+              <div
+                className="pulse-value"
+                style={{ color: counts.degraded + counts.error > 0 ? "var(--sev-warn)" : undefined }}
+              >
+                {fmtNum(counts.degraded + counts.error)}
+              </div>
+            </div>
+            <div className="pulse-cell">
+              <div className="pulse-label">Configured</div>
+              <div className="pulse-value">{fmtNum(counts.all)}</div>
+            </div>
+            <div className="pulse-cell">
+              <div className="pulse-label">Last event</div>
+              <div className="pulse-value">{fmtAgo(lastEventAt)}</div>
+            </div>
+          </div>
+        ) : null}
+
         {/* v1.9 UI/UX Sprint 3 (4c): health filter chip row. Hidden
             when there are 0 integrations — chips of zeros are noise. */}
         {(allIntegrations.data?.length ?? 0) > 0 ? (
