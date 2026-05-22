@@ -269,6 +269,15 @@ export function IntegrationsPage() {
               remove.mutate(integration.id);
             }
           }}
+          onConnectNew={() => {
+            // Open the connector kinds directory popover. The page
+            // header already hosts it; click-driving the trigger keeps
+            // the picker UX consistent regardless of entry point.
+            const trigger = document.querySelector(
+              '[aria-label="Add integration"], [aria-label="+ Add integration"], [data-connector-trigger]',
+            ) as HTMLElement | null;
+            trigger?.click();
+          }}
         />
 
         {/* VirusTotal and Path Mappings are independent panels;

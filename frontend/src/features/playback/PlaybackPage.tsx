@@ -23,6 +23,7 @@ import {
 import { fmtNum } from "@/lib/format";
 
 import { PlaybackStatsCard } from "./PlaybackStatsCard";
+import { TopPlayersPanel } from "./TopPlayersPanel";
 
 export function PlaybackPage() {
   useHelpKey("playback.overview");
@@ -90,7 +91,21 @@ export function PlaybackPage() {
             <div className="pulse-value">{fmtNum(offenderCount)}</div>
           </div>
         </div>
-        <PlaybackStatsCard />
+        {/* Stage 20 — main row: PlaybackStatsCard (chart + tabs) on
+            the left, Top players panel on the right. Stacks on
+            narrower viewports below the xl breakpoint. */}
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "minmax(0, 1fr) minmax(0, 360px)",
+            gap: 16,
+            alignItems: "start",
+          }}
+          className="playback-grid"
+        >
+          <PlaybackStatsCard />
+          <TopPlayersPanel />
+        </div>
       </div>
     </>
   );

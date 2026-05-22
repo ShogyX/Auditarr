@@ -7,7 +7,6 @@
  * own expandable discovery panel.
  */
 
-import { Card, CardBodyFlush, CardHead } from "@/components/ui/Card";
 import {
   EmptyState,
   ErrorState,
@@ -15,7 +14,10 @@ import {
 } from "@/components/ui/States";
 import { type useIntegrations, type Integration } from "@/hooks/useIntegrations";
 
-import { IntegrationRow } from "./IntegrationRow";
+import {
+  IntegrationConnectTile,
+  IntegrationGridTile,
+} from "./IntegrationGridTile";
 
 export interface ConfiguredIntegrationsCardProps {
   integrations: ReturnType<typeof useIntegrations>;
@@ -24,6 +26,11 @@ export interface ConfiguredIntegrationsCardProps {
   onEdit: (i: Integration) => void;
   onToggle: (i: Integration) => void;
   onDelete: (i: Integration) => void;
+  /** Stage 20 — operator clicked the "Connect a new service" tile.
+   *  Wired up by the IntegrationsPage so the connector directory
+   *  popover opens. Optional so existing call-sites (tests) still
+   *  type-check without supplying it. */
+  onConnectNew?: () => void;
 }
 
 export function ConfiguredIntegrationsCard({
@@ -32,50 +39,64 @@ export function ConfiguredIntegrationsCard({
   onEdit,
   onToggle,
   onDelete,
+  onConnectNew,
 }: ConfiguredIntegrationsCardProps) {
+  if (integrations.isLoading) {
+    return (
+      <div className="card">
+        <div className="card-b">
+          <LoadingState label="Loading…" />
+        </div>
+      </div>
+    );
+  }
+  if (integrations.isError) {
+    return (
+      <div className="card">
+        <div className="card-b">
+          <ErrorState
+            title="Failed to load integrations"
+            description={(integrations.error as Error)?.message}
+          />
+        </div>
+      </div>
+    );
+  }
+  if (!integrations.data || integrations.data.length === 0) {
+    return (
+      <div className="card">
+        <div className="card-b">
+          <EmptyState
+            icon="integrations"
+            title="No integrations configured"
+            description="Click 'Add integration' above to get started."
+          />
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <Card>
-      <CardHead
-        title="Configured integrations"
-        subtitle={
-          integrations.data
-            ? `${integrations.data.length} configured`
-            : undefined
-        }
-      />
-      <CardBodyFlush>
-        {integrations.isLoading ? (
-          <div className="px-4 py-6">
-            <LoadingState label="Loading…" />
-          </div>
-        ) : integrations.isError ? (
-          <div className="px-4 py-6">
-            <ErrorState
-              title="Failed to load integrations"
-              description={(integrations.error as Error)?.message}
-            />
-          </div>
-        ) : !integrations.data || integrations.data.length === 0 ? (
-          <div className="px-4 py-6">
-            <EmptyState
-              icon="integrations"
-              title="No integrations configured"
-              description="Pick a connector above to get started."
-            />
-          </div>
-        ) : (
-          integrations.data.map((i) => (
-            <IntegrationRow
-              key={i.id}
-              integration={i}
-              onCheck={() => onCheck(i.id)}
-              onEdit={() => onEdit(i)}
-              onToggle={() => onToggle(i)}
-              onDelete={() => onDelete(i)}
-            />
-          ))
-        )}
-      </CardBodyFlush>
-    </Card>
+    <div
+      style={{
+        display: "grid",
+        gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))",
+        gap: 14,
+      }}
+    >
+      {integrations.data.map((i) => (
+        <IntegrationGridTile
+          key={i.id}
+          integration={i}
+          onCheck={() => onCheck(i.id)}
+          onEdit={() => onEdit(i)}
+          onToggle={() => onToggle(i)}
+          onDelete={() => onDelete(i)}
+        />
+      ))}
+      {onConnectNew ? (
+        <IntegrationConnectTile onClick={onConnectNew} />
+      ) : null}
+    </div>
   );
 }
