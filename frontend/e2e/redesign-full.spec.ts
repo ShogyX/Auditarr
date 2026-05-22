@@ -153,11 +153,12 @@ test("settings → proactive panel accepts an edit", async ({ page }) => {
   await loginAndSeed(page);
   await page.goto(`${LIVE_BASE}/settings?section=proactive`);
   await expect(page.locator(".sidebar")).toBeVisible({ timeout: 10_000 });
-  // Find the Max upload number field and set a value.
+  // Use a value that's vanishingly unlikely to already be in the
+  // live DB — the Pending state only fires when the draft diverges
+  // from the persisted value.
   const upload = page.getByRole("spinbutton").first();
   await upload.click();
-  await upload.fill("100");
-  // Save should now be enabled.
+  await upload.fill("12345");
   const save = page.getByRole("button", { name: /^save$/i });
   await expect(save).toBeEnabled();
 });
