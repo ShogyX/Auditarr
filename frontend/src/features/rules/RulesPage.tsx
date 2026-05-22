@@ -37,6 +37,7 @@ import { useHelpKey } from "@/hooks/useHelpKey";
 import { useRuleTemplates } from "@/hooks/useRules";
 
 import { ImportRulesDialog } from "./ImportRulesDialog";
+import { RuleSuggestionsBanner } from "./RuleSuggestionsBanner";
 import { RuleTemplatesTab } from "./RuleTemplatesTab";
 import { RulesEvaluateBar } from "./RulesEvaluateBar";
 import { RulesTabBar } from "./RulesTabBar";
@@ -139,6 +140,20 @@ export function RulesPage() {
       </div>
 
       <div className="rules-page rules-page-wide" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+        {/* Stage 19 — surface the top 3 pending suggestions as a
+            top-of-page banner so operators don't have to drill into
+            the Suggestions tab to discover them. The full review
+            workflow still lives inside the tab. */}
+        {s.tab !== "automation" ? (
+          <RuleSuggestionsBanner
+            suggestions={s.suggestions.data}
+            onReview={(sug) => {
+              s.setTab("suggestions");
+              s.setReviewing(sug);
+            }}
+          />
+        ) : null}
+
         {s.evaluate.data && s.tab !== "automation" ? (
           <Card>
             <div className="px-4 py-3 text-[13px]">

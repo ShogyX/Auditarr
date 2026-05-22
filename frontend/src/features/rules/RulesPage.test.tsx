@@ -233,8 +233,13 @@ describe("RulesPage", () => {
     // Switch to Suggestions.
     fireEvent.click(screen.getByRole("tab", { name: /suggestions/i }));
 
-    // Suggestion card content should now appear.
-    await screen.findByText(/HEVC re-encode/i);
+    // Suggestion card content should now appear. (Stage 19 also
+    // surfaces the same suggestion in the top-of-page banner, so
+    // assert at least one occurrence rather than exactly one.)
+    await waitFor(() => {
+      const matches = screen.getAllByText(/HEVC re-encode/i);
+      expect(matches.length).toBeGreaterThan(0);
+    });
     // Custom table headers should no longer be in the DOM.
     expect(
       screen.queryByRole("columnheader", { name: /priority/i }),
