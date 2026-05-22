@@ -16,6 +16,7 @@
 
 @import "./tokens.css";
 @import "./components.css";
+@import "./design/shell.css";
 @import "./doc-body.css";
 
 @tailwind base;

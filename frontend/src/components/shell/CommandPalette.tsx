@@ -30,7 +30,7 @@ import {
 } from "react";
 import { useNavigate } from "react-router-dom";
 
-import { Icon, type IconName } from "@/components/ui/Icon";
+import { IconI as Icon, type IconName } from "@/components/ui/IconI";
 import { Modal } from "@/components/ui/Modal";
 import { useLogout } from "@/hooks/useAuth";
 import { cn } from "@/lib/cn";
@@ -73,23 +73,23 @@ const SETTINGS_SECTIONS: readonly {
   href?: string;
 }[] = [
   { key: "libraries", label: "Libraries", group: "Workspace", icon: "folder" },
-  { key: "path-mappings", label: "Path mappings", group: "Workspace", icon: "files" },
+  { key: "path-mappings", label: "Path mappings", group: "Workspace", icon: "folder" },
   { key: "runtime", label: "Runtime settings", group: "Server", icon: "settings" },
-  { key: "secrets", label: "Secrets", group: "Server", icon: "lock" },
-  { key: "system-info", label: "System info", group: "Server", icon: "server" },
+  { key: "secrets", label: "Secrets", group: "Server", icon: "key" },
+  { key: "system-info", label: "System info", group: "Server", icon: "info" },
   { key: "housekeeping", label: "Housekeeping", group: "Server", icon: "trash" },
-  { key: "tags", label: "Tags", group: "Server", icon: "rules" },
+  { key: "tags", label: "Tags", group: "Server", icon: "tag" },
   {
     key: "account-security",
     label: "Account & sessions",
     group: "Security",
-    icon: "user",
+    icon: "shield",
   },
   {
     key: "audit-log",
     label: "Audit log",
     group: "Security",
-    icon: "clock",
+    icon: "audit",
     href: "/settings/audit",
   },
   { key: "virustotal", label: "VirusTotal", group: "Security", icon: "alert" },
@@ -155,7 +155,7 @@ function buildItems(navigate: ReturnType<typeof useNavigate>, ctx: {
       kind: "rules",
       label: t.label,
       hint: "Rules tab",
-      icon: "rules",
+      icon: "ruler",
       keywords: ["rules", t.key],
       run: (close) => {
         close();
@@ -182,7 +182,7 @@ function buildItems(navigate: ReturnType<typeof useNavigate>, ctx: {
     kind: "action",
     label: "Sign out",
     hint: "Action",
-    icon: "arrow_up_right",
+    icon: "arrow-r",
     keywords: ["logout", "exit", "leave"],
     run: (close) => {
       close();

@@ -12,6 +12,7 @@ import { useUiStore } from "@/stores/uiStore";
 import { CommandPalette } from "./CommandPalette";
 import { HelpDrawer } from "./HelpDrawer";
 import { Sidebar } from "./Sidebar";
+import { Topbar } from "./Topbar";
 import { TopNav } from "./TopNav";
 
 export function AppShell() {
@@ -93,20 +94,20 @@ export function AppShell() {
     );
   }
 
+  // v1.10 redesign — the design package's ``.app`` grid (sidebar
+  // column + main column) replaces the prior fixed-position sidebar
+  // overlay. The two columns share the same height so the sidebar
+  // scrolls independently of page content and never overlaps.
   return (
-    <div className="min-h-screen bg-bg text-text">
+    <div className="app" data-screen-label="auditarr">
       <Sidebar stats={badges.data} />
-      {/* Stage 2: .app-main encodes the sidebar offset + overflow-x in
-          static CSS so the layout is stable on first paint (no
-          "jumps-left-then-corrects" flash) and wide content can't
-          push the page into horizontal scroll. Tailwind utilities
-          are kept for visual back-compat — values are identical. */}
-      <main className="app-main pl-sidebar min-h-screen flex flex-col">
-        {/* v1.9 Stage 1.1 — global scan progress bar (see comment
-            in the top-nav branch above for rationale). */}
+      <div className="main">
+        <Topbar />
         <ScanProgressBar className="px-4 pt-2" />
-        <Outlet />
-      </main>
+        <div className="content">
+          <Outlet />
+        </div>
+      </div>
       <HelpDrawer />
       <CommandPalette
         open={paletteOpen}

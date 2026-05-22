@@ -1,66 +1,78 @@
-import type { IconName } from "@/components/ui/Icon";
+import type { IconName as IconIName } from "@/components/ui/IconI";
 
 /**
- * v1.9 UI/UX Sprint 1 (5c): groups let the sidebar chunk 10+ entries
- * into 3 visual buckets without changing the underlying nav. Top-nav
- * layout ignores groups (a horizontal strip with mid-line dividers
- * would compete with the brand + actions; flat is better there).
+ * v1.10 frontend redesign — sidebar nav matches the design's
+ * four-group layout (Audit / Pipeline / Stack / Admin).
+ *
+ * Routes themselves are unchanged from the v1.9 layout; only the
+ * groupings + icon glyphs are updated to match the design package.
+ * The ``key`` field is what page-level breadcrumbs and the command
+ * palette consume — keep these stable across redesigns so deep-links
+ * and stored prefs (column widths, filter state) survive.
  */
-export type NavGroup = "workspace" | "library" | "system";
+export type NavGroup = "audit" | "pipeline" | "stack" | "admin";
 
 export interface CoreNavItem {
   key: string;
   label: string;
-  icon: IconName;
+  icon: IconIName;
   path: string;
   /** Stat key to read from a future stats endpoint. */
   badgeKey?: "issuesOpen" | "rulesEnabled" | "activeOptimizations";
-  /** Sidebar grouping. Omitted = default "workspace". */
-  group?: NavGroup;
+  group: NavGroup;
 }
 
 export const NAV_GROUP_LABELS: Record<NavGroup, string> = {
-  workspace: "Workspace",
-  library: "Library",
-  system: "System",
+  audit: "Audit",
+  pipeline: "Pipeline",
+  stack: "Stack",
+  admin: "Admin",
 };
 
+export const NAV_GROUP_ORDER: readonly NavGroup[] = [
+  "audit",
+  "pipeline",
+  "stack",
+  "admin",
+];
+
 export const CORE_NAV: readonly CoreNavItem[] = [
-  { key: "dashboard", label: "Dashboard", icon: "dashboard", path: "/", group: "workspace" },
-  { key: "files", label: "Files", icon: "files", path: "/files", badgeKey: "issuesOpen", group: "workspace" },
-  { key: "rules", label: "Rules", icon: "rules", path: "/rules", badgeKey: "rulesEnabled", group: "workspace" },
-  // Stage 10 audit fix (Issue 15): Automation merged into the
-  // Rules page as a tab. Its previous nav entry is gone; the
-  // ``/automation`` route still works (AppRoutes redirects it to
-  // ``/rules?tab=automation``) so bookmarks and prior deep-links
-  // continue to land in the right place.
+  // ── Audit ──
+  { key: "dashboard", label: "Dashboard", icon: "gauge", path: "/", group: "audit" },
+  { key: "files", label: "Files", icon: "folder", path: "/files", badgeKey: "issuesOpen", group: "audit" },
+  { key: "rules", label: "Rules", icon: "ruler", path: "/rules", badgeKey: "rulesEnabled", group: "audit" },
+
+  // ── Pipeline ──
   {
     key: "optimization",
     label: "Optimization",
-    icon: "optimize",
+    icon: "spark",
     path: "/optimization",
     badgeKey: "activeOptimizations",
-    group: "workspace",
+    group: "pipeline",
   },
-  { key: "integrations", label: "Integrations", icon: "integrations", path: "/integrations", group: "library" },
-  { key: "notifications", label: "Notifications", icon: "notifications", path: "/notifications", group: "library" },
-  { key: "plugins", label: "Plugins", icon: "folder", path: "/plugins", group: "library" },
-  // v1.9 audit fix (OP-12): expose the Logs page so admins can
-  // find it. Stage 8.1 added the page but no nav entry surfaced
-  // it. Admin-only at the API layer; non-admins still see the
-  // entry but the page itself renders a 403 message.
-  { key: "logs", label: "Logs", icon: "server", path: "/system/logs", group: "system" },
-  { key: "settings", label: "Settings", icon: "settings", path: "/settings", group: "system" },
-  // v1.9 UI/UX Sprint 1 (5c): "update available" dot moves from
-  // Help to Changelog. Updates haven't lived on the Help page
-  // since Stage 12 (Issue 17) — the dot was leaking and made
-  // operators click Help expecting an updater.
-  { key: "help", label: "Help", icon: "help", path: "/help", group: "system" },
-  // Stage 12 audit fix (Issue 17): Changelog is now its own nav
-  // entry. The Help page hosts documentation only; the Changelog
-  // page hosts version-history content + the updater panel. The
-  // ``clock`` icon reuses what previously labeled Automation
-  // (removed in Stage 10) — a clock reads naturally as "what
-  // happened over time".
-  { key: "changelog", label: "Changelog", icon: "clock", path: "/changelog", group: "system" },
+  // Automation merged into the Rules page as a tab (Stage 10
+  // audit). The route still exists and AppRoutes redirects it
+  // to ``/rules?tab=automation``; we keep the nav entry so
+  // operators reach it via the design's expected grouping.
+  { key: "automation", label: "Automation", icon: "audit", path: "/automation", group: "pipeline" },
+  { key: "notifications", label: "Notifications", icon: "bell", path: "/notifications", group: "pipeline" },
+
+  // ── Stack ──
+  { key: "integrations", label: "Integrations", icon: "plug", path: "/integrations", group: "stack" },
+  // Libraries lives inside Settings as a tab (v1.9). The
+  // design lifts it to a top-level nav entry; we link via the
+  // libraries tab anchor and let SettingsPage's tab-router land
+  // the operator there. Same pattern as Playback below.
+  { key: "libraries", label: "Libraries", icon: "folder", path: "/settings?tab=libraries", group: "stack" },
+  { key: "playback", label: "Playback", icon: "play", path: "/playback", group: "stack" },
+
+  // ── Admin ──
+  { key: "plugins", label: "Plugins", icon: "ext", path: "/plugins", group: "admin" },
+  { key: "logs", label: "Logs", icon: "code", path: "/system/logs", group: "admin" },
+  { key: "settings", label: "Settings", icon: "settings", path: "/settings", group: "admin" },
+  { key: "help", label: "Help & docs", icon: "doc", path: "/help", group: "admin" },
+  // Changelog stays available but tucked under Admin so the
+  // sidebar matches the design's 4-section split.
+  { key: "changelog", label: "Changelog", icon: "info", path: "/changelog", group: "admin" },
 ];
