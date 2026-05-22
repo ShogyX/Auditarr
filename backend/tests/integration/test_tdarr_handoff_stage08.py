@@ -218,10 +218,14 @@ async def test_submit_updates_existing_filejsondb_row(
     # The fields that actually drive Tdarr's transcode queue.
     assert obj["TranscodeDecisionMaker"] == "Transcode"
     assert obj["transcodeChosenPlugin"] == "Tdarr_Plugin_henk_h265"
-    # bumped + holdUntil=0 push the file to the front of the queue,
-    # matching operator expectation when they click "Optimize now".
+    # ``bumped`` pushes the file to the front of Tdarr's queue.
+    # ``holdUntil`` is only cleared when the existing row has an
+    # active operator-imposed hold — otherwise we'd silently
+    # un-pause rows the operator paused in Tdarr's UI. The fixture
+    # row has no active hold (holdUntil=0 in seed), so the obj
+    # should NOT contain a holdUntil reset.
     assert obj["bumped"] is True
-    assert obj["holdUntil"] == 0
+    assert "holdUntil" not in obj
     # Auditarr correlation metadata is preserved on the row.
     assert obj["auditarr_item_id"] == "opt-item-1"
     assert obj["auditarr_transcode_scope"] == "video_and_audio"

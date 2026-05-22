@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as _dt
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class IntegrationKind(BaseModel):
@@ -42,8 +42,40 @@ class IntegrationUpdate(BaseModel):
     secrets: dict[str, Any] | None = None
 
 
+_SENSITIVE_CONFIG_KEY_HINTS: tuple[str, ...] = (
+    "token",
+    "secret",
+    "password",
+    "api_key",
+    "apikey",
+    "auth",
+    "bearer",
+)
+
+
+def _redact_sensitive_config(config: dict[str, Any] | None) -> dict[str, Any]:
+    """Replace any config value whose key looks credential-like
+    with a sentinel ``"<redacted>"`` before serializing to API
+    consumers. v1.10 audit: operators occasionally stash secrets
+    inside ``config`` instead of the encrypted ``secrets`` envelope;
+    we mask those defensively so a non-admin authenticated reader
+    of ``GET /integrations`` can't see them."""
+    if not config:
+        return {}
+    out: dict[str, Any] = {}
+    for key, value in config.items():
+        lc = str(key).lower()
+        if any(h in lc for h in _SENSITIVE_CONFIG_KEY_HINTS):
+            out[key] = "<redacted>"
+        else:
+            out[key] = value
+    return out
+
+
 class IntegrationRead(BaseModel):
-    """Public representation — never includes secrets."""
+    """Public representation — never includes secrets. Config
+    values with credential-like keys are redacted, since some
+    operators (mistakenly) stash tokens inside ``config``."""
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -59,6 +91,13 @@ class IntegrationRead(BaseModel):
     created_at: _dt.datetime
     updated_at: _dt.datetime
     has_secrets: bool
+
+    @field_validator("config", mode="before")
+    @classmethod
+    def _redact_config(cls, v: object) -> dict[str, Any]:
+        if isinstance(v, dict):
+            return _redact_sensitive_config(v)
+        return {}
 
 
 class IntegrationHealthRead(BaseModel):

@@ -61,6 +61,12 @@ def _default_app_commit_date() -> str:
         return ""
 
 
+# Sentinel default for ``Settings.secret_key``. Production startup
+# refuses to boot if the actual config still equals this — set
+# ``AUDITARR_SECRET_KEY`` explicitly.
+_DEFAULT_DEV_SECRET_KEY = "dev-insecure-change-me"  # noqa: S105
+
+
 class Settings(BaseSettings):
     """Top-level Auditarr configuration."""
 
@@ -85,7 +91,17 @@ class Settings(BaseSettings):
     log_format: Literal["console", "json"] = "console"
 
     # ── Security ───────────────────────────────────────────────
-    secret_key: str = Field(default="dev-insecure-change-me", min_length=16)
+    # The default below is used ONLY in dev / tests. Production
+    # deploys MUST set ``AUDITARR_SECRET_KEY`` — the post-validation
+    # check :meth:`_reject_default_secret_in_production` refuses to
+    # boot with the default when ``env="production"``. This key
+    # signs every JWT AND derives the AES-GCM key for integration
+    # secrets, so an unchanged default is a full credential
+    # compromise.
+    secret_key: str = Field(
+        default=_DEFAULT_DEV_SECRET_KEY,
+        min_length=16,
+    )
     jwt_algorithm: str = "HS256"
     access_token_ttl_minutes: int = 30
     refresh_token_ttl_days: int = 14
@@ -255,6 +271,18 @@ class Settings(BaseSettings):
     auth_rate_limit_attempts: int = 10
     auth_rate_limit_window_seconds: int = 300
 
+    # IPs (or comma-separated string in env) of reverse proxies we
+    # trust to set ``X-Forwarded-For``. Default contains the loopback
+    # interface only — the bare-metal installer ships nginx on
+    # 127.0.0.1 in front of gunicorn, so this default makes the
+    # rate limiter see real client IPs out of the box. Behind any
+    # OTHER proxy (Cloudflare, AWS ALB, etc.) the operator must add
+    # the proxy IP to this list or the rate limiter will count every
+    # request against the proxy's IP.
+    trusted_proxies: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: ["127.0.0.1", "::1"]
+    )
+
     # ── WebSocket auth (Stage 14) ─────────────────────────────
     # Require a valid access JWT in the ``?token=`` query parameter on
     # WebSocket upgrades. Default True. Tests that don't care about WS
@@ -369,6 +397,35 @@ class Settings(BaseSettings):
             return [origin.strip() for origin in v.split(",") if origin.strip()]
         return v
 
+    @field_validator("trusted_proxies", mode="before")
+    @classmethod
+    def _split_trusted_proxies(cls, v: object) -> object:
+        if isinstance(v, str):
+            return [ip.strip() for ip in v.split(",") if ip.strip()]
+        return v
+
+    @field_validator("allowed_origins", mode="after")
+    @classmethod
+    def _reject_wildcard_origin_with_credentials(
+        cls, v: list[str]
+    ) -> list[str]:
+        """Reject ``*`` in ``allowed_origins``. Auditarr's CORS
+        middleware ships ``allow_credentials=True`` and the browser
+        forbids credentialed requests against a wildcard origin —
+        accepting ``*`` here would silently break the API for every
+        cross-origin client AND leak the cookie-bearing surface to
+        any caller that doesn't honor the spec. Operators who
+        genuinely want open CORS should disable credentials in
+        middleware first."""
+        for entry in v:
+            if "*" in entry:
+                raise ValueError(
+                    "AUDITARR_ALLOWED_ORIGINS cannot contain '*' — "
+                    "CORS allow_credentials=True forbids wildcard "
+                    "origins. List each origin explicitly."
+                )
+        return v
+
     # Consolidated audit follow-up: be lenient about case for the
     # Literal-typed string fields. pydantic_settings is strict about
     # Literals — a raw ``AUDITARR_LOG_LEVEL=INFO`` env var would be
@@ -403,6 +460,30 @@ class Settings(BaseSettings):
         if v is None:
             return None
         return v.expanduser().resolve()
+
+    @model_validator(mode="after")
+    def _reject_default_secret_in_production(self) -> "Settings":
+        """Refuse to boot in production with the dev-default
+        secret key.
+
+        This key signs every JWT AND derives the AES-GCM key for
+        integration secrets — leaving the placeholder in place is
+        a full credential compromise. The check fires for
+        ``env="production"``; ``staging`` is warned at startup but
+        allowed (covered by the logging-config layer); dev/test
+        keep the default to avoid forcing tests to mint a key.
+        """
+        if (
+            self.env == "production"
+            and self.secret_key == _DEFAULT_DEV_SECRET_KEY
+        ):
+            raise ValueError(
+                "AUDITARR_SECRET_KEY is unset (the dev-default value "
+                "is in use). Set a strong random value before booting "
+                "in production — this key signs JWTs and derives the "
+                "encryption key for integration secrets."
+            )
+        return self
 
     @model_validator(mode="after")
     def _derive_updater_sentinel_paths(self) -> "Settings":

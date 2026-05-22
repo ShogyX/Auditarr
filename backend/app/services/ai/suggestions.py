@@ -45,6 +45,10 @@ from app.core.logging import get_logger
 from app.models.audit_log import AuditLogEntry
 from app.models.integration import Integration
 from app.models.library import Library
+from app.models.operator_context import (
+    DEFAULT_OPERATOR_CONTEXT_ID,
+    OperatorContext,
+)
 from app.models.playback import PlaybackEvent
 from app.models.playback_device import PlaybackDevice
 from app.models.rule import Rule
@@ -55,6 +59,11 @@ from app.services.ai.providers import (
     AIProviderConfig,
     ChatMessage,
     get_ai_provider,
+)
+from app.services.proactive import (
+    ProactiveContext,
+    ProactiveSuggestion,
+    ProactiveSuggestionEngine,
 )
 from app.utils.datetime import utcnow
 
@@ -176,10 +185,28 @@ class AISuggestionService:
             )
             return result
 
+        # v1.10 — run the proactive engine first so the AI prompt
+        # sees the same client/library tally the heuristic engine
+        # consumed. Persist the snapshot back onto OperatorContext
+        # so the dashboard renders the same view without re-running
+        # the engine.
+        operator_ctx = await self._load_operator_context()
+        proactive_engine = ProactiveSuggestionEngine(
+            session=self._session, operator_context=operator_ctx
+        )
+        heuristic_suggestions, proactive_ctx = await proactive_engine.generate()
+        await self._persist_known_clients(operator_ctx, proactive_ctx)
+
         # Build the context payload + system + user messages.
-        context = await self._build_context(integration)
+        context = await self._build_context(
+            integration,
+            operator_ctx=operator_ctx,
+            proactive_ctx=proactive_ctx,
+            heuristic_suggestions=heuristic_suggestions,
+        )
+        system_prompt = _compose_system_prompt(operator_ctx)
         messages = [
-            ChatMessage(role="system", content=SYSTEM_PROMPT),
+            ChatMessage(role="system", content=system_prompt),
             ChatMessage(
                 role="user",
                 content=(
@@ -221,6 +248,11 @@ class AISuggestionService:
 
         proposals = _extract_proposals(chat.content)
         result.candidates_received = len(proposals)
+        # Track dedup_keys minted in THIS response so two proposals
+        # with colliding keys (rare but possible — the hash collapses
+        # equivalent definitions) don't both pass the repo lookup
+        # and crash on the UNIQUE-constraint commit downstream.
+        minted_keys: set[str] = set()
 
         await self._record_call_audit(
             integration.id,
@@ -294,6 +326,12 @@ class AISuggestionService:
             from app.services.repositories import RuleSuggestionRepository
 
             repo = RuleSuggestionRepository(self._session)
+            if dedup_key in minted_keys:
+                # Same response proposed two rules that hash to the
+                # same dedup_key — skip the second one rather than
+                # let the commit blow up with UNIQUE violation.
+                result.candidates_rejected += 1
+                continue
             existing = await repo.get_by_dedup_key(dedup_key)
             if existing is not None:
                 result.candidates_rejected += 1
@@ -311,6 +349,7 @@ class AISuggestionService:
                 status="pending",
             )
             self._session.add(suggestion)
+            minted_keys.add(dedup_key)
             result.suggestions_created += 1
 
         await self._session.commit()
@@ -388,8 +427,49 @@ class AISuggestionService:
             "next_reset_at": next_reset,
         }
 
+    async def _load_operator_context(self) -> OperatorContext:
+        """Fetch + lock the singleton OperatorContext row.
+
+        ``SELECT ... FOR UPDATE`` serializes against the proactive
+        auto-approval pipeline, which also writes ``known_clients``
+        on the same row. Without the lock the two callers can race
+        and the snapshot may stale. Postgres honors the lock; SQLite
+        (test-only) treats it as a no-op.
+        """
+        opctx = await self._session.scalar(
+            select(OperatorContext)
+            .where(OperatorContext.id == DEFAULT_OPERATOR_CONTEXT_ID)
+            .with_for_update()
+        )
+        if opctx is None:
+            opctx = OperatorContext(id=DEFAULT_OPERATOR_CONTEXT_ID)
+            self._session.add(opctx)
+            await self._session.flush()
+        return opctx
+
+    async def _persist_known_clients(
+        self,
+        operator_ctx: OperatorContext,
+        proactive_ctx: ProactiveContext,
+    ) -> None:
+        """Write the latest client snapshot back to
+        ``OperatorContext.known_clients`` so the dashboard reads
+        the same shape the engine just computed. The list is the
+        denormalized JSON form documented on
+        :meth:`ClientStat.to_known_clients_entry`."""
+        operator_ctx.known_clients = [
+            c.to_known_clients_entry() for c in proactive_ctx.clients
+        ]
+        operator_ctx.last_analyzed_at = utcnow()
+        await self._session.flush()
+
     async def _build_context(
-        self, integration: Integration
+        self,
+        integration: Integration,
+        *,
+        operator_ctx: OperatorContext | None = None,
+        proactive_ctx: ProactiveContext | None = None,
+        heuristic_suggestions: list[ProactiveSuggestion] | None = None,
     ) -> dict[str, Any]:
         # Active rules — name + definition. We send the
         # definition so the AI can avoid near-duplicates.
@@ -546,7 +626,7 @@ class AISuggestionService:
             "severities": ["ok", "info", "warn", "high", "error", "crit"],
         }
 
-        return {
+        payload: dict[str, Any] = {
             "active_rules": active_rules,
             "rejected_suggestions": rejected,
             "devices": device_summary,
@@ -554,6 +634,42 @@ class AISuggestionService:
             "library_summary": library_summary,
             "rule_dsl": vocabulary,
         }
+        # v1.10 — extend the LLM context with the operator-supplied
+        # server specs + the proactive engine's snapshot. Both are
+        # the same data the heuristic engine consumes; sending it
+        # to the LLM lets it produce spec-aware proposals (target
+        # codec depends on transcoder hardware, bitrate ceiling
+        # depends on uplink, etc.) that line up with heuristic
+        # output rather than fighting it.
+        if operator_ctx is not None:
+            payload["operator_specs"] = {
+                "max_upload_mbps": operator_ctx.max_upload_mbps,
+                "transcoder_hw": operator_ctx.transcoder_hw,
+                "transcoder_hw_model": operator_ctx.transcoder_hw_model,
+                "concurrent_users_avg": operator_ctx.concurrent_users_avg,
+            }
+            extra_context = (operator_ctx.ai_extra_context or "").strip()
+            if extra_context:
+                payload["operator_extra_context"] = extra_context
+        if proactive_ctx is not None:
+            payload["known_clients"] = [
+                c.to_known_clients_entry() for c in proactive_ctx.clients
+            ]
+        if heuristic_suggestions:
+            # Surface the heuristic suggestions so the LLM doesn't
+            # waste a slot re-proposing one the deterministic engine
+            # already covered. The LLM is meant to extend, not
+            # duplicate.
+            payload["heuristic_suggestions"] = [
+                {
+                    "name": s.name,
+                    "heuristic": s.heuristic,
+                    "definition": s.definition,
+                    "confidence": s.confidence,
+                }
+                for s in heuristic_suggestions
+            ]
+        return payload
 
     async def _build_provider_config(
         self, integration: Integration, provider_kind: str
@@ -756,12 +872,41 @@ def _sanitize_error(text: str) -> str:
     return out
 
 
+def _compose_system_prompt(operator_ctx: OperatorContext | None) -> str:
+    """v1.10 — splice the operator's custom system-prompt fragment
+    into the base SYSTEM_PROMPT.
+
+    The base prompt encodes the schema + safety rules the LLM
+    cannot be allowed to override. The operator's fragment is
+    appended AFTER the safety section so a malicious or sloppy
+    operator prompt cannot weaken the constraint list — the
+    LLM sees the safety rules last when an instruction conflict
+    arises. (Most providers respect the later instruction; we
+    use the canonical order to be defensive against the rest.)
+
+    Empty / NULL fragment returns the base prompt verbatim.
+    """
+    base = SYSTEM_PROMPT
+    if operator_ctx is None:
+        return base
+    extra = (operator_ctx.ai_system_prompt or "").strip()
+    if not extra:
+        return base
+    return (
+        base
+        + "\n\nOperator-supplied guidance — apply where compatible "
+        "with the constraints above; the constraints win on conflict:\n\n"
+        + extra
+    )
+
+
 __all__ = [
     "AISuggestionService",
     "AISuggestResult",
     "DEFAULT_DAILY_BUDGET",
     "SYSTEM_PROMPT",
     "_anonymize_path",
+    "_compose_system_prompt",
     "_contains_delete_action",
     "_dedup_key_for_ai",
     "_extract_proposals",

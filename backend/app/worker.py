@@ -369,6 +369,51 @@ async def analyze_playback(ctx: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+# ── v1.10: proactive engine tick ─────────────────────────────
+async def proactive_tick(ctx: dict[str, Any]) -> dict[str, Any]:
+    """Daily cron: run the proactive engine + auto-approval pipeline.
+
+    Schedule is staggered against ``analyze_playback`` (03:00 UTC)
+    so the two analyzers don't contend for the same playback_events
+    read window. The proactive engine reads ``PlaybackDevice``
+    aggregates + ``operator_context`` rather than scanning
+    ``playback_events`` directly, so the load is light — but the
+    one-hour offset keeps logs readable.
+
+    Errors are caught and surfaced through the return value rather
+    than re-raised; an arq cron that crashes can poison the worker
+    until the next restart, and the operator's review queue
+    losing one day of suggestions is less bad than the worker
+    going down."""
+    db = ctx["db"]
+    from app.services.proactive import ProactiveAutoApprovalService
+
+    async with db.session() as session:
+        svc = ProactiveAutoApprovalService(session=session)
+        try:
+            result = await svc.run_once()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("worker.proactive_tick.failed", error=str(exc))
+            return {"error": str(exc)}
+
+    log.info(
+        "worker.proactive_tick",
+        generated=result.suggestions_generated,
+        persisted=result.suggestions_persisted,
+        deployed=result.rules_auto_deployed,
+        blocked_by_cap=result.rules_blocked_by_concurrency_cap,
+    )
+    return {
+        "suggestions_generated": result.suggestions_generated,
+        "suggestions_persisted": result.suggestions_persisted,
+        "rules_auto_deployed": result.rules_auto_deployed,
+        "rules_blocked_by_concurrency_cap": (
+            result.rules_blocked_by_concurrency_cap
+        ),
+        "auto_approve_active": result.auto_approve_active,
+    }
+
+
 # ── Lifecycle ────────────────────────────────────────────────
 async def startup(ctx: dict[str, Any]) -> None:
     settings = get_settings()
@@ -407,6 +452,31 @@ async def startup(ctx: dict[str, Any]) -> None:
 
     async with db.session() as session:
         await load_and_apply_overrides(session, settings)
+
+    # v1.10 — sweep orphan ffmpeg temp partials left over from a
+    # previous worker SIGKILL. The atexit handler in
+    # ffmpeg_runner terminates active children on a clean SIGTERM,
+    # but SIGKILL bypasses that and leaves ``.auditarr.tmp.<token>.<ext>``
+    # files behind. Without this sweep a subsequent transcode that
+    # picks the same token (collision-improbable but not zero) would
+    # collide on ``os.replace``.
+    try:
+        from pathlib import Path as _Path
+
+        from sqlalchemy import select as _select
+
+        from app.models.library import Library as _Library
+        from app.optimization.ffmpeg_runner import sweep_stale_tmp_files
+
+        async with db.session() as _session:
+            _libs = (
+                await _session.execute(_select(_Library))
+            ).scalars().all()
+        sweep_stale_tmp_files(
+            [_Path(lib.root_path) for lib in _libs if lib.root_path]
+        )
+    except Exception as exc:  # noqa: BLE001
+        log.warning("worker.tmp_sweep_failed", error=str(exc))
 
     ctx["settings"] = settings
     ctx["db"] = db
@@ -747,18 +817,7 @@ async def reap_stale_scans(ctx: dict[str, Any]) -> dict[str, Any]:
         )
         stuck = list(result.scalars().all())
 
-        def _aware(ts):
-            """SQLite returns naive datetimes for DateTime(timezone=True)
-            columns even though Postgres returns aware. Coerce to UTC-aware
-            so timedelta arithmetic against ``now`` works in both.
-            """
-            import datetime as _dt_local
-
-            if ts is None:
-                return None
-            if ts.tzinfo is None:
-                return ts.replace(tzinfo=_dt_local.timezone.utc)
-            return ts
+        from app.utils.datetime import ensure_aware as _aware
 
         for run in stuck:
             # Mark the row failed. Use a distinctive error message
@@ -835,6 +894,7 @@ class WorkerSettings:
         poll_integrations,
         poll_playback,
         analyze_playback,
+        proactive_tick,
         automation_tick,
         optimization_tick,
         routed_transcode_poll_tick,
@@ -865,6 +925,17 @@ class WorkerSettings:
             # (one bounded SELECT against the indexed playback_events
             # table), so we don't bother spreading it across the hour.
             hour={3},
+            minute={0},
+            run_at_startup=False,
+        ),
+        cron(
+            proactive_tick,
+            name="proactive_tick",
+            # Daily at 04:00 UTC — one hour after analyze_playback so
+            # the two analyzers don't contend for the playback table
+            # and the operator's morning rule-review queue gets a
+            # fresh batch of proactive suggestions to review.
+            hour={4},
             minute={0},
             run_at_startup=False,
         ),

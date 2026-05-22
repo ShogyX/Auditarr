@@ -467,11 +467,17 @@ async def test_unknown_kind_returns_404(client: AsyncClient) -> None:
     assert r.status_code == 404
 
 
-# ── 8: kind-mismatch 400 ─────────────────────────────────────
+# ── 8: kind-mismatch 422 ─────────────────────────────────────
 @pytest.mark.asyncio
-async def test_webhook_kind_mismatch_returns_400(
+async def test_webhook_kind_mismatch_returns_422(
     client: AsyncClient,
 ) -> None:
+    """v1.10: kind mismatch is a validation error and returns 422
+    via Auditarr's domain ``ValidationError`` envelope (previously
+    raised as a bare HTTPException 400, which produced the wrong
+    error ``code`` field shape vs every other endpoint). The
+    error body still has ``code: "validation_error"`` so a single
+    client error handler covers it."""
     headers = await _admin(client)
     sonarr_id = await _create_integration(
         client, headers, kind="sonarr", name="sonarr 1"
@@ -490,7 +496,9 @@ async def test_webhook_kind_mismatch_returns_400(
         f"/api/v1/webhooks/radarr/{sonarr_id}",
         json={"eventType": "Download"},
     )
-    assert r.status_code == 400
+    assert r.status_code == 422
+    body = r.json()
+    assert body.get("code") == "validation_error"
 
 
 # ── 9: Test / unknown event types → 200 ignored ──────────────

@@ -486,10 +486,17 @@ async def test_submit_on_pms_1_40_plus_uses_play_queue_generator(
     target tag id is resolved from /library/tags?type=42, and
     the submit URL never falls back to ``/library/optimize``
     (which is the DB vacuum)."""
-    uri = (
-        "library://aaa/item/"
-        "%2Flibrary%2Fmetadata%2F12345"
-    )
+    # v1.10 — the URI is built RAW now and urlencode at the
+    # send site does the single-pass encoding. Prior code double-
+    # encoded ``%`` -> ``%25``. The mock generator-list endpoint
+    # returns the raw form here so the URI-equality fallback in
+    # the correlator can match. (The primary match is by the
+    # correlation token embedded in Item[title], but that token
+    # is generated at submit time inside the provider; the mock
+    # falls through to the URI-equality path which is the same
+    # behavior real PMS exhibits on builds that don't echo
+    # titles into the generator listing.)
+    uri = "library://aaa/item//library/metadata/12345"
     # Handler ordering matters: the mock walks the list and
     # returns the first ``pat in path`` substring match. The
     # generators / items endpoints both have ``/playlists`` in

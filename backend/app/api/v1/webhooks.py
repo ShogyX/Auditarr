@@ -32,9 +32,15 @@ import json
 import socket
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request, status
+from fastapi import APIRouter, Request
 
 from app.api.dependencies import EventBusDep, RegistryDep, SessionDep
+from app.core.exceptions import (
+    AuthenticationError,
+    AuthorizationError,
+    NotFoundError,
+    ValidationError,
+)
 from app.core.logging import get_logger
 from app.services.repositories import IntegrationRepository
 from app.services.webhook_dispatcher import dispatch
@@ -66,28 +72,32 @@ async def receive_webhook(
     bus: EventBusDep,
 ) -> dict[str, Any]:
     if kind not in _SUPPORTED_KINDS:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Unsupported webhook kind {kind!r}",
+        raise NotFoundError(
+            f"Unsupported webhook kind {kind!r}",
+            details={"kind": kind},
         )
 
     integration = await IntegrationRepository(session).get(integration_id)
     if integration is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Integration not found",
+        raise NotFoundError(
+            "Integration not found",
+            details={"integration_id": integration_id},
         )
 
     if integration.kind != kind:
         # The URL says "this is a sonarr webhook" but the integration
         # is a Radarr. Refuse — payload extractors are per-kind and
         # would misparse.
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=(
+        raise ValidationError(
+            (
                 f"Integration {integration_id!r} is of kind "
                 f"{integration.kind!r}, not {kind!r}"
             ),
+            details={
+                "integration_id": integration_id,
+                "expected_kind": integration.kind,
+                "request_kind": kind,
+            },
         )
 
     # Stage 11 (plan §540-546 + addendum B.8) — per-Integration
@@ -115,21 +125,20 @@ async def receive_webhook(
                 kind=kind,
                 client_host=client_host,
             )
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=(
-                    "Source not in this integration's whitelist."
-                ),
+            raise AuthorizationError(
+                "Source not in this integration's whitelist.",
+                details={
+                    "integration_id": integration_id,
+                    "client_host": client_host,
+                },
             )
 
     if not integration.webhook_secret_ciphertext:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=(
-                "No webhook secret configured for this integration. "
-                "Generate one via "
-                "POST /integrations/{id}/webhook-secret first."
-            ),
+        raise AuthenticationError(
+            "No webhook secret configured for this integration. "
+            "Generate one via "
+            "POST /integrations/{id}/webhook-secret first.",
+            details={"integration_id": integration_id},
         )
 
     raw_body = await request.body()
@@ -140,9 +149,9 @@ async def receive_webhook(
             integration_id=integration_id,
             kind=kind,
         )
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or missing signature",
+        raise AuthenticationError(
+            "Invalid or missing signature",
+            details={"integration_id": integration_id},
         )
 
     try:

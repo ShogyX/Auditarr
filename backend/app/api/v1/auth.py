@@ -75,9 +75,15 @@ async def refresh(
 )
 async def logout(
     body: RefreshRequest | None,
+    request: Request,
     auth: AuthServiceDep,
     ctx: AuthContextDep,
 ) -> Response:
+    # v1.10 — rate-limit revocation attempts. Without this, anyone
+    # who has captured a refresh token can brute-force revoke other
+    # users' sessions by enumerating refresh tokens (they're
+    # opaque-ish but the same IP can grind without throttle).
+    await get_rate_limiter().check(request, "logout")
     refresh_token = body.refresh_token if body else None
     await auth.logout(refresh_token, ctx=ctx)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -90,9 +96,11 @@ async def logout(
 )
 async def logout_all(
     user: CurrentUser,
+    request: Request,
     auth: AuthServiceDep,
     ctx: AuthContextDep,
 ) -> Response:
+    await get_rate_limiter().check(request, "logout_all")
     await auth.logout_all(user, ctx=ctx)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 

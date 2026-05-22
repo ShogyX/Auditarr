@@ -95,11 +95,19 @@ class Database:
 
     @asynccontextmanager
     async def session(self) -> AsyncIterator[AsyncSession]:
-        """Context-managed session with automatic rollback on error."""
+        """Context-managed session with automatic rollback on error.
+
+        Catches ``Exception`` (not only ``SQLAlchemyError``) so a
+        domain-level error raised by a service mid-transaction
+        (``ValidationError``, ``ConfigurationError``, etc.) still
+        triggers a rollback. Without this the next caller of this
+        session sees an aborted Postgres transaction and crashes
+        with ``InterfaceError: current transaction is aborted``.
+        """
         async with self.sessionmaker() as sess:
             try:
                 yield sess
-            except SQLAlchemyError:
+            except Exception:
                 await sess.rollback()
                 raise
 

@@ -13,6 +13,7 @@ from app.models.library import Library
 from app.models.media import MediaFile
 from app.models.notification_channel import NotificationChannel
 from app.models.notification_delivery import NotificationDelivery
+from app.models.operator_context import OperatorContext
 from app.models.optimization import OptimizationItem
 from app.models.optimization_profile import OptimizationProfile
 from app.models.password_reset import PasswordResetToken
@@ -50,6 +51,7 @@ __all__ = [
     "MediaTag",
     "NotificationChannel",
     "NotificationDelivery",
+    "OperatorContext",
     "OptimizationItem",
     "OptimizationProfile",
     "PasswordResetToken",

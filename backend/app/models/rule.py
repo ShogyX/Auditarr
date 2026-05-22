@@ -55,6 +55,17 @@ class Rule(Base, TimestampMixin):
         Boolean, default=False, nullable=False, index=True
     )
 
+    # v1.10: where this rule came from. ``manual`` = operator-authored;
+    # ``builtin`` = seeded from app.rules.builtin (also has is_builtin=True);
+    # ``proactive_auto`` = auto-deployed by the proactive engine's auto-
+    # approval pipeline (gated by OperatorContext.auto_approve_*).
+    # ``proactive_manual`` = operator manually deployed a proactive
+    # suggestion via POST /suggestions/{id}/deploy. Indexed because
+    # both the auto-approval cap check and the dashboard filter on it.
+    origin: Mapped[str] = mapped_column(
+        String(32), default="manual", nullable=False, index=True
+    )
+
     last_evaluated_at: Mapped[_dt.datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )

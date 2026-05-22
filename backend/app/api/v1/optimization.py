@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Query, status
 from pydantic import ValidationError as PydanticValidationError
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from app.api.auth_deps import AdminUser, CurrentUser
 from app.api.dependencies import EventBusDep, RegistryDep, SessionDep
@@ -320,10 +320,6 @@ async def bulk_enqueue(
         # upsert_queued returns the row but doesn't tell us whether
         # it added or refreshed — for the per-bucket count we need
         # the pre-state. A bare select keeps it simple.
-        from sqlalchemy import select
-
-        from app.models.optimization import OptimizationItem
-
         result = await session.execute(
             select(OptimizationItem).where(
                 OptimizationItem.media_file_id == mid,

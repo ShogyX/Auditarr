@@ -183,6 +183,12 @@ class Scheduler:
             run.result = result if isinstance(result, dict) else {"value": result}
         except Exception as exc:  # noqa: BLE001
             log.exception("job.runner_failed", job_kind=kind, run_id=run.id)
+            # The runner may have left the session in an aborted
+            # state (Postgres asyncpg raises "current transaction
+            # is aborted" on any subsequent execute() until we
+            # rollback). Roll back here so the JobRun mutation
+            # below can land in a fresh transaction.
+            await self._session.rollback()
             run.status = "failed"
             run.error = str(exc)[:2000]
         finally:
@@ -190,6 +196,10 @@ class Scheduler:
             run.duration_ms = int(
                 (run.finished_at - run.started_at).total_seconds() * 1000
             )
+            # Re-add ``run`` after the rollback path above re-bound
+            # it to the session in detached state; safe no-op on
+            # the happy path because ``run`` is already attached.
+            self._session.add(run)
             await self._session.commit()
 
         if self._bus is not None:

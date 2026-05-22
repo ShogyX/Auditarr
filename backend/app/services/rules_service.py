@@ -476,11 +476,18 @@ class RulesService:
         window_end = window_start + timedelta(seconds=window_seconds)
 
         # Look up the existing row (if any) for this (rule, window).
+        # ``with_for_update`` serializes concurrent throttle checks
+        # for the same window across processes — without this, two
+        # API workers both reading ``count == max_per_window - 1``
+        # would each take the "deliver, then transition to max"
+        # branch and BOTH write an audit row + send a notification.
         existing_q = await self._session.execute(
-            select(RuleNotificationWindow).where(
+            select(RuleNotificationWindow)
+            .where(
                 RuleNotificationWindow.rule_id == rule_id,
                 RuleNotificationWindow.window_start == window_start,
             )
+            .with_for_update()
         )
         row = existing_q.scalar_one_or_none()
         if row is None:

@@ -953,7 +953,8 @@ class PlexProvider(IntegrationProvider):
         poller can find the generator without re-discovering the
         BPL each tick.
         """
-        from urllib.parse import quote_plus, urlencode
+        import uuid
+        from urllib.parse import quote, urlencode
 
         # 1. Resolve the section UUID for the source item.
         try:
@@ -1022,7 +1023,25 @@ class PlexProvider(IntegrationProvider):
                     f"{exc!s}"
                 ),
             )
-        bpl = bpl_md[0] if bpl_md else None
+        # v1.10: filter by explicit playlistType. The ``type=42``
+        # query is loose — on managed-user installs (Plex Home) PMS
+        # may surface multiple background-processing-like playlists.
+        # Picking the wrong BPL submits the generator against a
+        # playlist whose worker doesn't process it. If multiple
+        # match we prefer the one with the most items (most active).
+        bpls = [
+            entry
+            for entry in bpl_md
+            if str(entry.get("playlistType", "")).lower()
+            == "backgroundprocessing"
+        ]
+        if not bpls:
+            bpls = bpl_md  # fall back to the unfiltered list
+        bpls.sort(
+            key=lambda e: int(e.get("leafCount") or e.get("size") or 0),
+            reverse=True,
+        )
+        bpl = bpls[0] if bpls else None
         if not bpl or not bpl.get("key"):
             return JobSubmitResult(
                 status="error",
@@ -1077,18 +1096,26 @@ class PlexProvider(IntegrationProvider):
             )
 
         # 4. Build the library:// URI Plex's parser expects.
-        uri = (
-            f"library://{section_uuid}/item/"
-            f"{quote_plus(f'/library/metadata/{rating_key}')}"
-        )
+        # Use the RAW inner path; ``urlencode`` below will encode
+        # the whole value once. The previous form pre-encoded the
+        # inner path with ``quote_plus`` AND let urlencode encode
+        # the result, which double-encoded ``%`` to ``%25`` and
+        # PMS rejected the URI.
+        uri = f"library://{section_uuid}/item//library/metadata/{rating_key}"
 
-        # 5. Build the ``Item[...]`` deep-object query string.
+        # 5. Build the ``Item[...]`` deep-object query string. Embed
+        # a per-submit UUID in ``Item[title]`` so the generator-id
+        # lookup below can correlate THIS submission's generator
+        # even when two submits race for the same rating_key (both
+        # would otherwise produce generators with identical ``uri``
+        # and we'd pick the wrong one).
+        correlation_token = uuid.uuid4().hex[:12]
+        base_title = (
+            job_spec.metadata.get("title") or f"Auditarr · {rating_key}"
+        )
         params: dict[str, str] = {
             "Item[type]": "42",
-            "Item[title]": (
-                job_spec.metadata.get("title")
-                or f"Auditarr · {rating_key}"
-            ),
+            "Item[title]": f"{base_title} :{correlation_token}",
             "Item[target]": "",
             "Item[targetTagID]": str(resolved_tag_id),
             "Item[locationID]": "-1",
@@ -1097,7 +1124,11 @@ class PlexProvider(IntegrationProvider):
             "Item[Policy][value]": "0",
             "Item[Policy][unwatched]": "0",
         }
-        qs = urlencode(params, safe="[]")
+        # ``quote_via=quote`` preserves ``%`` in pre-encoded values
+        # (we no longer have any), and reduces over-aggressive
+        # encoding of legitimate URI chars. ``safe="[]"`` keeps
+        # the deep-object bracket syntax PMS expects.
+        qs = urlencode(params, safe="[]", quote_via=quote)
 
         try:
             resp = await client.put(
@@ -1144,8 +1175,19 @@ class PlexProvider(IntegrationProvider):
                     error=str(exc),
                 )
             gens = []
-        matching = [g for g in gens if g.get("uri") == uri]
-        gen_id = matching[-1].get("id") if matching else None
+        # Correlate by the per-submit UUID we embedded in the title.
+        # Falls back to URI equality if no generator carries our
+        # token (e.g. older PMS builds that don't echo titles into
+        # generator listings).
+        matching_by_token = [
+            g for g in gens
+            if correlation_token in str(g.get("title", ""))
+        ]
+        if matching_by_token:
+            gen_id = matching_by_token[-1].get("id")
+        else:
+            matching_by_uri = [g for g in gens if g.get("uri") == uri]
+            gen_id = matching_by_uri[-1].get("id") if matching_by_uri else None
         if gen_id is None:
             # The submit returned 200 but we can't find a matching
             # generator. Treat as accepted-but-unverified; the
