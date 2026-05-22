@@ -170,11 +170,18 @@ class OperatorContext(Base, TimestampMixin):
 
     # ── AI customization ──────────────────────────────────────
     # Operator-authored system prompt the AI suggestion service
-    # prepends to its model call. Default is None — the service
-    # uses its built-in system prompt. When set, this REPLACES
-    # the built-in (not appends to) so operators have full
-    # control over the model's persona. The structured library
-    # snapshot is still appended as the user message.
+    # APPENDS to the built-in safety prompt. The built-in prompt
+    # is kept so the model still sees the schema + safety
+    # constraints regardless of what the operator writes; the
+    # operator-supplied fragment is appended at the end as
+    # "operator-supplied guidance — apply where compatible with
+    # the constraints above". This is defense-in-depth rather
+    # than a hard guarantee — LLMs don't deterministically obey
+    # instruction order; treat operator-set prompts as somewhere
+    # between trusted-author and untrusted-input.
+    #
+    # Length is capped (API layer) so an operator can't paste
+    # megabytes of prompt into every AI call.
     ai_system_prompt: Mapped[str | None] = mapped_column(
         Text, nullable=True
     )

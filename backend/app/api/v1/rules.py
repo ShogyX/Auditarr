@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, status
+from fastapi import APIRouter, Request, status
 from pydantic import BaseModel, ValidationError as PydanticValidationError
+from sqlalchemy import select
 
 from app.api.auth_deps import AdminUser, CurrentUser
 from app.api.dependencies import EventBusDep, RegistryDep, SessionDep
@@ -489,6 +490,17 @@ async def deploy_suggestion(
     if await rules.get_by_name(rule_name):
         rule_name = f"{rule_name} ({_dt_now_short()})"
 
+    # v1.10 — tag rules deployed from proactive suggestions as
+    # ``proactive_manual`` so the auto-approval cap counter (which
+    # only counts ``proactive_auto``) doesn't include them, AND so
+    # dashboards can distinguish operator-vetted proactive rules
+    # from arbitrary manual rules. Heuristics produced by the
+    # proactive engine all start with ``proactive_``.
+    if suggestion.heuristic.startswith("proactive_"):
+        rule_origin = "proactive_manual"
+    else:
+        rule_origin = "manual"
+
     rule = Rule(
         name=rule_name,
         description=body.description
@@ -496,6 +508,7 @@ async def deploy_suggestion(
         enabled=body.enabled if body.enabled is not None else True,
         priority=body.priority if body.priority is not None else 100,
         definition=final_definition,
+        origin=rule_origin,
     )
     await rules.add(rule)
 
@@ -623,6 +636,252 @@ async def create_rule(
     )
     await repo.add(rule)
     return RuleRead.model_validate(rule)
+
+
+# ── v1.10 — proactive engine + operator context ─────────────
+# These routes are registered BEFORE ``/{rule_id}`` so the
+# literal ``/operator-context`` path isn't shadowed by the
+# path-param route (FastAPI matches routes in registration
+# order; ``/{rule_id}`` would otherwise treat
+# ``operator-context`` as a rule_id).
+
+
+class OperatorContextRead(BaseModel):
+    """Read-side shape of the singleton operator context."""
+
+    max_upload_mbps: int | None = None
+    transcoder_hw: str | None = None
+    transcoder_hw_model: str | None = None
+    concurrent_users_avg: int | None = None
+    auto_approve_suggestions: bool = False
+    auto_approve_routing_target: str = "in_process"
+    auto_approve_max_concurrent_items: int = 2
+    ai_system_prompt: str | None = None
+    ai_extra_context: str | None = None
+    known_clients: list[dict] = []
+    last_analyzed_at: str | None = None
+
+
+# Maximum length for operator-supplied AI prompt text. Hard
+# cap because the prompt is sent on every AI call and pasted
+# megabytes would blow the model's context + the cost budget.
+_AI_PROMPT_MAX_LENGTH = 8192
+
+# Columns that are NOT NULL on the OperatorContext table — a
+# payload that sends ``null`` for any of these is rejected
+# (clearing them via PATCH would crash the commit). Nullable
+# columns can be cleared with an explicit ``null``.
+_NOT_NULL_PATCH_FIELDS = frozenset(
+    {
+        "auto_approve_suggestions",
+        "auto_approve_routing_target",
+        "auto_approve_max_concurrent_items",
+    }
+)
+
+_VALID_ROUTING_TARGETS = frozenset(
+    {"in_process", "plex", "tdarr", "jellyfin"}
+)
+
+
+class OperatorContextPatch(BaseModel):
+    """Patch shape — every field optional; unset fields preserve
+    the current value. ``known_clients`` is auto-derived from the
+    proactive engine and intentionally not patchable.
+
+    ``null`` is honored only on truly-nullable fields. Sending
+    ``{"auto_approve_suggestions": null}`` (or any other field in
+    :data:`_NOT_NULL_PATCH_FIELDS`) is rejected with 422 — the
+    underlying column is NOT NULL and the commit would otherwise
+    crash with IntegrityError.
+    """
+
+    max_upload_mbps: int | None = None
+    transcoder_hw: str | None = None
+    transcoder_hw_model: str | None = None
+    concurrent_users_avg: int | None = None
+    auto_approve_suggestions: bool | None = None
+    auto_approve_routing_target: str | None = None
+    auto_approve_max_concurrent_items: int | None = None
+    ai_system_prompt: str | None = None
+    ai_extra_context: str | None = None
+
+
+def _opctx_to_read(opctx) -> OperatorContextRead:
+    return OperatorContextRead(
+        max_upload_mbps=opctx.max_upload_mbps,
+        transcoder_hw=opctx.transcoder_hw,
+        transcoder_hw_model=opctx.transcoder_hw_model,
+        concurrent_users_avg=opctx.concurrent_users_avg,
+        auto_approve_suggestions=opctx.auto_approve_suggestions,
+        auto_approve_routing_target=opctx.auto_approve_routing_target,
+        auto_approve_max_concurrent_items=(
+            opctx.auto_approve_max_concurrent_items
+        ),
+        ai_system_prompt=opctx.ai_system_prompt,
+        ai_extra_context=opctx.ai_extra_context,
+        known_clients=list(opctx.known_clients or []),
+        last_analyzed_at=(
+            opctx.last_analyzed_at.isoformat()
+            if opctx.last_analyzed_at
+            else None
+        ),
+    )
+
+
+async def _get_or_create_operator_context(session):
+    """Fetch the singleton row, race-safely creating it if the
+    seed migration didn't run (test schemas). Uses INSERT ... ON
+    CONFLICT semantics by catching the IntegrityError from a
+    concurrent first-request inserter rather than relying on
+    SELECT-then-INSERT (which races)."""
+    from sqlalchemy.exc import IntegrityError
+
+    from app.models.operator_context import (
+        DEFAULT_OPERATOR_CONTEXT_ID,
+        OperatorContext,
+    )
+
+    opctx = await session.scalar(
+        select(OperatorContext).where(
+            OperatorContext.id == DEFAULT_OPERATOR_CONTEXT_ID
+        )
+    )
+    if opctx is not None:
+        return opctx
+    opctx = OperatorContext(id=DEFAULT_OPERATOR_CONTEXT_ID)
+    session.add(opctx)
+    try:
+        await session.flush()
+    except IntegrityError:
+        await session.rollback()
+        opctx = await session.scalar(
+            select(OperatorContext).where(
+                OperatorContext.id == DEFAULT_OPERATOR_CONTEXT_ID
+            )
+        )
+    return opctx
+
+
+@router.get(
+    "/operator-context",
+    response_model=OperatorContextRead,
+    summary="Read the operator-supplied server context",
+)
+async def get_operator_context(
+    _user: CurrentUser,
+    session: SessionDep,
+) -> OperatorContextRead:
+    """v1.10 — return the singleton operator context. The row is
+    seeded by migration 0033 on a real install; we still lazy-
+    create it here for in-memory test schemas that never ran the
+    migration."""
+    opctx = await _get_or_create_operator_context(session)
+    return _opctx_to_read(opctx)
+
+
+@router.patch(
+    "/operator-context",
+    response_model=OperatorContextRead,
+    summary="Update operator-supplied server specs / AI prompt / auto-approval",
+)
+async def patch_operator_context(
+    body: OperatorContextPatch,
+    _admin: AdminUser,
+    session: SessionDep,
+) -> OperatorContextRead:
+    """v1.10 — admin-only operator context updates.
+
+    Rejects payloads that attempt to null-out NOT NULL columns
+    (``auto_approve_*``) and validates ``auto_approve_routing_target``
+    against the known set. AI prompt fields are length-capped
+    (sent on every AI call — unbounded prompts would blow the
+    model context + cost budget).
+    """
+    updates = body.model_dump(exclude_unset=True)
+
+    for field_name in _NOT_NULL_PATCH_FIELDS:
+        if field_name in updates and updates[field_name] is None:
+            raise ValidationError(
+                f"{field_name} cannot be cleared (column is NOT NULL)",
+                details={"field": field_name},
+            )
+
+    if (
+        "auto_approve_routing_target" in updates
+        and updates["auto_approve_routing_target"]
+        not in _VALID_ROUTING_TARGETS
+    ):
+        raise ValidationError(
+            "Unsupported auto-approval routing target",
+            details={
+                "value": updates["auto_approve_routing_target"],
+                "allowed": sorted(_VALID_ROUTING_TARGETS),
+            },
+        )
+    if (
+        "auto_approve_max_concurrent_items" in updates
+        and updates["auto_approve_max_concurrent_items"] < 1
+    ):
+        raise ValidationError(
+            "auto_approve_max_concurrent_items must be >= 1",
+            details={
+                "value": updates["auto_approve_max_concurrent_items"],
+            },
+        )
+    for prompt_field in ("ai_system_prompt", "ai_extra_context"):
+        val = updates.get(prompt_field)
+        if val is not None and len(val) > _AI_PROMPT_MAX_LENGTH:
+            raise ValidationError(
+                f"{prompt_field} exceeds {_AI_PROMPT_MAX_LENGTH} characters",
+                details={
+                    "field": prompt_field,
+                    "length": len(val),
+                    "max": _AI_PROMPT_MAX_LENGTH,
+                },
+            )
+
+    opctx = await _get_or_create_operator_context(session)
+    for field_name, value in updates.items():
+        setattr(opctx, field_name, value)
+    await session.commit()
+    await session.refresh(opctx)
+    return _opctx_to_read(opctx)
+
+
+@router.post(
+    "/suggestions/proactive-run",
+    summary="Run the proactive engine + auto-deploy eligible suggestions",
+)
+async def run_proactive_pipeline(
+    _admin: AdminUser,
+    session: SessionDep,
+) -> dict[str, object]:
+    """v1.10 — admin-only on-demand trigger for the proactive
+    suggestion engine + auto-approval pipeline."""
+    from app.services.proactive import ProactiveAutoApprovalService
+
+    svc = ProactiveAutoApprovalService(session=session)
+    result = await svc.run_once()
+    return {
+        "suggestions_generated": result.suggestions_generated,
+        "suggestions_persisted": result.suggestions_persisted,
+        "suggestions_skipped_existing": (
+            result.suggestions_skipped_existing
+        ),
+        "suggestions_skipped_dismissal": (
+            result.suggestions_skipped_dismissal
+        ),
+        "rules_auto_deployed": result.rules_auto_deployed,
+        "rules_blocked_by_concurrency_cap": (
+            result.rules_blocked_by_concurrency_cap
+        ),
+        "rules_blocked_by_per_run_cap": (
+            result.rules_blocked_by_per_run_cap
+        ),
+        "auto_approve_active": result.auto_approve_active,
+        "deployed_rule_names": result.deployed_rule_names,
+    }
 
 
 @router.get("/{rule_id}", response_model=RuleRead, summary="Get a rule")
@@ -1211,6 +1470,7 @@ class AIGenerateRequest(BaseModel):
     summary="Ask the configured AI provider to propose new rules",
 )
 async def ai_generate_suggestions(
+    request: Request,
     _admin: AdminUser,
     session: SessionDep,
     body: AIGenerateRequest | None = None,
@@ -1240,8 +1500,16 @@ async def ai_generate_suggestions(
     Provider-runtime errors still surface as 200 with ``error``
     set: the request reached our service correctly; only the
     downstream AI hand-off failed.
+
+    Rate-limited (admin-only, but a compromised admin token or a
+    runaway script would otherwise burn the AI provider budget in
+    seconds — the limit is the same per-IP counter used by the
+    auth endpoints).
     """
+    from app.security.rate_limit import get_rate_limiter
     from app.services.ai.suggestions import AISuggestionService
+
+    await get_rate_limiter().check(request, "ai_generate")
 
     service = AISuggestionService(session=session)
     result = await service.generate(
@@ -1276,204 +1544,7 @@ async def ai_generate_suggestions(
     }
 
 
-# ── v1.10 — proactive engine + operator context ─────────────
-
-
-class OperatorContextRead(BaseModel):
-    """Read-side shape of the singleton operator context."""
-
-    max_upload_mbps: int | None = None
-    transcoder_hw: str | None = None
-    transcoder_hw_model: str | None = None
-    concurrent_users_avg: int | None = None
-    auto_approve_suggestions: bool = False
-    auto_approve_routing_target: str = "in_process"
-    auto_approve_max_concurrent_items: int = 2
-    ai_system_prompt: str | None = None
-    ai_extra_context: str | None = None
-    known_clients: list[dict] = []
-    last_analyzed_at: str | None = None
-
-
-class OperatorContextPatch(BaseModel):
-    """Patch shape — every field optional; unset fields preserve
-    the current value. ``known_clients`` is auto-derived from the
-    proactive engine and intentionally not patchable here."""
-
-    max_upload_mbps: int | None = None
-    transcoder_hw: str | None = None
-    transcoder_hw_model: str | None = None
-    concurrent_users_avg: int | None = None
-    auto_approve_suggestions: bool | None = None
-    auto_approve_routing_target: str | None = None
-    auto_approve_max_concurrent_items: int | None = None
-    ai_system_prompt: str | None = None
-    ai_extra_context: str | None = None
-
-
-@router.get(
-    "/operator-context",
-    response_model=OperatorContextRead,
-    summary="Read the operator-supplied server context",
-)
-async def get_operator_context(
-    _user: CurrentUser,
-    session: SessionDep,
-) -> OperatorContextRead:
-    """v1.10 — return the singleton operator context.
-
-    Auto-creates the row if the seed migration hasn't run yet
-    (defensive — the 0033 migration seeds it, but in-memory test
-    schemas don't run migrations)."""
-    from sqlalchemy import select as _select
-
-    from app.models.operator_context import (
-        DEFAULT_OPERATOR_CONTEXT_ID,
-        OperatorContext,
-    )
-
-    opctx = await session.scalar(
-        _select(OperatorContext).where(
-            OperatorContext.id == DEFAULT_OPERATOR_CONTEXT_ID
-        )
-    )
-    if opctx is None:
-        opctx = OperatorContext(id=DEFAULT_OPERATOR_CONTEXT_ID)
-        session.add(opctx)
-        await session.commit()
-        await session.refresh(opctx)
-    return OperatorContextRead(
-        max_upload_mbps=opctx.max_upload_mbps,
-        transcoder_hw=opctx.transcoder_hw,
-        transcoder_hw_model=opctx.transcoder_hw_model,
-        concurrent_users_avg=opctx.concurrent_users_avg,
-        auto_approve_suggestions=opctx.auto_approve_suggestions,
-        auto_approve_routing_target=opctx.auto_approve_routing_target,
-        auto_approve_max_concurrent_items=(
-            opctx.auto_approve_max_concurrent_items
-        ),
-        ai_system_prompt=opctx.ai_system_prompt,
-        ai_extra_context=opctx.ai_extra_context,
-        known_clients=list(opctx.known_clients or []),
-        last_analyzed_at=(
-            opctx.last_analyzed_at.isoformat()
-            if opctx.last_analyzed_at
-            else None
-        ),
-    )
-
-
-@router.patch(
-    "/operator-context",
-    response_model=OperatorContextRead,
-    summary="Update operator-supplied server specs / AI prompt / auto-approval",
-)
-async def patch_operator_context(
-    body: OperatorContextPatch,
-    _admin: AdminUser,
-    session: SessionDep,
-) -> OperatorContextRead:
-    """v1.10 — admin-only operator context updates.
-
-    Validates the auto-approval routing target against the known
-    set (``in_process``, ``plex``, ``tdarr``) — anything else is
-    rejected so the engine never queues against a hand-off it
-    can't deliver to.
-    """
-    from sqlalchemy import select as _select
-
-    from app.models.operator_context import (
-        DEFAULT_OPERATOR_CONTEXT_ID,
-        OperatorContext,
-    )
-
-    valid_routing = {"in_process", "plex", "tdarr"}
-    if (
-        body.auto_approve_routing_target is not None
-        and body.auto_approve_routing_target not in valid_routing
-    ):
-        raise ValidationError(
-            "Unsupported auto-approval routing target",
-            details={
-                "value": body.auto_approve_routing_target,
-                "allowed": sorted(valid_routing),
-            },
-        )
-    if (
-        body.auto_approve_max_concurrent_items is not None
-        and body.auto_approve_max_concurrent_items < 1
-    ):
-        raise ValidationError(
-            "auto_approve_max_concurrent_items must be >= 1",
-            details={"value": body.auto_approve_max_concurrent_items},
-        )
-
-    opctx = await session.scalar(
-        _select(OperatorContext).where(
-            OperatorContext.id == DEFAULT_OPERATOR_CONTEXT_ID
-        )
-    )
-    if opctx is None:
-        opctx = OperatorContext(id=DEFAULT_OPERATOR_CONTEXT_ID)
-        session.add(opctx)
-
-    for field, value in body.model_dump(exclude_unset=True).items():
-        setattr(opctx, field, value)
-    await session.commit()
-    await session.refresh(opctx)
-    return OperatorContextRead(
-        max_upload_mbps=opctx.max_upload_mbps,
-        transcoder_hw=opctx.transcoder_hw,
-        transcoder_hw_model=opctx.transcoder_hw_model,
-        concurrent_users_avg=opctx.concurrent_users_avg,
-        auto_approve_suggestions=opctx.auto_approve_suggestions,
-        auto_approve_routing_target=opctx.auto_approve_routing_target,
-        auto_approve_max_concurrent_items=(
-            opctx.auto_approve_max_concurrent_items
-        ),
-        ai_system_prompt=opctx.ai_system_prompt,
-        ai_extra_context=opctx.ai_extra_context,
-        known_clients=list(opctx.known_clients or []),
-        last_analyzed_at=(
-            opctx.last_analyzed_at.isoformat()
-            if opctx.last_analyzed_at
-            else None
-        ),
-    )
-
-
-@router.post(
-    "/suggestions/proactive-run",
-    summary="Run the proactive engine and (optionally) auto-deploy eligible suggestions",
-)
-async def run_proactive_pipeline(
-    _admin: AdminUser,
-    session: SessionDep,
-) -> dict[str, object]:
-    """v1.10 — admin-only on-demand trigger for the proactive
-    suggestion engine + auto-approval pipeline.
-
-    The scheduled worker calls the same service, so the only thing
-    this endpoint adds is "run it now". The response mirrors the
-    result dataclass surfaced by
-    :class:`~app.services.proactive.ProactiveAutoApprovalService`."""
-    from app.services.proactive import ProactiveAutoApprovalService
-
-    svc = ProactiveAutoApprovalService(session=session)
-    result = await svc.run_once()
-    return {
-        "suggestions_generated": result.suggestions_generated,
-        "suggestions_persisted": result.suggestions_persisted,
-        "suggestions_skipped_existing": (
-            result.suggestions_skipped_existing
-        ),
-        "suggestions_skipped_dismissal": (
-            result.suggestions_skipped_dismissal
-        ),
-        "rules_auto_deployed": result.rules_auto_deployed,
-        "rules_blocked_by_concurrency_cap": (
-            result.rules_blocked_by_concurrency_cap
-        ),
-        "auto_approve_active": result.auto_approve_active,
-        "deployed_rule_names": result.deployed_rule_names,
-    }
+# NOTE: the v1.10 operator-context + proactive-run routes used
+# to live here but were moved ABOVE the ``/{rule_id}`` path-param
+# routes (around line 628) so the literal ``/operator-context``
+# path isn't shadowed.

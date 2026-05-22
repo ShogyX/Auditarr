@@ -528,16 +528,19 @@ def _print_otp_banner(*, username: str, otp: str, ttl_minutes: int) -> None:
     banner = "\n".join(lines)
 
     # WARNING-level structured log so the operator's log
-    # aggregator catches it.
+    # aggregator catches the event — but WITHOUT the OTP itself
+    # in the log payload. The OTP is meant to reach the operator
+    # via the terminal print() below; structured logs are
+    # readable through ``/system/logs`` and persisted to
+    # ``/var/log/auditarr/auditarr.log``, where an OTP would
+    # become a captured credential.
     log.warning(
         "auth.password_reset_terminal_otp",
         username=username,
         ttl_minutes=ttl_minutes,
         otp_length=len(otp),
-        banner=banner,
     )
 
-    # And direct stdout so the OTP always reaches the
-    # operator's terminal even if log routing redirects
-    # WARNING elsewhere.
+    # Direct stdout — the OTP always reaches the operator's
+    # terminal even if log routing redirects WARNING elsewhere.
     print("\n" + banner + "\n", flush=True)

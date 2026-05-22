@@ -363,8 +363,12 @@ async def test_run_one_no_swap_when_replace_input_false(
     assert report.status == "completed"
 
     # The original is untouched; the temp output lives next to it.
+    # The tmp name carries a per-run uuid token between the
+    # ``.auditarr.tmp.`` prefix and the container extension to
+    # avoid collisions when two profiles enqueue against the same
+    # file. Just check the prefix + extension here.
     assert input_path.exists()
     await session.refresh(item)
-    assert item.item_metadata.get("output_path", "").endswith(
-        ".auditarr.tmp.mkv"
-    )
+    output_path = item.item_metadata.get("output_path", "")
+    assert ".auditarr.tmp." in output_path
+    assert output_path.endswith(".mkv")

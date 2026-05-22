@@ -268,34 +268,66 @@ class TdarrProvider(IntegrationProvider):
         # same purpose.
         mappings = parse_mappings(config.options.get("path_mappings"))
         tdarr_path = remap_path_inverse(job_spec.input_path, mappings)
+        # Candidate paths to try in order: raw, os.path.normpath
+        # (collapses ``//`` and ``./``), Unicode NFC + NFD variants
+        # (Tdarr stores whatever its scanner saw; the local FS may
+        # report a differently-normalized form). Stop at the first
+        # candidate Tdarr recognises.
+        import os.path
+        import unicodedata
+
+        path_candidates: list[str] = []
+        seen: set[str] = set()
+        for variant in (
+            tdarr_path,
+            os.path.normpath(tdarr_path),
+            unicodedata.normalize("NFC", tdarr_path),
+            unicodedata.normalize("NFD", tdarr_path),
+        ):
+            if variant and variant not in seen:
+                seen.add(variant)
+                path_candidates.append(variant)
 
         try:
             async with self._client(config) as client:
                 # Confirm the row exists on Tdarr's side. ``getById``
                 # against ``FileJSONDB`` uses the file path as the
-                # primary key. A missing row is the user-actionable
-                # case the docstring describes.
-                lookup_resp = await client.post(
-                    "/api/v2/cruddb",
-                    json={
-                        "data": {
-                            "collection": "FileJSONDB",
-                            "mode": "getById",
-                            "docID": tdarr_path,
-                        }
-                    },
-                )
-                lookup_resp.raise_for_status()
-                try:
-                    existing = lookup_resp.json()
-                except ValueError:
-                    existing = None
-                if not isinstance(existing, dict) or not existing.get("_id"):
+                # primary key — but the exact form Tdarr stored is
+                # OS / scanner dependent. Try each candidate; first
+                # match wins. If none match the operator's library
+                # really isn't indexed.
+                existing: dict[str, Any] | None = None
+                matched_path: str | None = None
+                for candidate in path_candidates:
+                    lookup_resp = await client.post(
+                        "/api/v2/cruddb",
+                        json={
+                            "data": {
+                                "collection": "FileJSONDB",
+                                "mode": "getById",
+                                "docID": candidate,
+                            }
+                        },
+                    )
+                    lookup_resp.raise_for_status()
+                    try:
+                        candidate_row = lookup_resp.json()
+                    except ValueError:
+                        candidate_row = None
+                    if (
+                        isinstance(candidate_row, dict)
+                        and candidate_row.get("_id")
+                    ):
+                        existing = candidate_row
+                        matched_path = candidate
+                        break
+
+                if existing is None or matched_path is None:
                     return JobSubmitResult(
                         status="rejected",
                         detail=(
-                            f"Tdarr has no FileJSONDB row for "
-                            f"{tdarr_path!r}. Tdarr only processes "
+                            f"Tdarr has no FileJSONDB row for any of "
+                            f"{path_candidates!r}. Tdarr only processes "
                             "files its own library scanner has "
                             "indexed — ensure Tdarr has a library "
                             "covering this file's directory with "
@@ -313,29 +345,36 @@ class TdarrProvider(IntegrationProvider):
                 # Tdarr v2's cruddb accepts ``mode=update`` and merges
                 # ``obj`` into the existing document; fields we don't
                 # touch are preserved.
+                #
+                # Only clear ``holdUntil`` when it's currently blocking
+                # (>= now in ms). Otherwise we'd silently un-pause a
+                # row the operator deliberately held in Tdarr's UI.
+                import time as _time
+
+                now_ms = int(_time.time() * 1000)
+                obj: dict[str, Any] = {
+                    "TranscodeDecisionMaker": "Transcode",
+                    "transcodeChosenPlugin": provider_profile_id,
+                    "bumped": True,
+                    "auditarr_item_id": job_spec.item_id,
+                    "auditarr_transcode_scope": (
+                        job_spec.transcode_scope
+                    ),
+                }
+                current_hold = existing.get("holdUntil")
+                if (
+                    isinstance(current_hold, (int, float))
+                    and current_hold > now_ms
+                ):
+                    obj["holdUntil"] = 0
                 update_resp = await client.post(
                     "/api/v2/cruddb",
                     json={
                         "data": {
                             "collection": "FileJSONDB",
                             "mode": "update",
-                            "docID": tdarr_path,
-                            "obj": {
-                                "TranscodeDecisionMaker": "Transcode",
-                                "transcodeChosenPlugin": provider_profile_id,
-                                # Bump the file to the front of the
-                                # queue — operators expect immediate
-                                # action when they click Optimize.
-                                "bumped": True,
-                                "holdUntil": 0,
-                                # Auditarr correlation — Tdarr ignores
-                                # unknown keys but the operator can
-                                # see them in Tdarr's "View row" UI.
-                                "auditarr_item_id": job_spec.item_id,
-                                "auditarr_transcode_scope": (
-                                    job_spec.transcode_scope
-                                ),
-                            },
+                            "docID": matched_path,
+                            "obj": obj,
                         }
                     },
                 )

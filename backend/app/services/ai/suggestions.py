@@ -248,6 +248,11 @@ class AISuggestionService:
 
         proposals = _extract_proposals(chat.content)
         result.candidates_received = len(proposals)
+        # Track dedup_keys minted in THIS response so two proposals
+        # with colliding keys (rare but possible — the hash collapses
+        # equivalent definitions) don't both pass the repo lookup
+        # and crash on the UNIQUE-constraint commit downstream.
+        minted_keys: set[str] = set()
 
         await self._record_call_audit(
             integration.id,
@@ -321,6 +326,12 @@ class AISuggestionService:
             from app.services.repositories import RuleSuggestionRepository
 
             repo = RuleSuggestionRepository(self._session)
+            if dedup_key in minted_keys:
+                # Same response proposed two rules that hash to the
+                # same dedup_key — skip the second one rather than
+                # let the commit blow up with UNIQUE violation.
+                result.candidates_rejected += 1
+                continue
             existing = await repo.get_by_dedup_key(dedup_key)
             if existing is not None:
                 result.candidates_rejected += 1
@@ -338,6 +349,7 @@ class AISuggestionService:
                 status="pending",
             )
             self._session.add(suggestion)
+            minted_keys.add(dedup_key)
             result.suggestions_created += 1
 
         await self._session.commit()
@@ -416,15 +428,18 @@ class AISuggestionService:
         }
 
     async def _load_operator_context(self) -> OperatorContext:
-        """Fetch the singleton OperatorContext row, creating it if
-        the seed migration hasn't run (defensive — the 0033
-        migration seeds the row, but tests sometimes mount an
-        empty schema).
+        """Fetch + lock the singleton OperatorContext row.
+
+        ``SELECT ... FOR UPDATE`` serializes against the proactive
+        auto-approval pipeline, which also writes ``known_clients``
+        on the same row. Without the lock the two callers can race
+        and the snapshot may stale. Postgres honors the lock; SQLite
+        (test-only) treats it as a no-op.
         """
         opctx = await self._session.scalar(
-            select(OperatorContext).where(
-                OperatorContext.id == DEFAULT_OPERATOR_CONTEXT_ID
-            )
+            select(OperatorContext)
+            .where(OperatorContext.id == DEFAULT_OPERATOR_CONTEXT_ID)
+            .with_for_update()
         )
         if opctx is None:
             opctx = OperatorContext(id=DEFAULT_OPERATOR_CONTEXT_ID)

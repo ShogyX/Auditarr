@@ -366,7 +366,16 @@ class OptimizationWorker:
         out_ext = profile.output.container
         # Temp output lives next to the original so the swap is on the
         # same filesystem (``os.replace`` is atomic across same-FS only).
-        tmp_output = input_path.with_suffix(f".auditarr.tmp.{out_ext}")
+        # ``uuid`` suffix protects against collision when two profiles
+        # enqueue against the same file concurrently — without it both
+        # workers would write to the same temp path and race on
+        # ``os.replace``.
+        import uuid as _uuid
+
+        tmp_token = _uuid.uuid4().hex[:8]
+        tmp_output = input_path.with_suffix(
+            f".auditarr.tmp.{tmp_token}.{out_ext}"
+        )
 
         # ── Run ffmpeg ──
         async def on_progress(pct: int) -> None:
@@ -496,7 +505,20 @@ class OptimizationWorker:
         """
         if profile.output.keep_backup:
             backup_path = input_path.with_suffix(input_path.suffix + ".bak")
-            # If a previous run left a backup behind, replace it.
+            # If a prior run already left a backup, append a
+            # timestamp suffix rather than silently clobbering it —
+            # the previous backup may be the operator's only path
+            # back to the original if the new transcode turns out
+            # corrupted.
+            if backup_path.exists():
+                import datetime as _dt_bk
+
+                stamp = _dt_bk.datetime.now(_dt_bk.UTC).strftime(
+                    "%Y%m%d%H%M%S"
+                )
+                backup_path = input_path.with_suffix(
+                    input_path.suffix + f".{stamp}.bak"
+                )
             os.replace(input_path, backup_path)
             item.backup_path = str(backup_path)
             log.info(

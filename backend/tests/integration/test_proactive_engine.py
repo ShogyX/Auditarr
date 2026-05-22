@@ -131,6 +131,7 @@ def _make_event(
     source_codec: str | None = None,
     source_container: str | None = None,
     source_height: int | None = None,
+    device_name: str | None = None,
     minutes_ago: int = 60,
 ) -> PlaybackEvent:
     return PlaybackEvent(
@@ -141,6 +142,7 @@ def _make_event(
         source_codec=source_codec,
         source_container=source_container,
         source_height=source_height,
+        device_name=device_name,
         upstream_id=upstream_id,
         started_at=_dt.datetime.now(_dt.UTC)
         - _dt.timedelta(minutes=minutes_ago),
@@ -212,6 +214,7 @@ async def test_codec_compat_emits_when_spec_lacks_source_codec(
                     source_codec="HEVC",  # uppercase to test normalization
                     source_container="mkv",
                     source_height=1080,
+                    device_name="Chrome",
                 )
             )
         await session.commit()
@@ -269,10 +272,17 @@ async def test_bitrate_ceiling_silent_without_uplink(proactive_env) -> None:
 async def test_bitrate_ceiling_fires_when_uplink_set(proactive_env) -> None:
     """Once the operator supplies ``max_upload_mbps=50``, the
     heuristic must emit one suggestion with a ceiling computed as
-    ``50 × 1000 × 0.8 = 40000`` kbps."""
+    ``50 × 1000 × 0.8 = 40000`` kbps. We seed 5 media files at
+    50 Mbps so the heuristic finds actual files above the ceiling
+    (the heuristic now early-returns when zero files are above)."""
     db = proactive_env["db"]
+    lib_id = proactive_env["library_id"]
 
     async with db.session() as session:
+        for i in range(5):
+            mf = _make_media(library_id=lib_id, suffix=i, video_codec="h264")
+            mf.bitrate_kbps = 50_000  # well above the 40k ceiling
+            session.add(mf)
         opctx = await session.scalar(
             select(OperatorContext).where(
                 OperatorContext.id == DEFAULT_OPERATOR_CONTEXT_ID
@@ -315,12 +325,14 @@ async def test_look_ahead_marks_auto_approve_eligible(
 ) -> None:
     """Look-ahead requires a recent transcoder client; when present,
     the heuristic must emit a suggestion with
-    ``eligible_for_auto_approve=True``."""
+    ``eligible_for_auto_approve=True``. The look-ahead now reads
+    ``last_transcoded_at`` from PlaybackEvent (not from
+    ``PlaybackDevice.last_seen_at`` which is touched on any
+    playback), so the test seeds real transcode events."""
     db = proactive_env["db"]
     iid = proactive_env["integration_id"]
 
     async with db.session() as session:
-        # 3 transcodes within the 14-day look-ahead window.
         session.add(
             _make_device(
                 integration_id=iid,
@@ -331,6 +343,19 @@ async def test_look_ahead_marks_auto_approve_eligible(
                 transcode_count=10,
             )
         )
+        for i in range(5):
+            session.add(
+                _make_event(
+                    integration_id=iid,
+                    media_file_id=None,
+                    upstream_id=f"at{i}",
+                    decision="transcode",
+                    source_codec="hevc",
+                    source_container="mkv",
+                    source_height=2160,
+                    device_name="Apple TV",
+                )
+            )
         await session.commit()
 
     async with db.session() as session:
@@ -375,6 +400,19 @@ async def test_auto_approval_off_persists_but_does_not_deploy(
                 transcode_count=10,
             )
         )
+        for i in range(5):
+            session.add(
+                _make_event(
+                    integration_id=iid,
+                    media_file_id=None,
+                    upstream_id=f"aev{i}",
+                    decision="transcode",
+                    source_codec="hevc",
+                    source_container="mkv",
+                    source_height=2160,
+                    device_name="Apple TV",
+                )
+            )
         await session.commit()
 
     async with db.session() as session:
@@ -433,6 +471,19 @@ async def test_auto_approval_on_deploys_look_ahead(
                 transcode_count=10,
             )
         )
+        for i in range(5):
+            session.add(
+                _make_event(
+                    integration_id=iid,
+                    media_file_id=None,
+                    upstream_id=f"adp{i}",
+                    decision="transcode",
+                    source_codec="hevc",
+                    source_container="mkv",
+                    source_height=2160,
+                    device_name="Apple TV",
+                )
+            )
         opctx = await session.scalar(
             select(OperatorContext).where(
                 OperatorContext.id == DEFAULT_OPERATOR_CONTEXT_ID
@@ -476,12 +527,17 @@ async def test_auto_approval_respects_concurrency_cap(
     iid = proactive_env["integration_id"]
 
     async with db.session() as session:
-        # Pre-seed the cap: 2 existing Proactive: rules.
+        # Pre-seed the cap: 2 existing auto-deployed proactive rules
+        # (origin="proactive_auto" — the cap counts those, not the
+        # name prefix, so an operator manually deploying a proactive
+        # suggestion via POST /suggestions/{id}/deploy can't sneak
+        # past the cap).
         session.add(
             Rule(
                 name="Proactive: filler one",
                 enabled=True,
                 priority=200,
+                origin="proactive_auto",
                 definition={
                     "match": {
                         "all": [
@@ -499,6 +555,7 @@ async def test_auto_approval_respects_concurrency_cap(
                 name="Proactive: filler two",
                 enabled=True,
                 priority=200,
+                origin="proactive_auto",
                 definition={
                     "match": {
                         "all": [
@@ -511,6 +568,19 @@ async def test_auto_approval_respects_concurrency_cap(
                 },
             )
         )
+        for i in range(5):
+            session.add(
+                _make_event(
+                    integration_id=iid,
+                    media_file_id=None,
+                    upstream_id=f"acap{i}",
+                    decision="transcode",
+                    source_codec="hevc",
+                    source_container="mkv",
+                    source_height=2160,
+                    device_name="Apple TV",
+                )
+            )
         session.add(
             _make_device(
                 integration_id=iid,
@@ -557,6 +627,19 @@ async def test_run_once_is_idempotent(proactive_env) -> None:
                 transcode_count=10,
             )
         )
+        for i in range(5):
+            session.add(
+                _make_event(
+                    integration_id=iid,
+                    media_file_id=None,
+                    upstream_id=f"aid{i}",
+                    decision="transcode",
+                    source_codec="hevc",
+                    source_container="mkv",
+                    source_height=2160,
+                    device_name="Apple TV",
+                )
+            )
         await session.commit()
 
     async with db.session() as session:

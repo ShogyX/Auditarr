@@ -14,9 +14,11 @@ those concerns.
 from __future__ import annotations
 
 import asyncio
+import atexit
 import os
 import shlex
 import shutil
+import weakref
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,6 +28,64 @@ from app.core.logging import get_logger
 from app.optimization.profile_schema import ProfileDefinition
 
 log = get_logger("auditarr.optimization.ffmpeg", category="optimization")
+
+
+# Module-level registry of active ffmpeg child processes.
+# ``WeakSet`` so a finished proc that drops its last reference
+# unregisters itself; the atexit hook walks the live set and
+# terminates everything that's still running. Without this, a
+# SIGTERM of the worker process orphans active ffmpeg children
+# (systemd ``KillMode=process`` default leaves them alive) and
+# their ``.auditarr.tmp.<container>`` partials accumulate.
+_ACTIVE_PROCESSES: weakref.WeakSet[asyncio.subprocess.Process] = (
+    weakref.WeakSet()
+)
+
+
+def _terminate_active_at_exit() -> None:
+    """Best-effort termination of every still-running ffmpeg child
+    on interpreter shutdown. Called by ``atexit``; runs in a
+    sync context (no event loop), so we use ``send_signal`` /
+    ``terminate`` rather than ``await proc.wait()`` — the worker's
+    final exit handles reaping."""
+    for proc in list(_ACTIVE_PROCESSES):
+        try:
+            if proc.returncode is None:
+                proc.terminate()
+        except (ProcessLookupError, OSError):
+            pass
+
+
+atexit.register(_terminate_active_at_exit)
+
+
+def sweep_stale_tmp_files(roots: list[Path], min_age_seconds: int = 3600) -> int:
+    """Delete ``*.auditarr.tmp.*`` partials older than
+    ``min_age_seconds`` under each of ``roots``. Returns the
+    number of files removed. Callers run this at worker startup
+    so a previous SIGKILL doesn't leave orphan partials that
+    later collide with new ``os.replace`` operations."""
+    import time
+
+    cutoff = time.time() - min_age_seconds
+    removed = 0
+    for root in roots:
+        if not root.exists():
+            continue
+        for path in root.rglob("*.auditarr.tmp.*"):
+            try:
+                if path.stat().st_mtime < cutoff:
+                    path.unlink(missing_ok=True)
+                    removed += 1
+            except OSError:
+                continue
+    if removed > 0:
+        log.info(
+            "optimization.ffmpeg.stale_tmp_swept",
+            removed=removed,
+            min_age_seconds=min_age_seconds,
+        )
+    return removed
 
 
 @dataclass(slots=True)
@@ -203,6 +263,7 @@ async def run_transcode(
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
+    _ACTIVE_PROCESSES.add(proc)
 
     stderr_buffer: list[str] = []
     last_pct = 0

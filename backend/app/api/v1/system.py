@@ -146,7 +146,12 @@ async def config(_admin: AdminUser, settings: SettingsDep) -> dict[str, Any]:
 
 
 @router.get("/capabilities", summary="Registered service capabilities")
-async def capabilities() -> dict[str, list[str]]:
+async def capabilities(_user: CurrentUser) -> dict[str, list[str]]:
+    """Auth-gated to ``CurrentUser`` (was previously open) so an
+    unauthenticated network attacker can't enumerate the loaded
+    plugin set for CVE-targeting recon. The sibling
+    ``/system/info`` is also ``CurrentUser`` for the same reason.
+    """
     from app.core.registry import get_registry
 
     registry = get_registry()

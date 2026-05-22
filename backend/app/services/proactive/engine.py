@@ -61,7 +61,7 @@ from app.services.proactive.device_specs import (
     DeviceCapability,
     match_device_spec,
 )
-from app.utils.datetime import utcnow
+from app.utils.datetime import ensure_aware, utcnow
 
 log = get_logger("auditarr.proactive", category="rules")
 
@@ -90,19 +90,6 @@ LOOK_AHEAD_EPISODES_DEFAULT = 2
 # pathological library (every file 4K HEVC HDR, every client a
 # 1080p H.264 baseline) from spamming the review queue.
 SUGGESTIONS_PER_HEURISTIC_CAP = 5
-
-
-def _ensure_aware(dt: _dt.datetime) -> _dt.datetime:
-    """Coerce a possibly-naive datetime to UTC-aware.
-
-    SQLite drops timezone info on read even when the column is
-    declared ``DateTime(timezone=True)``; PostgreSQL preserves it.
-    The engine subtracts ``self._now`` (always UTC-aware) from
-    ``PlaybackDevice.last_seen_at``, so the input must match.
-    """
-    if dt.tzinfo is None:
-        return dt.replace(tzinfo=_dt.UTC)
-    return dt
 
 
 @dataclass(slots=True)
@@ -164,12 +151,24 @@ class ProactiveContext:
 
     operator_context: OperatorContext
     clients: list[ClientStat] = field(default_factory=list)
-    # Tally of (video_codec, container, height, transcoded?) tuples
-    # observed across the playback window. Computed once; heuristics
-    # filter slices.
-    transcode_combinations: Counter[
-        tuple[str | None, str | None, int | None, bool]
-    ] = field(default_factory=Counter)
+    # Per-device transcode tally: device_name -> Counter[(codec,
+    # container, height)] -> observations. The key is ``device_name``
+    # rather than device_id because PlaybackEvent doesn't carry an FK
+    # to PlaybackDevice — only the human name string. Heuristics that
+    # need to know "what did THIS client transcode?" read from this
+    # dict, not from a global Counter (the global version we used to
+    # carry attributed every device's transcodes to every other
+    # client whose spec lacked the codec — see v1.10 audit).
+    transcoded_by_device_name: dict[
+        str, Counter[tuple[str | None, str | None, int | None]]
+    ] = field(default_factory=dict)
+    # Per-device last-transcode timestamp. Used by the look-ahead
+    # heuristic — ``PlaybackDevice.last_seen_at`` touches on ANY
+    # playback, so a device that recently direct-played but last
+    # transcoded a year ago would otherwise wrongly qualify.
+    last_transcoded_at_by_device_name: dict[str, _dt.datetime] = field(
+        default_factory=dict
+    )
     # Library-wide ffprobe distribution: how many files exist at
     # each (codec, container, height) — the engine compares this
     # against the transcoded combinations to weight which fixes
@@ -177,6 +176,12 @@ class ProactiveContext:
     library_combinations: Counter[
         tuple[str | None, str | None, int | None]
     ] = field(default_factory=Counter)
+    # Count of media files whose bitrate_kbps exceeds the operator's
+    # upload ceiling (only populated when ``max_upload_mbps`` is set).
+    # The library_combinations tally has no bitrate dimension so we
+    # need a separate count to avoid the misleading "every file in
+    # your library" estimate the bitrate heuristic used to report.
+    files_above_bitrate_ceiling: int = 0
 
     @property
     def has_transcoder_hw(self) -> bool:
@@ -283,13 +288,19 @@ class ProactiveSuggestionEngine:
         """Tally playback + library combinations and classify
         every observed client through the spec catalog."""
         clients = await self._gather_clients()
-        transcode_combos = await self._tally_transcode_combinations()
+        (
+            transcoded_by_device,
+            last_transcoded_by_device,
+        ) = await self._tally_transcoded_by_device()
         library_combos = await self._tally_library_combinations()
+        files_above = await self._count_files_above_bitrate_ceiling()
         return ProactiveContext(
             operator_context=self._operator_context,
             clients=clients,
-            transcode_combinations=transcode_combos,
+            transcoded_by_device_name=transcoded_by_device,
+            last_transcoded_at_by_device_name=last_transcoded_by_device,
             library_combinations=library_combos,
+            files_above_bitrate_ceiling=files_above,
         )
 
     async def _gather_clients(self) -> list[ClientStat]:
@@ -322,41 +333,75 @@ class ProactiveSuggestionEngine:
             )
         return out
 
-    async def _tally_transcode_combinations(
+    async def _tally_transcoded_by_device(
         self,
-    ) -> Counter[tuple[str | None, str | None, int | None, bool]]:
-        """How often did each ``(codec, container, height, transcoded?)``
-        combination appear in the playback window?"""
+    ) -> tuple[
+        dict[str, Counter[tuple[str | None, str | None, int | None]]],
+        dict[str, _dt.datetime],
+    ]:
+        """For each device_name, tally how often each (codec,
+        container, height) combination was TRANSCODED — plus the
+        most recent transcode timestamp per device.
+
+        Aggregated at the SQL layer (``GROUP BY device_name, codec,
+        container, height``) so even on installs with millions of
+        playback events the result set stays bounded by the
+        cardinality of distinct combinations, not the raw event
+        count. Only transcode events are read; direct-plays don't
+        matter to any heuristic that reads this tally.
+        """
+        window_start = self._now - _dt.timedelta(days=30)
         rows = await self._session.execute(
             select(
+                PlaybackEvent.device_name,
                 PlaybackEvent.source_codec,
                 PlaybackEvent.source_container,
                 PlaybackEvent.source_height,
-                PlaybackEvent.decision,
+                func.count().label("n"),
+                func.max(PlaybackEvent.started_at).label("most_recent"),
             )
             .where(
-                PlaybackEvent.started_at
-                >= (self._now - _dt.timedelta(days=30))
+                PlaybackEvent.started_at >= window_start,
+                PlaybackEvent.decision == "transcode",
+                PlaybackEvent.device_name.is_not(None),
+            )
+            .group_by(
+                PlaybackEvent.device_name,
+                PlaybackEvent.source_codec,
+                PlaybackEvent.source_container,
+                PlaybackEvent.source_height,
             )
         )
-        out: Counter[tuple[str | None, str | None, int | None, bool]] = (
-            Counter()
-        )
-        for codec, container, height, decision in rows:
+        per_device: dict[
+            str, Counter[tuple[str | None, str | None, int | None]]
+        ] = {}
+        last_transcode: dict[str, _dt.datetime] = {}
+        for device_name, codec, container, height, n, most_recent in rows:
             key = (
                 str(codec).lower() if codec else None,
                 str(container).lower() if container else None,
-                int(height) if height else None,
-                decision == "transcode",
+                int(height) if height is not None else None,
             )
-            out[key] += 1
-        return out
+            counter = per_device.setdefault(device_name, Counter())
+            counter[key] += int(n or 0)
+            if most_recent is not None:
+                aware = ensure_aware(most_recent)
+                cur = last_transcode.get(device_name)
+                if cur is None or (aware and aware > cur):
+                    last_transcode[device_name] = aware  # type: ignore[assignment]
+        return per_device, last_transcode
 
     async def _tally_library_combinations(
         self,
     ) -> Counter[tuple[str | None, str | None, int | None]]:
         """How many media files exist at each ``(codec, container,
-        height)`` combination? Used to size suggestion impact."""
+        height)`` combination? Used to size suggestion impact.
+
+        ``height is not None`` discrimination (rather than truthy
+        ``height``) preserves the rare ``height == 0`` row (ffprobe
+        does occasionally write zero for damaged streams; the
+        difference matters less for this aggregate than for the
+        per-event tally, but the rule is the same)."""
         rows = await self._session.execute(
             select(
                 MediaFile.video_codec,
@@ -377,10 +422,31 @@ class ProactiveSuggestionEngine:
                 (
                     str(codec).lower() if codec else None,
                     str(container).lower() if container else None,
-                    int(height) if height else None,
+                    int(height) if height is not None else None,
                 )
             ] = int(n)
         return out
+
+    async def _count_files_above_bitrate_ceiling(self) -> int:
+        """Count media files whose ``bitrate_kbps`` exceeds the
+        operator's uplink ceiling. Returns 0 when ``max_upload_mbps``
+        is unset — the bitrate-ceiling heuristic relies on this to
+        stay silent without an uplink set."""
+        upload = self._operator_context.max_upload_mbps
+        if not upload or upload <= 0:
+            return 0
+        kbps_ceiling = int(upload * 1000 * BITRATE_HEADROOM_RATIO)
+        row = await self._session.execute(
+            select(func.count())
+            .select_from(MediaFile)
+            .where(
+                MediaFile.category == "media",
+                MediaFile.is_orphaned.is_(False),
+                MediaFile.bitrate_kbps.is_not(None),
+                MediaFile.bitrate_kbps > kbps_ceiling,
+            )
+        )
+        return int(row.scalar_one() or 0)
 
     # ── Heuristics ──────────────────────────────────────────
 
@@ -390,16 +456,31 @@ class ProactiveSuggestionEngine:
         """For every (codec, device) pair observed transcoding,
         emit a rule that queues an H.264 optimization for files
         of that codec — but only when the device's spec
-        confirms the codec doesn't direct-play."""
+        confirms the codec doesn't direct-play.
+
+        Reads the per-device tally
+        (``transcoded_by_device_name[client.name]``), so HEVC
+        transcodes by one client never produce a suggestion against
+        a different client whose spec also lacks HEVC. The cap of
+        ``2×SUGGESTIONS_PER_HEURISTIC_CAP`` on the client iteration
+        guards against runaway client churn; ordering by transcoded
+        volume desc ensures the noisiest devices get heuristic
+        attention first."""
         out: list[ProactiveSuggestion] = []
-        # ``(codec, height, transcoded)`` → total observations per device
-        for client in ctx.clients[:SUGGESTIONS_PER_HEURISTIC_CAP * 2]:
+        ranked_clients = sorted(
+            ctx.clients,
+            key=lambda c: c.transcoded_sessions,
+            reverse=True,
+        )
+        for client in ranked_clients[:SUGGESTIONS_PER_HEURISTIC_CAP * 2]:
             if client.sessions_observed < MIN_OBSERVATIONS_FOR_SUGGESTION:
                 continue
-            # Examine codecs the client transcoded.
+            per_device = ctx.transcoded_by_device_name.get(
+                client.name, Counter()
+            )
             offender: dict[str, int] = {}
-            for (codec, _container, _height, was_transcode), n in ctx.transcode_combinations.items():
-                if not was_transcode or not codec:
+            for (codec, _container, _height), n in per_device.items():
+                if not codec:
                     continue
                 if codec in client.spec.video_codecs:
                     continue  # The client direct-plays this codec.
@@ -454,14 +535,23 @@ class ProactiveSuggestionEngine:
         self, ctx: ProactiveContext
     ) -> list[ProactiveSuggestion]:
         """Same shape as codec compat but for containers (MKV on
-        clients that only direct-play MP4, etc.)."""
+        clients that only direct-play MP4, etc.). Per-device tally,
+        same rationale as codec compat."""
         out: list[ProactiveSuggestion] = []
-        for client in ctx.clients:
+        ranked_clients = sorted(
+            ctx.clients,
+            key=lambda c: c.transcoded_sessions,
+            reverse=True,
+        )
+        for client in ranked_clients[:SUGGESTIONS_PER_HEURISTIC_CAP * 2]:
             if client.sessions_observed < MIN_OBSERVATIONS_FOR_SUGGESTION:
                 continue
+            per_device = ctx.transcoded_by_device_name.get(
+                client.name, Counter()
+            )
             offender: dict[str, int] = {}
-            for (_codec, container, _height, was_transcode), n in ctx.transcode_combinations.items():
-                if not was_transcode or not container:
+            for (_codec, container, _height), n in per_device.items():
+                if not container:
                     continue
                 if container in client.spec.containers:
                     continue
@@ -514,17 +604,18 @@ class ProactiveSuggestionEngine:
         self, ctx: ProactiveContext
     ) -> list[ProactiveSuggestion]:
         """When ``max_upload_mbps`` is set, flag files exceeding
-        ``BITRATE_HEADROOM_RATIO`` of that ceiling. Multi-condition:
-        bitrate + has_subtitles (the combination that blows the
-        budget on remote viewers)."""
+        ``BITRATE_HEADROOM_RATIO`` of that ceiling. The actual file
+        count is computed by a dedicated SQL query at context-build
+        time (``files_above_bitrate_ceiling``) — previously the
+        heuristic summed every library_combinations row, producing
+        the total file count regardless of bitrate."""
         upload = ctx.operator_context.max_upload_mbps
         if not upload or upload <= 0:
             return []
         kbps_ceiling = int(upload * 1000 * BITRATE_HEADROOM_RATIO)
-        files_affected = sum(
-            n
-            for (_codec, _container, _height), n in ctx.library_combinations.items()
-        )  # rough estimate; the rule itself counts at evaluate-time
+        files_affected = ctx.files_above_bitrate_ceiling
+        if files_affected <= 0:
+            return []
         routing = self._auto_routing_target(ctx)
         return [
             ProactiveSuggestion(
@@ -551,7 +642,7 @@ class ProactiveSuggestionEngine:
                     "upload_mbps": upload,
                     "kbps_ceiling": kbps_ceiling,
                     "headroom_ratio": BITRATE_HEADROOM_RATIO,
-                    "library_files_estimated": files_affected,
+                    "library_files_above_ceiling": files_affected,
                 },
                 files_affected=files_affected,
                 confidence=0.85,
@@ -562,24 +653,37 @@ class ProactiveSuggestionEngine:
     def _heuristic_resolution_ceiling(
         self, ctx: ProactiveContext
     ) -> list[ProactiveSuggestion]:
-        """When the bulk of clients top out at 1080p, suggest
-        a 1080p optimized version for 4K files. Spec-aware: we
-        only suggest this when the operator has hardware
-        transcoding (the 4K→1080p downscale is expensive on CPU)."""
+        """When at least one observed client tops out below 2160p,
+        suggest an optimized version at that client's ceiling.
+
+        Spec-aware: only fires when the operator has hardware
+        transcoding (4K→1080p downscale is expensive on CPU). The
+        ceiling is the **minimum** max-video-height across observed
+        clients — using the most-common ceiling would let a single
+        Apple TV 4K user mask the fact that four other 1080p clients
+        will transcode every 4K file. The minimum is "the worst
+        client we have to serve"."""
         if not ctx.has_transcoder_hw:
             return []
-        # Find the most common max-height across clients.
         if not ctx.clients:
             return []
-        max_heights = Counter(c.spec.max_video_height for c in ctx.clients)
-        most_common, _count = max_heights.most_common(1)[0]
-        if most_common >= 2160:
+        # Only count clients we actually observed playback for —
+        # idle PlaybackDevice rows from a stale integration shouldn't
+        # drag the ceiling down.
+        active_heights = [
+            c.spec.max_video_height
+            for c in ctx.clients
+            if c.sessions_observed >= MIN_OBSERVATIONS_FOR_SUGGESTION
+        ]
+        if not active_heights:
             return []
-        # Library files above the most-common ceiling.
+        ceiling = min(active_heights)
+        if ceiling >= 2160:
+            return []
         files_affected = sum(
             n
             for (_c, _ct, h), n in ctx.library_combinations.items()
-            if h and h > most_common
+            if h is not None and h > ceiling
         )
         if files_affected < MIN_OBSERVATIONS_FOR_SUGGESTION:
             return []
@@ -587,32 +691,32 @@ class ProactiveSuggestionEngine:
         return [
             ProactiveSuggestion(
                 name=(
-                    f"Files above {most_common}p: queue a "
-                    f"{most_common}p optimized version"
+                    f"Files above {ceiling}p: queue a "
+                    f"{ceiling}p optimized version"
                 ),
                 heuristic="proactive_resolution_ceiling",
                 definition={
                     "match": {
                         "all": [
-                            {"field": "height", "op": "gt", "value": most_common},
+                            {"field": "height", "op": "gt", "value": ceiling},
                             {"field": "category", "op": "eq", "value": "media"},
                             {"field": "is_orphaned", "op": "eq", "value": False},
                         ]
                     },
                     "actions": [
                         {"type": "set_severity", "severity": "info"},
-                        {"type": "add_tag", "tag": f"above-{most_common}p"},
+                        {"type": "add_tag", "tag": f"above-{ceiling}p"},
                         {"type": "queue_optimization", "profile": routing},
                     ],
                 },
                 evidence={
-                    "client_ceiling": most_common,
+                    "client_min_ceiling": ceiling,
                     "library_files_affected": files_affected,
                     "transcoder_hw": ctx.operator_context.transcoder_hw,
                 },
                 files_affected=files_affected,
                 confidence=0.7,
-                dedup_key=f"resolution_ceiling:{most_common}",
+                dedup_key=f"resolution_ceiling:{ceiling}",
             )
         ]
 
@@ -686,15 +790,22 @@ class ProactiveSuggestionEngine:
         # operator can narrow further. This keeps the review
         # queue from being flooded by a binge-watch.
         routing = self._auto_routing_target(ctx)
-        # Find clients that transcoded recently — that's our
-        # confidence signal.
-        recent_transcoders = [
-            c for c in ctx.clients
-            if c.transcoded_sessions >= MIN_OBSERVATIONS_FOR_SUGGESTION
-            and c.most_recent_seen_at
-            and (self._now - _ensure_aware(c.most_recent_seen_at))
-            < _dt.timedelta(days=14)
-        ]
+        # Find clients that TRANSCODED recently. We can't use
+        # ``most_recent_seen_at`` (PlaybackDevice.last_seen_at)
+        # because that timestamp is touched on any playback —
+        # direct-plays included — so a device that recently
+        # direct-played but last transcoded months ago would still
+        # qualify. The per-device last_transcoded map (computed at
+        # context-build time) gives us the right signal.
+        recent_transcoders: list[ClientStat] = []
+        for c in ctx.clients:
+            if c.transcoded_sessions < MIN_OBSERVATIONS_FOR_SUGGESTION:
+                continue
+            last_tx = ctx.last_transcoded_at_by_device_name.get(c.name)
+            if last_tx is None:
+                continue
+            if (self._now - last_tx) < _dt.timedelta(days=14):
+                recent_transcoders.append(c)
         if not recent_transcoders:
             return []
         out.append(
@@ -739,10 +850,7 @@ class ProactiveSuggestionEngine:
     # ── Shared helpers ──────────────────────────────────────
 
     def _auto_routing_target(self, ctx: ProactiveContext) -> str:
-        """Pick the optimization profile the heuristic should
-        queue against. When the operator has configured an
-        auto-approve target, use that — it's where the operator
-        wants Auditarr to send work. Otherwise default to
-        ``"in_process"`` which is always available."""
-        target = ctx.operator_context.auto_approve_routing_target
-        return target or "in_process"
+        """Return the operator's configured optimization profile
+        target. The column is NOT NULL with server-default
+        ``"in_process"`` (migration 0033), so no fallback needed."""
+        return ctx.operator_context.auto_approve_routing_target

@@ -43,19 +43,58 @@ class RateLimitedError(AuditarrError):
     code: Final[str] = "rate_limited"
 
 
+# When ``_buckets`` grows past this, the limiter does an eviction
+# sweep that drops every bucket whose deque is empty after window
+# expiry. The cap protects against an IP-rotating attacker who'd
+# otherwise allocate one bucket per source IP per route forever.
+_BUCKET_SOFT_CAP = 10_000
+
+
 class RateLimiter:
     def __init__(self) -> None:
         # ``_buckets[(ip, route)]`` -> deque of monotonic timestamps.
         self._buckets: dict[tuple[str, str], deque[float]] = defaultdict(deque)
 
     def _client_ip(self, request: Request) -> str:
-        # ``request.client`` is populated by uvicorn; the test client
-        # may leave it None. Reverse proxies should rewrite the upstream
-        # IP into the connection itself (X-Forwarded-For is fragile and
-        # we don't trust it here).
+        """Resolve the caller's IP, honoring ``X-Forwarded-For``
+        when the request transited a trusted proxy.
+
+        Trust is rooted in :attr:`Settings.trusted_proxies` — only
+        when the connection peer is in that allowlist do we read
+        the leftmost XFF entry. The default installer ships nginx
+        on ``127.0.0.1`` in front of gunicorn; without this the
+        rate limiter sees every request as ``127.0.0.1`` and the
+        per-IP throttle is effectively disabled.
+        """
         if request.client is None:
             return "unknown"
-        return request.client.host or "unknown"
+        peer = request.client.host or "unknown"
+        settings = get_settings()
+        trusted = getattr(settings, "trusted_proxies", None) or []
+        if peer in trusted:
+            xff = request.headers.get("x-forwarded-for")
+            if xff:
+                # XFF is comma-separated, client-first. Use the
+                # leftmost entry (the original client per RFC 7239).
+                first = xff.split(",", 1)[0].strip()
+                if first:
+                    return first
+        return peer
+
+    def _maybe_evict(self, now: float, window: float) -> None:
+        """Drop buckets that have no live entries. Bounded eviction
+        so the limiter doesn't accumulate dead state forever from
+        IP-rotating attackers."""
+        if len(self._buckets) < _BUCKET_SOFT_CAP:
+            return
+        cutoff = now - window
+        dead = [
+            key
+            for key, bucket in self._buckets.items()
+            if not bucket or bucket[-1] < cutoff
+        ]
+        for key in dead:
+            self._buckets.pop(key, None)
 
     async def check(self, request: Request, route: str) -> None:
         """Record an attempt and raise if the bucket is over the limit."""
@@ -68,6 +107,7 @@ class RateLimiter:
         ip = self._client_ip(request)
         key = (ip, route)
         now = time.monotonic()
+        self._maybe_evict(now, window)
         bucket = self._buckets[key]
 
         # Evict timestamps that fell out of the window.

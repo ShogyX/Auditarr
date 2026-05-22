@@ -96,7 +96,10 @@ def test_full_chain_reaches_head_without_errors(fresh_db: Path) -> None:
     # v1.9.x housekeeping follow-up bumps to
     # 0032_hk_update_applies_col adding the
     # update_applies_deleted counter to housekeeping_runs.
-    assert row[0] == "0032_hk_update_applies_col"
+    # v1.10 bumps to 0033_operator_context (proactive engine
+    # singleton table) and 0034_rule_origin (origin column on
+    # rules used by the proactive auto-approval cap counter).
+    assert row[0] == "0034_rule_origin"
 
 
 def test_vt_status_column_exists(fresh_db: Path) -> None:

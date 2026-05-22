@@ -34,7 +34,7 @@ import datetime as _dt
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.logging import get_logger
@@ -74,7 +74,14 @@ class AutoApprovalResult:
     suggestions_skipped_existing: int = 0
     suggestions_skipped_dismissal: int = 0
     rules_auto_deployed: int = 0
+    # Two distinct reasons a promotable suggestion didn't get a Rule:
+    # ``concurrency_cap`` counts those blocked because the per-operator
+    # ceiling ``auto_approve_max_concurrent_items`` is already reached;
+    # ``per_run_cap`` counts those blocked because this single tick
+    # hit ``AUTO_APPROVE_PER_RUN_CAP``. Separating them prevents the
+    # operator-facing metric from conflating two different signals.
     rules_blocked_by_concurrency_cap: int = 0
+    rules_blocked_by_per_run_cap: int = 0
     auto_approve_active: bool = False
     deployed_rule_names: list[str] = field(default_factory=list)
 
@@ -96,10 +103,25 @@ class ProactiveAutoApprovalService:
 
         Idempotent: re-running inside the dismissal sticky window
         won't resurface a dismissed suggestion, and already-persisted
-        dedup_keys are skipped (no UNIQUE-constraint races)."""
+        dedup_keys are skipped (no UNIQUE-constraint races).
+
+        Wraps the body in a try/except that rolls back on any
+        exception so a runtime error in mid-tick can't leave the
+        session in a half-committed state for the next caller (the
+        API-side `POST /suggestions/proactive-run` shares the
+        request-scoped session — without an explicit rollback an
+        unhandled exception would poison the rest of the request).
+        """
+        try:
+            return await self._run_once_inner()
+        except Exception:
+            await self._session.rollback()
+            raise
+
+    async def _run_once_inner(self) -> AutoApprovalResult:
         result = AutoApprovalResult()
 
-        operator_ctx = await self._load_operator_context()
+        operator_ctx = await self._load_operator_context_locked()
         result.auto_approve_active = bool(
             operator_ctx.auto_approve_suggestions
         )
@@ -111,7 +133,9 @@ class ProactiveAutoApprovalService:
         result.suggestions_generated = len(suggestions)
 
         # Persist the known_clients snapshot so the dashboard renders
-        # without re-querying.
+        # without re-querying. The row is locked above via
+        # ``_load_operator_context_locked`` so the AI service can't
+        # race against us on the same singleton.
         operator_ctx.known_clients = [
             c.to_known_clients_entry() for c in ctx.clients
         ]
@@ -129,9 +153,6 @@ class ProactiveAutoApprovalService:
                 result.suggestions_skipped_dismissal += 1
                 continue
             evidence = dict(proactive.evidence)
-            # Encode the auto-approve eligibility so Stage 2 (and
-            # later runs from a fresh session) can decide without
-            # consulting the heuristic object.
             evidence["auto_approve_eligible"] = (
                 proactive.eligible_for_auto_approve
             )
@@ -166,7 +187,8 @@ class ProactiveAutoApprovalService:
             skipped_existing=result.suggestions_skipped_existing,
             skipped_dismissal=result.suggestions_skipped_dismissal,
             auto_deployed=result.rules_auto_deployed,
-            blocked_by_cap=result.rules_blocked_by_concurrency_cap,
+            blocked_by_concurrency_cap=result.rules_blocked_by_concurrency_cap,
+            blocked_by_per_run_cap=result.rules_blocked_by_per_run_cap,
             auto_approve_active=result.auto_approve_active,
         )
         return result
@@ -193,7 +215,8 @@ class ProactiveAutoApprovalService:
         disable the auto-deployed ones in bulk if they regret
         opting in.
         """
-        cap = int(operator_ctx.auto_approve_max_concurrent_items or 2)
+        cap_value = operator_ctx.auto_approve_max_concurrent_items
+        cap = cap_value if cap_value is not None and cap_value > 0 else 2
         existing_count = await self._count_auto_deployed_rules()
         promotable = [
             (row, proactive)
@@ -214,8 +237,11 @@ class ProactiveAutoApprovalService:
             )
             return
 
-        # Cap per-run AND by the room left under the concurrency ceiling.
-        limit = min(room, AUTO_APPROVE_PER_RUN_CAP)
+        # The two caps are different signals; attribute each
+        # blocked suggestion to the cap that's binding for it.
+        concurrency_limit = room
+        per_run_limit = AUTO_APPROVE_PER_RUN_CAP
+        limit = min(concurrency_limit, per_run_limit)
         for row, proactive in promotable[:limit]:
             rule = await self._deploy_rule(row, proactive)
             row.status = "deployed"
@@ -224,10 +250,14 @@ class ProactiveAutoApprovalService:
             result.rules_auto_deployed += 1
             result.deployed_rule_names.append(rule.name)
 
-        # Account for any promotable suggestions we couldn't fit.
         leftover = len(promotable) - limit
         if leftover > 0:
-            result.rules_blocked_by_concurrency_cap += leftover
+            # If the per-run cap is tighter than the concurrency cap,
+            # the binding limit is per-run; otherwise concurrency.
+            if per_run_limit < concurrency_limit:
+                result.rules_blocked_by_per_run_cap += leftover
+            else:
+                result.rules_blocked_by_concurrency_cap += leftover
 
     async def _deploy_rule(
         self,
@@ -264,38 +294,55 @@ class ProactiveAutoApprovalService:
             priority=200,
             definition=proactive.definition,
             is_builtin=False,
+            origin="proactive_auto",
         )
         self._session.add(rule)
         await self._session.flush()
         return rule
 
     async def _rule_name_exists(self, name: str) -> bool:
-        existing = await self._session.execute(
+        existing = await self._session.scalar(
             select(Rule.id).where(Rule.name == name).limit(1)
         )
-        return existing.first() is not None
+        return existing is not None
 
     async def _count_auto_deployed_rules(self) -> int:
         """How many enabled auto-deployed proactive rules are
-        currently live? Uses the ``Proactive:`` prefix as a stable
-        marker — auto-deployed rules always carry it, and operator-
-        authored rules don't (the rule-editor UI strips the prefix
-        on save to discourage collision)."""
-        result = await self._session.execute(
-            select(Rule).where(
+        currently live? Counts the dedicated ``origin`` column
+        rather than guessing from the rule name — manual deploys
+        of proactive suggestions don't add the ``Proactive:``
+        prefix, so a name-based count would let them bypass the cap.
+        """
+        count = await self._session.scalar(
+            select(func.count())
+            .select_from(Rule)
+            .where(
                 Rule.enabled.is_(True),
-                Rule.name.like("Proactive:%"),
+                Rule.origin == "proactive_auto",
             )
         )
-        return len(list(result.scalars()))
+        return int(count or 0)
 
-    async def _load_operator_context(self) -> OperatorContext:
+    async def _load_operator_context_locked(self) -> OperatorContext:
+        """Load + ``SELECT ... FOR UPDATE`` the singleton row.
+
+        Both this service and ``AISuggestionService`` overwrite
+        ``OperatorContext.known_clients``. Without a lock, two
+        concurrent invocations (cron tick + on-demand AI generate)
+        would race on the singleton. ``with_for_update`` on Postgres
+        serializes them; on SQLite (used only by tests) the call is
+        a no-op so tests continue to pass.
+        """
+        from sqlalchemy import select as _select
+
         opctx = await self._session.scalar(
-            select(OperatorContext).where(
-                OperatorContext.id == DEFAULT_OPERATOR_CONTEXT_ID
-            )
+            _select(OperatorContext)
+            .where(OperatorContext.id == DEFAULT_OPERATOR_CONTEXT_ID)
+            .with_for_update()
         )
         if opctx is None:
+            # Singleton missing — race-safely insert. Migration 0033
+            # seeds it; this branch covers the empty-test-schema case.
             opctx = OperatorContext(id=DEFAULT_OPERATOR_CONTEXT_ID)
             self._session.add(opctx)
             await self._session.flush()

@@ -142,7 +142,7 @@ DEVICE_SPECS: list[DeviceCapability] = [
             "lossless audio codec we know about. Subtitles still "
             "force burn-in for PGS/VOBSUB."
         ),
-        platform_hints=frozenset({"appletv4k", "apple tv 4k"}),
+        platform_hints=frozenset({"appletv4k", "apple tv 4k", "tvos"}),
     ),
     DeviceCapability(
         key="apple_tv_hd",
@@ -157,7 +157,9 @@ DEVICE_SPECS: list[DeviceCapability] = [
             "Apple TV HD has no HEVC decode; HEVC files transcode "
             "every time."
         ),
-        platform_hints=frozenset({"appletv4", "apple tv hd"}),
+        platform_hints=frozenset(
+            {"appletv4", "appletv hd", "apple tv hd", "apple tv"}
+        ),
     ),
     # ── Roku ─────────────────────────────────────────────────────
     DeviceCapability(
@@ -218,6 +220,23 @@ DEVICE_SPECS: list[DeviceCapability] = [
     # natively. Firefox is strictly H.264 + VP9. We list the
     # safe baseline here — Chrome HEVC is a heuristic enrichment
     # the engine applies when it sees Plex Web on a known OS.
+    # ── Chromecast (BEFORE plex_web_baseline so the "chrome"
+    # substring on the baseline doesn't capture Chromecasts).
+    DeviceCapability(
+        key="chromecast",
+        label="Chromecast (any gen)",
+        video_codecs=frozenset({"h264", "vp9"}),
+        audio_codecs=frozenset({"aac", "mp3", "opus"}),
+        containers=frozenset({"mp4", "webm"}),
+        max_video_height=2160,
+        notes=(
+            "Chromecast Ultra / 4K do direct-play HEVC + HDR but "
+            "many older Chromecast 1st/2nd-gen devices on the "
+            "network still get classified the same way. Conservative "
+            "baseline assumes H.264/VP9 only."
+        ),
+        platform_hints=frozenset({"chromecast"}),
+    ),
     DeviceCapability(
         key="plex_web_baseline",
         label="Plex Web (browser baseline)",
@@ -229,9 +248,11 @@ DEVICE_SPECS: list[DeviceCapability] = [
             "Browser playback uses Media Source Extensions which "
             "doesn't pass HEVC reliably across vendors. Assume "
             "anything beyond H.264 1080p AAC/Opus in MP4/WebM "
-            "transcodes."
+            "transcodes. Note: ``chrome`` is intentionally NOT in "
+            "the platform hints because it substring-matches "
+            "``chromecast`` — Chromecasts get classified above."
         ),
-        platform_hints=frozenset({"chrome", "firefox", "safari", "edge", "plex web"}),
+        platform_hints=frozenset({"firefox", "safari", "edge", "plex web"}),
     ),
     # ── Mobile (iOS / Android) ───────────────────────────────────
     DeviceCapability(
@@ -298,22 +319,6 @@ DEVICE_SPECS: list[DeviceCapability] = [
             "transcode unless the operator has tested otherwise."
         ),
         platform_hints=frozenset({"samsung", "tizen"}),
-    ),
-    # ── Chromecast ───────────────────────────────────────────────
-    DeviceCapability(
-        key="chromecast",
-        label="Chromecast (any gen)",
-        video_codecs=frozenset({"h264", "vp9"}),
-        audio_codecs=frozenset({"aac", "mp3", "opus"}),
-        containers=frozenset({"mp4", "webm"}),
-        max_video_height=2160,
-        notes=(
-            "Chromecast Ultra / 4K do direct-play HEVC + HDR but "
-            "many older Chromecast 1st/2nd-gen devices on the "
-            "network still get classified the same way. Conservative "
-            "baseline assumes H.264/VP9 only."
-        ),
-        platform_hints=frozenset({"chromecast"}),
     ),
 ]
 

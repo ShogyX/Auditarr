@@ -32,11 +32,22 @@ from __future__ import annotations
 
 from typing import Any
 
-from jinja2 import Environment, StrictUndefined, TemplateError, select_autoescape
+from jinja2 import StrictUndefined, TemplateError, select_autoescape
+from jinja2.sandbox import SandboxedEnvironment
 
 # StrictUndefined catches typos in templates loudly instead of producing
 # silently-empty strings. We catch ``TemplateError`` in the dispatcher
 # and fall back to the default rendering on failure.
+#
+# SandboxedEnvironment (not plain Environment): templates here are
+# admin-authored from the channel config UI, so they aren't fully
+# untrusted — but Jinja's default Environment exposes
+# ``{{ self._TemplateReference__context.environment.from_string(...) }}``
+# and other escape hatches that let an admin author execute arbitrary
+# Python. The sandbox closes those off. Admin-only templates are
+# still the design (only admins can write channel config) — the
+# sandbox is defense-in-depth against a future template import
+# path or an account compromise.
 #
 # autoescape: current providers (SMTP text body, JSON webhook payloads)
 # don't HTML-render the output, so escaping is a no-op functionally.
@@ -45,7 +56,7 @@ from jinja2 import Environment, StrictUndefined, TemplateError, select_autoescap
 # would otherwise be a silent XSS foot-gun. The autoescape filter
 # only fires for ``.html`` / ``.xml`` template names; the bare-string
 # templates used here keep their current behaviour.
-_env = Environment(
+_env = SandboxedEnvironment(
     autoescape=select_autoescape(("html", "htm", "xml")),
     undefined=StrictUndefined,
     trim_blocks=True,

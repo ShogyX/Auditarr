@@ -448,6 +448,31 @@ async def startup(ctx: dict[str, Any]) -> None:
     async with db.session() as session:
         await load_and_apply_overrides(session, settings)
 
+    # v1.10 — sweep orphan ffmpeg temp partials left over from a
+    # previous worker SIGKILL. The atexit handler in
+    # ffmpeg_runner terminates active children on a clean SIGTERM,
+    # but SIGKILL bypasses that and leaves ``.auditarr.tmp.<token>.<ext>``
+    # files behind. Without this sweep a subsequent transcode that
+    # picks the same token (collision-improbable but not zero) would
+    # collide on ``os.replace``.
+    try:
+        from pathlib import Path as _Path
+
+        from sqlalchemy import select as _select
+
+        from app.models.library import Library as _Library
+        from app.optimization.ffmpeg_runner import sweep_stale_tmp_files
+
+        async with db.session() as _session:
+            _libs = (
+                await _session.execute(_select(_Library))
+            ).scalars().all()
+        sweep_stale_tmp_files(
+            [_Path(lib.root_path) for lib in _libs if lib.root_path]
+        )
+    except Exception as exc:  # noqa: BLE001
+        log.warning("worker.tmp_sweep_failed", error=str(exc))
+
     ctx["settings"] = settings
     ctx["db"] = db
     ctx["bus"] = get_event_bus()
@@ -787,18 +812,7 @@ async def reap_stale_scans(ctx: dict[str, Any]) -> dict[str, Any]:
         )
         stuck = list(result.scalars().all())
 
-        def _aware(ts):
-            """SQLite returns naive datetimes for DateTime(timezone=True)
-            columns even though Postgres returns aware. Coerce to UTC-aware
-            so timedelta arithmetic against ``now`` works in both.
-            """
-            import datetime as _dt_local
-
-            if ts is None:
-                return None
-            if ts.tzinfo is None:
-                return ts.replace(tzinfo=_dt_local.timezone.utc)
-            return ts
+        from app.utils.datetime import ensure_aware as _aware
 
         for run in stuck:
             # Mark the row failed. Use a distinctive error message
