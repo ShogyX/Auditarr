@@ -13,6 +13,7 @@ import { FilesPage } from "@/features/files/FilesPage";
 import { ChangelogPage } from "@/features/help/ChangelogPage";
 import { HelpPage } from "@/features/help/HelpPage";
 import { IntegrationsPage } from "@/features/integrations/IntegrationsPage";
+import { LibrariesPage } from "@/features/libraries/LibrariesPage";
 import { NotificationsPage } from "@/features/notifications/NotificationsPage";
 import { OptimizationPage } from "@/features/optimization/OptimizationPage";
 import { PlaybackPage } from "@/features/playback/PlaybackPage";
@@ -74,6 +75,7 @@ export function AppRoutes() {
             from the Dashboard's Recent scans card. */}
         <Route path="scans/:scanId" element={<ScanDetailPage />} />
         <Route path="integrations" element={<IntegrationsPage />} />
+        <Route path="libraries" element={<LibrariesPage />} />
         <Route path="notifications" element={<NotificationsPage />} />
         <Route path="plugins" element={<PluginsPage />} />
         <Route path="settings" element={<SettingsPage />} />

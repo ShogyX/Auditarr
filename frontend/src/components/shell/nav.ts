@@ -60,11 +60,10 @@ export const CORE_NAV: readonly CoreNavItem[] = [
 
   // ── Stack ──
   { key: "integrations", label: "Integrations", icon: "plug", path: "/integrations", group: "stack" },
-  // Libraries lives inside Settings as a tab (v1.9). The
-  // design lifts it to a top-level nav entry; we link via the
-  // libraries tab anchor and let SettingsPage's tab-router land
-  // the operator there. Same pattern as Playback below.
-  { key: "libraries", label: "Libraries", icon: "folder", path: "/settings?tab=libraries", group: "stack" },
+  // Stage 18 — Libraries got promoted to its own /libraries route
+  // (table + storage-by-library chart), matching the new design.
+  // The Settings → Libraries sub-tab still works for deep links.
+  { key: "libraries", label: "Libraries", icon: "folder", path: "/libraries", group: "stack" },
   { key: "playback", label: "Playback", icon: "play", path: "/playback", group: "stack" },
 
   // ── Admin ──

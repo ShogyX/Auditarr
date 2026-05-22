@@ -26,6 +26,21 @@ export const fmtDur = (s: number | null | undefined): string => {
   return `${sec}s`;
 };
 
+/** Compact relative-time formatter ("22s ago", "4m ago", "2h ago",
+ *  "yesterday", "3d ago"). Returns ``—`` for null inputs. Output
+ *  matches the design package's stat-tile vocabulary. */
+export const fmtAgo = (input: Date | string | number | null | undefined): string => {
+  if (input == null) return "—";
+  const ts = input instanceof Date ? input.getTime() : new Date(input).getTime();
+  if (Number.isNaN(ts)) return "—";
+  const sec = Math.max(0, Math.round((Date.now() - ts) / 1000));
+  if (sec < 60) return `${sec}s ago`;
+  if (sec < 3600) return `${Math.floor(sec / 60)}m ago`;
+  if (sec < 86400) return `${Math.floor(sec / 3600)}h ago`;
+  if (sec < 172800) return "yesterday";
+  return `${Math.floor(sec / 86400)}d ago`;
+};
+
 /** Map a severity key (or arbitrary string) to its CSS class.
  *
  * Stage 02 — every entry in the canonical ``SEVERITY_KEYS`` set
