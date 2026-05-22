@@ -12,10 +12,21 @@ interface PillProps extends HTMLAttributes<HTMLSpanElement> {
 }
 
 export function Pill({ sev, solid, className, children, ...props }: PillProps) {
-  const sevCls = sev ? (sevToClass[sev] ?? sev) : undefined;
+  // The design package uses ``.pill-ok / .pill-warn / …`` (flat
+  // class names); the v1.9 stylesheet used the nested ``.pill .sev-ok``
+  // pattern. Emit BOTH so the existing components.css rules + the
+  // design's shell.css rules both target the element — whichever
+  // ships later in the cascade wins, and we don't break visual
+  // back-compat while pages migrate.
+  const sevRaw = sev ? (sevToClass[sev] ?? sev) : undefined;
+  const sevBare = sev ? sev.replace(/^sev-/, "") : undefined;
+  const designClass = sevBare ? `pill-${sevBare}` : undefined;
   return (
-    <span className={cn("pill", sevCls, solid && "solid", className)} {...props}>
-      {sev && !solid ? <span className={cn("dot", sevCls)} /> : null}
+    <span
+      className={cn("pill", sevRaw, designClass, solid && "solid", className)}
+      {...props}
+    >
+      {sev && !solid ? <span className="d" /> : null}
       {children}
     </span>
   );
