@@ -28,6 +28,7 @@ import { PathMappingsPanel } from "./PathMappingsPanel";
 import { RuntimeSettingsPanel } from "./RuntimeSettingsPanel";
 import { SecretsPanel } from "./SecretsPanel";
 import { SystemMaintenanceCard } from "./SystemMaintenanceCard";
+import { ProactivePanel } from "./ProactivePanel";
 import { TagsPanel } from "./TagsPanel";
 
 /**
@@ -59,7 +60,8 @@ type SettingsSectionKey =
   | "tags"
   | "account-security"
   | "audit-log"
-  | "virustotal";
+  | "virustotal"
+  | "proactive";
 
 interface SettingsSection {
   key: SettingsSectionKey;
@@ -81,6 +83,9 @@ const SETTINGS_GROUP_LABELS: Record<SettingsSection["group"], string> = {
 const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   { key: "libraries", label: "Libraries", group: "workspace", icon: "folder" },
   { key: "path-mappings", label: "Path mappings", group: "workspace", icon: "files" },
+  // v1.10 — operator-supplied context for the proactive engine
+  // (uplink, transcoder hw, AI prompt, auto-approval policy).
+  { key: "proactive", label: "Proactive engine", group: "workspace", icon: "rules" },
   { key: "runtime", label: "Runtime", group: "server", icon: "settings" },
   { key: "secrets", label: "Secrets", group: "server", icon: "lock" },
   { key: "system-info", label: "System info", group: "server", icon: "server" },
@@ -262,6 +267,7 @@ export function SettingsPage() {
               <AccountSecurityCard />
             ) : null}
             {section === "virustotal" ? <VirusTotalCard /> : null}
+            {section === "proactive" ? <ProactivePanel /> : null}
           </div>
         </div>
       </div>

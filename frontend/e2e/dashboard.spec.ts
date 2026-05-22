@@ -140,3 +140,25 @@ test("settings page renders", async ({ page }) => {
     fullPage: true,
   });
 });
+
+test("playback page renders", async ({ page }) => {
+  await loginAndSeed(page);
+  await page.goto(`${LIVE_BASE}/playback`);
+  await expect(page.locator(".sidebar")).toBeVisible({ timeout: 10_000 });
+  await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => {});
+  await page.screenshot({
+    path: "/tmp/auditarr-shots/playback.png",
+    fullPage: true,
+  });
+});
+
+test("settings → proactive panel renders", async ({ page }) => {
+  await loginAndSeed(page);
+  await page.goto(`${LIVE_BASE}/settings?section=proactive`);
+  await expect(page.locator(".sidebar")).toBeVisible({ timeout: 10_000 });
+  await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => {});
+  await page.screenshot({
+    path: "/tmp/auditarr-shots/settings-proactive.png",
+    fullPage: true,
+  });
+});
