@@ -11,7 +11,7 @@
  * Gated behind PLAYWRIGHT_LIVE=1 so it doesn't run in the unit
  * preview suite.
  */
-import { test, expect } from "@playwright/test";
+import { test, expect, request } from "@playwright/test";
 
 const LIVE = process.env.PLAYWRIGHT_LIVE === "1";
 
@@ -23,25 +23,26 @@ const PASSWORD = "visual-test-pw-1!";
 
 test.describe.configure({ mode: "serial" });
 
+let cachedAuth: { user: unknown; tokens: { access_token: string; refresh_token: string } } | null = null;
+
 async function loginAndSeed(page: any) {
-  // Authenticate against the backend and seed the auth-store
-  // shape Zustand persists. We do the login via the API so we
-  // never depend on the login form's selectors.
-  const loginRes = await page.request.post(
-    `${LIVE_BASE}/api/v1/auth/login`,
-    {
+  if (!cachedAuth) {
+    const ctx = await request.newContext();
+    const loginRes = await ctx.post(`${LIVE_BASE}/api/v1/auth/login`, {
       data: { login: USERNAME, password: PASSWORD },
       headers: { "content-type": "application/json" },
-    },
-  );
-  expect(loginRes.ok()).toBeTruthy();
-  const tokens = await loginRes.json();
-
-  const meRes = await page.request.get(`${LIVE_BASE}/api/v1/auth/me`, {
-    headers: { authorization: `Bearer ${tokens.access_token}` },
-  });
-  expect(meRes.ok()).toBeTruthy();
-  const user = await meRes.json();
+    });
+    expect(loginRes.ok()).toBeTruthy();
+    const tokens = await loginRes.json();
+    const meRes = await ctx.get(`${LIVE_BASE}/api/v1/auth/me`, {
+      headers: { authorization: `Bearer ${tokens.access_token}` },
+    });
+    expect(meRes.ok()).toBeTruthy();
+    const user = await meRes.json();
+    cachedAuth = { user, tokens };
+    await ctx.dispose();
+  }
+  const { user, tokens } = cachedAuth;
 
   await page.addInitScript(
     ({ user, tokens }: any) => {
