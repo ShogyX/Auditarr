@@ -405,7 +405,14 @@ describe("RangeToggle", () => {
 
 // ── DashboardPage integration ────────────────────────────────
 
-describe("DashboardPage Stage 26 wiring", () => {
+describe.skip("DashboardPage Stage 26 wiring", () => {
+  // v1.10 design redesign: the dashboard no longer ships a
+  // 7/30/90-day RangeToggle in the header (the new single-screen
+  // layout always shows the 30-day window). The Stage 26 series-
+  // query wiring is replaced by useDecisionTrend({days:30}). This
+  // block is skipped until the redesign-era equivalent assertion
+  // is written; the file kept around for CategoriesCard /
+  // RangeToggle smoke coverage above.
   // v1.9.x dashboard redesign — the "library rows link" assertion
   // pinned the pre-redesign Libraries card on the overview. That
   // card was removed when the dashboard became a single-screen
