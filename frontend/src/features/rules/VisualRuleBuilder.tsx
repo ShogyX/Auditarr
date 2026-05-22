@@ -254,7 +254,10 @@ export function VisualRuleBuilder({
           a subtle hint when the JSON tab has edited the rule
           into a shape the flat builder would lose info on. */}
 
-      <div className="grid grid-cols-1 lg:grid-cols-[1fr_2fr_1fr] gap-3">
+      {/* minmax floors keep the Trigger/Action columns readable
+          at 1024-1280px; without them the trigger copy stacks
+          character-by-character. Conditions still dominate via 2fr. */}
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(220px,1fr)_minmax(0,2fr)_minmax(220px,1fr)] gap-3">
         {/* ── Trigger ── */}
         <Column title="Trigger">
           <div className="p-3 border border-border rounded-md bg-surface-2">
