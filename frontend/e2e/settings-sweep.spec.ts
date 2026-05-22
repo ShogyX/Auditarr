@@ -3,7 +3,8 @@ const LIVE_BASE = "http://localhost:8000";
 const USERNAME = "visual_test";
 const PASSWORD = "visual-test-pw-1!";
 test.describe.configure({ mode: "serial" });
-let cachedAuth: any = null;
+type Auth = { user: unknown; tokens: { access_token: string; refresh_token: string } };
+let cachedAuth: Auth | null = null;
 async function loginAndSeed(page: Page) {
   if (!cachedAuth) {
     const ctx = await request.newContext();
@@ -14,7 +15,7 @@ async function loginAndSeed(page: Page) {
     cachedAuth = { user, tokens };
     await ctx.dispose();
   }
-  await page.addInitScript((auth: any) => {
+  await page.addInitScript((auth: Auth) => {
     window.localStorage.setItem("auditarr.auth", JSON.stringify({ state: { user: auth.user, tokens: { accessToken: auth.tokens.access_token, refreshToken: auth.tokens.refresh_token, expiresAt: Date.now() + 3600_000 } }, version: 0 }));
     window.localStorage.setItem("auditarr.ui", JSON.stringify({ state: { theme: "dark", accent: "#6052ff", nav: "side" }, version: 0 }));
   }, cachedAuth);

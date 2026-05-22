@@ -1117,8 +1117,14 @@ select.settings-input {
 }
 .files-table {
   width: 100%;
-  border-collapse: collapse;
-  font-size: 12.5px;
+  /* Stage 14 — bump from 12.5px to 13px to match the design's
+     .tbl body text. Pairs with the mono header restyle above. */
+  font-size: 13px;
+  /* Stage 14 — switch from border-collapse to border-spacing 0
+     so the sticky header's bottom border doesn't double up with
+     the first row's top border under the new design baseline. */
+  border-collapse: separate;
+  border-spacing: 0;
   /* Stage 02 — fixed layout is required for the colgroup-driven
      column widths the resize handles set. Without this, the
      browser ignores explicit widths and lays out by content. */
@@ -1132,13 +1138,18 @@ select.settings-input {
   position: sticky;
   top: 0;
   z-index: 1;
-  background: var(--surface-sunk);
+  /* Stage 14 — align with the design package's .tbl baseline:
+     surface-2 background, muted (not muted-2) text, mono header
+     font, lighter weight. The whole table inherits the design
+     vocabulary without giving up the resize/sort affordances. */
+  background: var(--surface-2);
   text-align: left;
   font-size: 10.5px;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  font-weight: 600;
-  color: var(--muted-2);
+  font-weight: 500;
+  font-family: var(--font-mono);
+  color: var(--muted);
   /* v1.9 UI/UX Sprint 2 (5b): density-aware cell padding. */
   padding: var(--cell-pad-y) var(--cell-pad-x);
   border-bottom: 1px solid var(--border);
@@ -1195,10 +1206,14 @@ select.settings-input {
   background: var(--hover);
 }
 .files-table-row.is-selected {
-  background: color-mix(in oklab, var(--accent) 8%, var(--surface));
+  /* Stage 14 — align with the design's .tbl tr.is-selected which
+     uses --accent-soft + an inset 3px accent stripe on the first
+     content column. */
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 0 var(--accent);
 }
 .files-table-row.is-selected:hover {
-  background: color-mix(in oklab, var(--accent) 14%, var(--surface));
+  background: color-mix(in oklch, var(--accent) 14%, var(--accent-soft));
 }
 
 .files-table-check {
