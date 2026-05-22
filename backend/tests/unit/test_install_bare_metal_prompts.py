@@ -26,6 +26,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 # v1.10: PR #67 moved the per-method installers into
 # ``scripts/install/``; the wrapper ``install.sh`` at the repo
@@ -34,6 +36,18 @@ SCRIPT = REPO_ROOT / "scripts" / "install" / "install-bare-metal.sh"
 if not SCRIPT.exists():
     # Backwards-compat fallback for pre-PR-67 checkouts.
     SCRIPT = REPO_ROOT / "install-bare-metal.sh"
+
+# These tests assert structural properties of the source repo's
+# bash installer. Production deploys (``/opt/auditarr/``) don't
+# necessarily ship the installer alongside the backend — skip
+# rather than fail if the script isn't reachable.
+pytestmark = pytest.mark.skipif(
+    not SCRIPT.exists(),
+    reason=(
+        "install-bare-metal.sh not present in this checkout — "
+        "structural test only runs against the source repo."
+    ),
+)
 
 
 def _function_body(text: str, name: str) -> str:
