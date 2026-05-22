@@ -1023,3 +1023,45 @@
 .flex-wrap { flex-wrap: wrap; }
 .sep { width: 1px; height: 16px; background: var(--border); margin: 0 4px; }
 
+/* ── responsive — Stage 15 ──────────────────────────────────
+   Auditarr is desktop-first (it's an admin/library app, mostly
+   used at the keyboard) but should degrade gracefully on a
+   tablet or phone if an operator pulls it up to check on a
+   scan. Two breakpoints:
+
+     * ≤ 1024px (tablet): sidebar narrows to 188px, brand text
+       drops, page padding tightens. Link labels stay visible
+       — without a hamburger menu, hiding them would leave the
+       rail unnavigable.
+
+     * ≤ 640px (phone): sidebar fully hides (no hamburger yet —
+       acceptable for an admin app; operators can still reach
+       every page via ⌘K palette which works without a sidebar).
+       Topbar's command pill collapses to icon-only. Page
+       padding tightens further. Tables get horizontal scroll
+       via .files-table-wrap.
+   ─────────────────────────────────────────────────────────── */
+@media (max-width: 1024px) {
+  :root { --sidebar-w: 188px; }
+  .sidebar .sb-brand-sub { display: none; }
+  .page-body { padding: 18px 16px 40px; }
+  .tb-cmd { width: 200px; }
+}
+
+@media (max-width: 640px) {
+  :root { --sidebar-w: 0px; --header-h: 48px; }
+  .sidebar { display: none; }
+  .app { grid-template-columns: 1fr; }
+  .topbar { padding: 0 12px; gap: 8px; }
+  .tb-cmd { width: auto; padding: 6px 10px; }
+  .tb-cmd .kbd, .tb-cmd > span { display: none; }
+  .page-body, .page { padding: 14px 12px 32px; }
+
+  /* Dashboard grids stack to one column on phone. Pulse strip
+     stacks to 2 columns so STACK/LIBRARY/ISSUES/TRANSCODES still
+     read at a glance without horizontal scroll. */
+  .dash-grid, .dash-row-2, .dash-row-3 { grid-template-columns: 1fr; }
+  .pulse-strip { grid-template-columns: repeat(2, 1fr); }
+  .pulse-cell { padding: 12px 14px; }
+}
+
