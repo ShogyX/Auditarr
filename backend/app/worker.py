@@ -364,6 +364,51 @@ async def analyze_playback(ctx: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+# ── v1.10: proactive engine tick ─────────────────────────────
+async def proactive_tick(ctx: dict[str, Any]) -> dict[str, Any]:
+    """Daily cron: run the proactive engine + auto-approval pipeline.
+
+    Schedule is staggered against ``analyze_playback`` (03:00 UTC)
+    so the two analyzers don't contend for the same playback_events
+    read window. The proactive engine reads ``PlaybackDevice``
+    aggregates + ``operator_context`` rather than scanning
+    ``playback_events`` directly, so the load is light — but the
+    one-hour offset keeps logs readable.
+
+    Errors are caught and surfaced through the return value rather
+    than re-raised; an arq cron that crashes can poison the worker
+    until the next restart, and the operator's review queue
+    losing one day of suggestions is less bad than the worker
+    going down."""
+    db = ctx["db"]
+    from app.services.proactive import ProactiveAutoApprovalService
+
+    async with db.session() as session:
+        svc = ProactiveAutoApprovalService(session=session)
+        try:
+            result = await svc.run_once()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("worker.proactive_tick.failed", error=str(exc))
+            return {"error": str(exc)}
+
+    log.info(
+        "worker.proactive_tick",
+        generated=result.suggestions_generated,
+        persisted=result.suggestions_persisted,
+        deployed=result.rules_auto_deployed,
+        blocked_by_cap=result.rules_blocked_by_concurrency_cap,
+    )
+    return {
+        "suggestions_generated": result.suggestions_generated,
+        "suggestions_persisted": result.suggestions_persisted,
+        "rules_auto_deployed": result.rules_auto_deployed,
+        "rules_blocked_by_concurrency_cap": (
+            result.rules_blocked_by_concurrency_cap
+        ),
+        "auto_approve_active": result.auto_approve_active,
+    }
+
+
 # ── Lifecycle ────────────────────────────────────────────────
 async def startup(ctx: dict[str, Any]) -> None:
     settings = get_settings()
@@ -830,6 +875,7 @@ class WorkerSettings:
         poll_integrations,
         poll_playback,
         analyze_playback,
+        proactive_tick,
         automation_tick,
         optimization_tick,
         routed_transcode_poll_tick,
@@ -860,6 +906,17 @@ class WorkerSettings:
             # (one bounded SELECT against the indexed playback_events
             # table), so we don't bother spreading it across the hour.
             hour={3},
+            minute={0},
+            run_at_startup=False,
+        ),
+        cron(
+            proactive_tick,
+            name="proactive_tick",
+            # Daily at 04:00 UTC — one hour after analyze_playback so
+            # the two analyzers don't contend for the playback table
+            # and the operator's morning rule-review queue gets a
+            # fresh batch of proactive suggestions to review.
+            hour={4},
             minute={0},
             run_at_startup=False,
         ),
