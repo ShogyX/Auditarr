@@ -1,38 +1,30 @@
 /**
- * Stage 20 — Integration grid tile.
+ * Stage 20–21 — Integration grid tile.
  *
- * Matches the new design's "Configured integrations" treatment:
- * each integration renders as a card tile inside a responsive
- * 2-to-4 column grid (instead of a vertical accordion row).
+ * The new design renders configured integrations as larger card
+ * tiles in a responsive grid. Each tile is the single home for
+ * one connector's settings — clicking the chevron reveals
+ * kind-specific drill-in content:
  *
- * Tile anatomy:
+ *   • Plex / Jellyfin / Emby  → library discovery + promote panel
+ *   • Sonarr / Radarr / Bazarr → per-integration path mappings
+ *   • VirusTotal              → quota windows + lookup queue size
  *
- *   ┌────────────────────────────────────────────────┐
- *   │  [Pl] Plex                  plex   ok  Active  │
- *   │       https://plex.local:32400                  │
- *   │                                                 │
- *   │  Healthy                                        │
- *   │                                                 │
- *   │  SESSIONS 24H        TRANSCODES 24H             │
- *   │  26                  11                         │
- *   │                                                 │
- *   │  ↻ Sync now                          v1.40.4   │
- *   └────────────────────────────────────────────────┘
- *
- * The bottom row carries the sync icon + version. Edit / Pause /
- * Delete render as small icon buttons aligned right next to Sync
- * now.
- *
- * The "Connect a new service" tile lives at the end of the grid
- * and is its own variant — same card geometry, dashed border,
- * centred ``+`` glyph, three connector kind chips underneath.
+ * The bottom action bar holds Sync now / Edit / Pause / Delete.
  */
+
+import { useState } from "react";
 
 import { Icon } from "@/components/ui/Icon";
 import { Pill, Tag } from "@/components/ui/Pill";
 import type { Integration } from "@/hooks/useIntegrations";
+import { usePathMappings } from "@/hooks/useRuntimeSettings";
+import { useVirustotalStatus } from "@/hooks/useIntegrations";
+import { fmtNum } from "@/lib/format";
 
 import { HealthPill } from "./HealthPill";
+import { IntegrationDiscoverPanel } from "./IntegrationDiscoverPanel";
+import { PathMappingsForIntegration } from "@/features/settings/PathMappingsPanel";
 
 export interface IntegrationGridTileProps {
   integration: Integration;
@@ -42,9 +34,7 @@ export interface IntegrationGridTileProps {
   onDelete: () => void;
 }
 
-/** Per-kind avatar colour + 2-letter glyph. The design uses the
- *  brand-recognisable colour for each integration kind; anything
- *  unrecognised falls back to a muted grey. */
+/** Per-kind avatar colour + 2-letter glyph. */
 const KIND_TILE: Record<string, { bg: string; fg: string; code: string }> = {
   plex: { bg: "#e5a00d", fg: "#1a1a1a", code: "Pl" },
   jellyfin: { bg: "#00a4dc", fg: "#fff", code: "Je" },
@@ -60,9 +50,9 @@ const KIND_TILE: Record<string, { bg: string; fg: string; code: string }> = {
   "ai-provider": { bg: "#444866", fg: "#fff", code: "AI" },
 };
 
-/** Pull a URL or host out of the integration's config blob. Different
- *  kinds store the endpoint under different keys (``base_url``,
- *  ``url``, ``host``). Returns null if nothing is configured. */
+const MEDIA_SERVERS = new Set(["plex", "jellyfin", "emby"]);
+const ARR_STACK = new Set(["sonarr", "radarr", "bazarr"]);
+
 function urlFor(integration: Integration): string | null {
   const cfg = integration.config ?? {};
   const keys = ["base_url", "url", "endpoint", "host", "server"];
@@ -73,9 +63,6 @@ function urlFor(integration: Integration): string | null {
   return null;
 }
 
-/** Pull a version string from the integration's config, if present.
- *  v1.40.4, v10.9.7 etc surface in the bottom-right corner of the
- *  tile per the design. */
 function versionFor(integration: Integration): string | null {
   const cfg = integration.config ?? {};
   const keys = ["version", "server_version", "app_version"];
@@ -101,26 +88,29 @@ export function IntegrationGridTile({
   const url = urlFor(integration);
   const version = versionFor(integration);
 
+  const [expanded, setExpanded] = useState(false);
+  const drillInLabel = drillInLabelFor(integration.kind);
+
   return (
     <div className="card" style={{ display: "flex", flexDirection: "column" }}>
       <div
         style={{
           display: "flex",
           alignItems: "flex-start",
-          gap: 12,
-          padding: "14px 14px 8px",
+          gap: 14,
+          padding: "18px 18px 10px",
         }}
       >
         <div
           aria-hidden
           style={{
-            width: 36,
-            height: 36,
-            borderRadius: 7,
+            width: 44,
+            height: 44,
+            borderRadius: 9,
             display: "grid",
             placeItems: "center",
             fontWeight: 700,
-            fontSize: 13,
+            fontSize: 15,
             letterSpacing: "-0.01em",
             background: tile.bg,
             color: tile.fg,
@@ -140,7 +130,7 @@ export function IntegrationGridTile({
           >
             <span
               className="truncate"
-              style={{ fontSize: 14, fontWeight: 500 }}
+              style={{ fontSize: 15, fontWeight: 500 }}
               title={integration.name}
             >
               {integration.name}
@@ -168,21 +158,50 @@ export function IntegrationGridTile({
 
       <div
         style={{
-          padding: "0 14px 14px",
+          padding: "0 18px 14px",
           fontSize: 13,
           color: "var(--text-2)",
           flex: 1,
+          minHeight: 36,
         }}
       >
         {integration.health_detail ?? (integration.enabled ? "Healthy" : "Paused")}
       </div>
+
+      {drillInLabel ? (
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          aria-expanded={expanded}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            padding: "8px 18px",
+            borderTop: "1px solid var(--border)",
+            background: "transparent",
+            cursor: "pointer",
+            fontSize: 12,
+            color: "var(--muted)",
+            textAlign: "left",
+            transition: "color 120ms ease",
+          }}
+        >
+          <Icon name={expanded ? "chev_down" : "chev_right"} size={12} />
+          <span>{drillInLabel}</span>
+        </button>
+      ) : null}
+
+      {expanded ? (
+        <DrillIn integration={integration} />
+      ) : null}
 
       <div
         style={{
           display: "flex",
           alignItems: "center",
           gap: 6,
-          padding: "10px 12px",
+          padding: "10px 14px",
           borderTop: "1px solid var(--border)",
           background: "var(--surface-2)",
         }}
@@ -243,9 +262,192 @@ export function IntegrationGridTile({
   );
 }
 
-/** Stage 20 — empty "Connect a new service" tile that lives at the
- *  end of the grid. Same card geometry as the configured tiles but
- *  with a dashed border and a centred ``+`` glyph. */
+function drillInLabelFor(kind: string): string | null {
+  if (MEDIA_SERVERS.has(kind)) return "Libraries & path mappings";
+  if (ARR_STACK.has(kind)) return "Path mappings";
+  if (kind === "virustotal") return "Quota & queue";
+  return null;
+}
+
+function DrillIn({ integration }: { integration: Integration }) {
+  if (MEDIA_SERVERS.has(integration.kind)) {
+    return (
+      <div
+        style={{
+          borderTop: "1px solid var(--border)",
+          background: "var(--surface-sunk)",
+          padding: "12px 14px",
+          display: "flex",
+          flexDirection: "column",
+          gap: 12,
+        }}
+      >
+        <IntegrationDiscoverPanel integration={integration} />
+        <InlinePathMappings integrationId={integration.id} />
+      </div>
+    );
+  }
+  if (ARR_STACK.has(integration.kind)) {
+    return (
+      <div
+        style={{
+          borderTop: "1px solid var(--border)",
+          background: "var(--surface-sunk)",
+          padding: "12px 14px",
+        }}
+      >
+        <InlinePathMappings integrationId={integration.id} />
+      </div>
+    );
+  }
+  if (integration.kind === "virustotal") {
+    return <VirusTotalDrillIn />;
+  }
+  return null;
+}
+
+/** Stage 21 — per-integration path mapping editor wrapped in the
+ *  drill-in surface. Reuses the same component the Settings page
+ *  mounts in PathMappingsPanel, but scoped to one integration. */
+function InlinePathMappings({ integrationId }: { integrationId: string }) {
+  const pm = usePathMappings();
+  if (pm.isLoading) {
+    return (
+      <div className="text-[12px] text-muted">Loading path mappings…</div>
+    );
+  }
+  const found = pm.data?.integrations.find(
+    (i) => i.integration_id === integrationId,
+  );
+  if (!found) {
+    return (
+      <div className="text-[12px] text-muted">
+        No path-mapping slot for this integration yet — save the
+        connector first.
+      </div>
+    );
+  }
+  return <PathMappingsForIntegration integration={found} />;
+}
+
+/** Stage 21 — inline VT quota + queue display, lifted from the
+ *  page-level VirusTotalCard so its information lives inside the
+ *  VirusTotal tile rather than in a separate card below the grid. */
+function VirusTotalDrillIn() {
+  const status = useVirustotalStatus();
+  if (status.isLoading) {
+    return (
+      <div
+        style={{
+          borderTop: "1px solid var(--border)",
+          background: "var(--surface-sunk)",
+          padding: 14,
+          fontSize: 12,
+          color: "var(--muted)",
+        }}
+      >
+        Loading quota…
+      </div>
+    );
+  }
+  if (status.isError || !status.data) return null;
+  const data = status.data;
+  if (!data.configured) return null;
+  const rows: { label: string; help: string; used: number; cap: number }[] = [
+    {
+      label: "Per-minute",
+      help: "VT's physical free-tier ceiling",
+      used: data.minute_used,
+      cap: data.minute_cap,
+    },
+    {
+      label: "Per-day",
+      help: "Resets at UTC midnight",
+      used: data.day_used,
+      cap: data.day_cap,
+    },
+    {
+      label: "Per-month",
+      help: "Resets on the 1st of each UTC month",
+      used: data.month_used,
+      cap: data.month_cap,
+    },
+  ];
+  return (
+    <div
+      style={{
+        borderTop: "1px solid var(--border)",
+        background: "var(--surface-sunk)",
+        padding: 14,
+        display: "flex",
+        flexDirection: "column",
+        gap: 12,
+      }}
+    >
+      {rows.map((r) => {
+        const pct = r.cap > 0 ? Math.min(100, Math.round((r.used / r.cap) * 100)) : 0;
+        const sev = pct >= 90 ? "var(--sev-error)" : pct >= 60 ? "var(--sev-warn)" : "var(--accent)";
+        return (
+          <div key={r.label} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 8 }}>
+              <div>
+                <div style={{ fontSize: 12, fontWeight: 500 }}>{r.label}</div>
+                <div style={{ fontSize: 11, color: "var(--muted-2)" }}>{r.help}</div>
+              </div>
+              <div style={{ fontSize: 12, fontVariantNumeric: "tabular-nums", color: "var(--muted)" }}>
+                {fmtNum(r.used)} / {fmtNum(r.cap)}
+              </div>
+            </div>
+            <div
+              style={{
+                height: 6,
+                width: "100%",
+                background: "var(--surface)",
+                border: "1px solid var(--border)",
+                borderRadius: 99,
+                overflow: "hidden",
+              }}
+            >
+              <div
+                style={{ width: `${pct}%`, height: "100%", background: sev }}
+                role="progressbar"
+                aria-valuenow={r.used}
+                aria-valuemin={0}
+                aria-valuemax={r.cap}
+              />
+            </div>
+          </div>
+        );
+      })}
+      <div
+        style={{
+          display: "flex",
+          alignItems: "baseline",
+          justifyContent: "space-between",
+          borderTop: "1px solid var(--border)",
+          paddingTop: 10,
+        }}
+      >
+        <div>
+          <div style={{ fontSize: 12, fontWeight: 500 }}>Files awaiting lookup</div>
+          <div style={{ fontSize: 11, color: "var(--muted-2)" }}>
+            Hashed files with no VT result yet
+          </div>
+        </div>
+        <div style={{ fontSize: 18, fontWeight: 600, fontVariantNumeric: "tabular-nums" }}>
+          {fmtNum(data.queue_size)}
+        </div>
+      </div>
+      {data.last_check_at ? (
+        <div style={{ fontSize: 11, color: "var(--muted-2)" }}>
+          Last lookup: {new Date(data.last_check_at).toLocaleString()}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** Stage 20 — empty "Connect a new service" tile. */
 export function IntegrationConnectTile({
   onClick,
   hintKinds = ["qBittorrent", "Prowlarr", "Custom webhook"],
@@ -263,31 +465,31 @@ export function IntegrationConnectTile({
         border: "1px dashed var(--border-strong)",
         cursor: "pointer",
         textAlign: "center",
-        padding: "24px 16px",
+        padding: "32px 16px",
         display: "flex",
         flexDirection: "column",
         alignItems: "center",
         justifyContent: "center",
-        gap: 8,
+        gap: 10,
         color: "var(--muted)",
-        minHeight: 188,
+        minHeight: 232,
       }}
       aria-label="Connect a new service"
     >
       <span
         aria-hidden
         style={{
-          width: 36,
-          height: 36,
+          width: 44,
+          height: 44,
           borderRadius: "50%",
           border: "1px solid var(--border-strong)",
           display: "grid",
           placeItems: "center",
         }}
       >
-        <Icon name="plus" size={16} />
+        <Icon name="plus" size={18} />
       </span>
-      <div style={{ fontSize: 13.5, fontWeight: 500, color: "var(--text-2)" }}>
+      <div style={{ fontSize: 14, fontWeight: 500, color: "var(--text-2)" }}>
         Connect a new service
       </div>
       <div style={{ fontSize: 11.5, color: "var(--muted-2)" }}>

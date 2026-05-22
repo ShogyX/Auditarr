@@ -44,12 +44,6 @@ import { cn } from "@/lib/cn";
 import { ConfiguredIntegrationsCard } from "./ConfiguredIntegrationsCard";
 import { ConnectorDirectoryPopover } from "./ConnectorDirectoryPopover";
 import { IntegrationConnectDialog } from "./IntegrationConnectDialog";
-import { VirusTotalCard } from "./VirusTotalCard";
-// v1.9 Stage 2.1 — path-mappings editor moved here from
-// Settings → Integrations. The Settings tab is gone; this is now
-// the canonical home for the surface (and the page is the natural
-// place: path mappings exist BECAUSE integrations exist).
-import { PathMappingsPanel } from "@/features/settings/PathMappingsPanel";
 
 type HealthFilter = "all" | "ok" | "degraded" | "error";
 const HEALTH_FILTERS: { key: HealthFilter; label: string }[] = [
@@ -280,19 +274,12 @@ export function IntegrationsPage() {
           }}
         />
 
-        {/* VirusTotal and Path Mappings are independent panels;
-            on xl they sit side-by-side. */}
-        <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
-          {/* Stage 10 (v1.7) — VirusTotal quota + queue card. */}
-          <VirusTotalCard />
-
-          {/* v1.9 Stage 2.1 — path-mappings editor. Moved from
-              Settings → Integrations sub-tab; this is now its only
-              home. The panel surfaces every integration's
-              ``config.path_mappings`` and the global mapping layer
-              in one editor. */}
-          <PathMappingsPanel />
-        </div>
+        {/* Stage 21 — VirusTotal quota and per-integration path
+            mappings used to live as separate cards below the grid.
+            They now ride inside each integration's own tile via the
+            chevron drill-in; the bottom of the page stays clean.
+            Global path mappings + the full multi-integration editor
+            remain available at /settings?section=path-mappings. */}
       </div>
 
       {connectingKind ? (

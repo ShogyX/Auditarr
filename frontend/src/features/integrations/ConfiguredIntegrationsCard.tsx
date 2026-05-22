@@ -80,8 +80,8 @@ export function ConfiguredIntegrationsCard({
     <div
       style={{
         display: "grid",
-        gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))",
-        gap: 14,
+        gridTemplateColumns: "repeat(auto-fill, minmax(360px, 1fr))",
+        gap: 16,
       }}
     >
       {integrations.data.map((i) => (

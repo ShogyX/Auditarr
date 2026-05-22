@@ -134,7 +134,7 @@ interface RowDraft {
   origTo: string;
 }
 
-function PathMappingsForIntegration({
+export function PathMappingsForIntegration({
   integration,
 }: {
   integration: PathMappingsIntegration;
