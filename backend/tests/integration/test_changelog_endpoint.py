@@ -153,6 +153,27 @@ async def test_changelog_endpoint_requires_auth(
     assert r.status_code == 401
 
 
+def _changelog_findable() -> bool:
+    """Walk up from this test file looking for a CHANGELOG.md, the
+    same way the endpoint's ``_find_changelog`` does. Returns True
+    only when one is reachable — production installs that ship
+    just the backend don't carry the changelog and the test should
+    skip rather than 404-fail."""
+    p = Path(__file__).resolve()
+    for parent in [p.parent] + list(p.parents):
+        if (parent / "CHANGELOG.md").exists():
+            return True
+    return False
+
+
+@pytest.mark.skipif(
+    not _changelog_findable(),
+    reason=(
+        "CHANGELOG.md not reachable from this checkout — endpoint test "
+        "only runs against the source repo, not against backend-only "
+        "production deploys."
+    ),
+)
 @pytest.mark.asyncio
 async def test_changelog_endpoint_returns_200_for_authenticated_user(
     auth_client: AsyncClient,
