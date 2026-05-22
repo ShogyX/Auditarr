@@ -49,6 +49,7 @@ async def scan_library(
     mode: str = "full",
     follow_symlinks: bool = False,
     run_id: str | None = None,
+    scope_path: str | None = None,
 ) -> dict[str, Any]:
     """Run a scan for a single library and return the report as a dict.
 
@@ -92,7 +93,11 @@ async def scan_library(
         scanner = Scanner(session=session, event_bus=bus, ffprobe=ffprobe)
         report = await scanner.scan(
             library,
-            options=ScanOptions(mode=mode, follow_symlinks=follow_symlinks),
+            options=ScanOptions(
+                mode=mode,
+                follow_symlinks=follow_symlinks,
+                scope_path=scope_path,
+            ),
             run=run,
         )
         await session.commit()

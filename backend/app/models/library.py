@@ -40,6 +40,20 @@ class Library(Base, TimestampMixin):
 
     # Scan scheduling.
     scan_interval_minutes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    # v1.10 — explicit operator opt-in for ANY automatic scan against
+    # this library (schedule cron tick + webhook-triggered partial
+    # scans). False on every existing and new row by migration. Manual
+    # scans (POST /scans/libraries/{id}) bypass this gate so the
+    # operator always has a way to scan on demand. The flag exists
+    # because the schedule executor was running operator-created
+    # Schedule rows without a clear kill switch, which made even an
+    # accidental schedule noisy.
+    auto_scan_enabled: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default="false",
+    )
     last_scan_at: Mapped[_dt.datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )

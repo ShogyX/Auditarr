@@ -171,3 +171,108 @@ async def test_scanner_handles_missing_root(
     report = await scanner.scan(library)
     assert report.status == "failed"
     assert "does not exist" in (report.error or "")
+
+
+# ── v1.10 scope_path / partial scans ─────────────────────────
+@pytest.mark.asyncio
+async def test_partial_scan_walks_only_scope_path(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """A scan with ``scope_path`` set should only see files under
+    that sub-path, regardless of what else lives in the library."""
+    library_root = tmp_path / "library"
+    library_root.mkdir()
+    _seed(library_root)
+    # Add a second movie outside the scope we'll request.
+    other = library_root / "Movies" / "Other Movie (2021)"
+    other.mkdir(parents=True)
+    (other / "other.mkv").write_bytes(b"x" * 100)
+
+    library = Library(name="movies", root_path=str(library_root), kind="movies")
+    await LibraryRepository(session).add(library)
+    await session.commit()
+
+    bus = EventBus()
+    scanner = Scanner(session=session, event_bus=bus, ffprobe=StubFfprobe())  # type: ignore[arg-type]
+    scope = str(library_root / "Movies" / "Cool Movie (2020)")
+    report = await scanner.scan(
+        library,
+        options=ScanOptions(mode="targeted", scope_path=scope),
+    )
+
+    assert report.status == "completed"
+    # The Cool Movie folder contains 6 seeded files; Other Movie's
+    # 1 file should NOT show up because it's outside the scope.
+    assert report.files_seen == 6
+    page = await MediaRepository(session).list(limit=100)
+    names = {item.filename for item in page.items}
+    assert "other.mkv" not in names
+    assert "movie.mkv" in names
+
+
+@pytest.mark.asyncio
+async def test_partial_scan_does_not_orphan_files_outside_scope(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """A partial scan must NOT mark every file outside its scope as
+    orphaned — that's the orphan-sweep bug the v1.10 gate prevents."""
+    library_root = tmp_path / "library"
+    library_root.mkdir()
+    _seed(library_root)
+    other = library_root / "Movies" / "Other Movie (2021)"
+    other.mkdir(parents=True)
+    (other / "other.mkv").write_bytes(b"x" * 100)
+
+    library = Library(name="movies", root_path=str(library_root), kind="movies")
+    await LibraryRepository(session).add(library)
+    await session.commit()
+
+    bus = EventBus()
+    scanner = Scanner(session=session, event_bus=bus, ffprobe=StubFfprobe())  # type: ignore[arg-type]
+    # First, a full scan to populate both folders.
+    await scanner.scan(library)
+    page = await MediaRepository(session).list(limit=100)
+    assert any(item.filename == "other.mkv" for item in page.items)
+
+    # Now a partial scan of the Cool Movie folder. other.mkv is
+    # outside the scope and MUST NOT be marked orphaned.
+    scope = str(library_root / "Movies" / "Cool Movie (2020)")
+    report = await scanner.scan(
+        library,
+        options=ScanOptions(mode="targeted", scope_path=scope),
+    )
+    assert report.files_orphaned == 0
+
+    page = await MediaRepository(session).list(limit=100)
+    other_row = next(i for i in page.items if i.filename == "other.mkv")
+    assert other_row.is_orphaned is False
+
+
+@pytest.mark.asyncio
+async def test_partial_scan_rejects_path_outside_library_root(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """A ``scope_path`` outside the library root must be rejected
+    before any filesystem walk — this is the path-traversal guard
+    that protects against a malicious webhook payload."""
+    library_root = tmp_path / "library"
+    library_root.mkdir()
+    _seed(library_root)
+    # A directory that is NOT a descendant of library_root.
+    outsider = tmp_path / "elsewhere"
+    outsider.mkdir()
+
+    library = Library(name="movies", root_path=str(library_root), kind="movies")
+    await LibraryRepository(session).add(library)
+    await session.commit()
+
+    bus = EventBus()
+    scanner = Scanner(session=session, event_bus=bus, ffprobe=StubFfprobe())  # type: ignore[arg-type]
+    report = await scanner.scan(
+        library,
+        options=ScanOptions(mode="targeted", scope_path=str(outsider)),
+    )
+    # The ValueError is caught + recorded as a failed run, not
+    # propagated to the caller. Either way, no files are seen.
+    assert report.status == "failed"
+    assert report.files_seen == 0
