@@ -47,6 +47,11 @@ export function LibraryEditDialog({
   const [rootPath, setRootPath] = useState("");
   const [kind, setKind] = useState<Kind>("movies");
   const [scanIntervalMinutes, setScanIntervalMinutes] = useState<number>(0);
+  // v1.10 — explicit operator opt-in for automatic scanning.
+  // Defaults off on every new library; existing libraries also
+  // default off after the migration. Manual "Run scan" still works
+  // regardless.
+  const [autoScanEnabled, setAutoScanEnabled] = useState<boolean>(false);
 
   // Sync inputs whenever the dialog opens with a new library.
   useEffect(() => {
@@ -55,6 +60,7 @@ export function LibraryEditDialog({
       setRootPath(library.root_path);
       setKind((library.kind as Kind) ?? "movies");
       setScanIntervalMinutes(library.scan_interval_minutes ?? 0);
+      setAutoScanEnabled(library.auto_scan_enabled ?? false);
     }
   }, [library]);
 
@@ -80,6 +86,9 @@ export function LibraryEditDialog({
       scanIntervalMinutes !== (library.scan_interval_minutes ?? 0)
     ) {
       patch.scan_interval_minutes = scanIntervalMinutes;
+    }
+    if (autoScanEnabled !== (library.auto_scan_enabled ?? false)) {
+      patch.auto_scan_enabled = autoScanEnabled;
     }
 
     if (Object.keys(patch).length === 0) {
@@ -159,7 +168,32 @@ export function LibraryEditDialog({
               }
             />
             <span className="text-[11px] text-muted-2">
-              0 disables automatic scans for this library.
+              0 disables time-based scans. Schedules also require
+              the toggle below.
+            </span>
+          </label>
+          {/* v1.10 — explicit operator opt-in for ANY automatic
+              scanning of this library. Schedules + webhook-
+              triggered partial scans both honour this gate;
+              manual "Run scan" still works regardless. */}
+          <label className="flex items-start gap-2 text-[12px] py-1">
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              checked={autoScanEnabled}
+              onChange={(e) => setAutoScanEnabled(e.target.checked)}
+            />
+            <span>
+              <span className="font-medium">
+                Allow automatic scans
+              </span>
+              <span className="block text-[11px] text-muted-2 mt-0.5">
+                When off, this library is only scanned when you
+                click "Run scan" manually. Schedules and webhook-
+                triggered partial scans both require this. Off by
+                default to keep the audit log quiet on a fresh
+                install.
+              </span>
             </span>
           </label>
         </div>

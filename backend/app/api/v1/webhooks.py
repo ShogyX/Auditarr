@@ -48,7 +48,7 @@ router = APIRouter(prefix="/webhooks", tags=["webhooks"])
 # ``/integrations/{id}/webhook-secret`` rotate endpoint imports this
 # set so it can refuse to mint a URL the receiver would just 404 on.
 WEBHOOK_RECEIVER_KINDS: frozenset[str] = frozenset(
-    {"sonarr", "radarr", "plex", "jellyfin"}
+    {"sonarr", "radarr", "plex", "jellyfin", "bazarr"}
 )
 _SUPPORTED_KINDS = WEBHOOK_RECEIVER_KINDS
 

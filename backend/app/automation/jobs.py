@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 # ``jobs`` to populate the singleton).
 from app.automation.types import JobCatalogue, JobSpec
 from app.core.exceptions import NotFoundError
+from app.core.logging import get_logger
 from app.integrations.manager import IntegrationManager
 from app.integrations.tag_sync import IntegrationTagSync
 from app.security.secrets import get_secret_box
@@ -32,6 +33,8 @@ from app.services.repositories import (
 )
 from app.services.rules_service import RulesService
 
+log = get_logger("auditarr.automation.jobs", category="automation")
+
 
 # ── Library scan ─────────────────────────────────────────────
 async def _run_scan_library(
@@ -41,6 +44,36 @@ async def _run_scan_library(
     library = await LibraryRepository(session).get(library_id)
     if library is None:
         raise NotFoundError(f"Library {library_id!r} not found")
+
+    # v1.10 scan-noise gate. The schedule executor runs from the
+    # per-minute automation cron tick; without this check, any
+    # ``scan_library`` Schedule row fires regardless of whether the
+    # operator actually wants automatic scanning for that library.
+    # Manual scans (``POST /scans/libraries/{id}``) bypass this
+    # gate because they're an explicit operator action.
+    if not library.auto_scan_enabled:
+        log.info(
+            "scan.auto_disabled",
+            library_id=library.id,
+            library_name=library.name,
+            reason="library.auto_scan_enabled is false",
+        )
+        bus = ctx.get("bus")
+        if bus is not None:
+            await bus.emit(
+                "scan.skipped",
+                {
+                    "library_id": library.id,
+                    "reason": "auto_scan_disabled",
+                },
+                source="scheduler",
+            )
+        return {
+            "status": "skipped",
+            "reason": "auto_scan_disabled",
+            "library_id": library.id,
+        }
+
     scanner = Scanner(
         session=session,
         event_bus=ctx["bus"],
@@ -52,6 +85,12 @@ async def _run_scan_library(
         options=ScanOptions(
             mode=args.get("mode", "full"),
             follow_symlinks=bool(args.get("follow_symlinks", False)),
+            # v1.10 — schedules may target a sub-path of the library
+            # (e.g. an operator-defined "scan only /movies/4K weekly"
+            # automation). Threading scope_path through from the
+            # schedule args lets us honour that without a second
+            # job type.
+            scope_path=args.get("scope_path"),
         ),
     )
     return {
