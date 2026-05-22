@@ -45,6 +45,9 @@ export default [
         // Storage
         localStorage: "readonly",
         sessionStorage: "readonly",
+        // Window helpers
+        getComputedStyle: "readonly",
+        CSSStyleDeclaration: "readonly",
         // Timers
         setTimeout: "readonly",
         clearTimeout: "readonly",

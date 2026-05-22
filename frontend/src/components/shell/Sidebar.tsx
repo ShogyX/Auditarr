@@ -1,175 +1,236 @@
+/**
+ * Sidebar — v1.10 redesign.
+ *
+ * Switches to the design package's ``.sidebar / .sb-*`` markup so the
+ * left rail visually matches the design tokens (mascot tile, mono
+ * version sub-line, section labels, severity-coloured count badges,
+ * left-edge accent rail on the active item, footer avatar + ⌘K hint).
+ *
+ * Routes are unchanged. The internal NavLink component bridges the
+ * design's plain ``<button class="sb-link" aria-current="page">``
+ * shape to React Router's active-route detection — we keep the
+ * existing semantics (deep-link, browser history) but render the
+ * classes the design's CSS targets.
+ */
+import type { ReactNode } from "react";
 import { NavLink } from "react-router-dom";
 
-import { Icon } from "@/components/ui/Icon";
+import { AvatarMenu } from "@/components/shell/AvatarMenu";
+import { Mascot } from "@/components/shell/Mascot";
+import { IconI, type IconName as IconIName } from "@/components/ui/IconI";
 import { useSystemVersion } from "@/hooks/useSystem";
 import { useUpdaterStatus } from "@/hooks/useUpdater";
+import { useCommandPaletteStore } from "@/stores/commandPaletteStore";
 import { cn } from "@/lib/cn";
-import { usePluginNavEntries } from "@/plugins/registry";
 
-import { AvatarMenu } from "./AvatarMenu";
-import { BrandMark } from "./BrandMark";
-import { CORE_NAV, NAV_GROUP_LABELS, type NavGroup } from "./nav";
+import { CORE_NAV, NAV_GROUP_LABELS, NAV_GROUP_ORDER } from "./nav";
 
 interface SidebarProps {
   /** Optional badge stat lookup, supplied once stats endpoint exists (Stage 8). */
-  stats?: Partial<Record<"issuesOpen" | "rulesEnabled" | "activeOptimizations", number>>;
+  stats?: Partial<
+    Record<"issuesOpen" | "rulesEnabled" | "activeOptimizations", number>
+  >;
+}
+
+function severityForBadge(value: number, kind?: "warn" | "high"): string {
+  // Design uses ``count.sev-warn`` / ``count.sev-high`` etc. We don't
+  // surface specific severity per nav item yet — default badges render
+  // as neutral counts; the design's coloured pill is reserved for
+  // explicit warnings (e.g. integration health degraded).
+  if (kind) return `sev-${kind}`;
+  if (value >= 10) return "sev-warn";
+  return "";
 }
 
 export function Sidebar({ stats }: SidebarProps) {
-  const pluginNav = usePluginNavEntries();
-  // Stage 11: surface the "update available" indicator next to the
-  // Help & updates nav entry. We keep the data fetch in Sidebar (not in
-  // CoreNav) because nav.ts is a pure config module and this only fires
-  // a single shared query that the help page reuses.
+  // Selecting the action (``setOpen``) rather than the ``open`` flag —
+  // we want the function the button invokes, not the boolean state.
+  const openCommandPalette = useCommandPaletteStore((state) => state.setOpen);
   const updaterStatus = useUpdaterStatus();
   const updateAvailable = updaterStatus.data?.has_update ?? false;
-
-  // Stage 5 audit fix (Issue 11): show the live image-stamped
-  // version rather than a hardcoded "v1.0". ``app_version`` is the
-  // release version that matches the changelog; ``sdk_version`` is
-  // the in-source schema version (only bumps on breaking releases).
-  // If the probe hasn't returned yet or fails, we fall back to the
-  // original hardcoded string so the chip never disappears mid-paint.
   const systemVersion = useSystemVersion();
   const liveVersion =
     systemVersion.data?.app_version ?? systemVersion.data?.sdk_version;
+  // While the version probe is in flight, render an em-dash so the
+  // chip never reads a fake version Auditarr never shipped (the
+  // old "v2.1.0" hardcoded fallback was misleading on slow boots).
   const versionLabel = liveVersion
     ? liveVersion.startsWith("v")
       ? liveVersion
       : `v${liveVersion}`
-    : "v1.0";
+    : "—";
 
   return (
-    <aside
-      className={cn(
-        "fixed inset-y-0 left-0 z-30 flex flex-col w-sidebar",
-        "bg-surface border-r border-border",
-      )}
-    >
-      <div className="flex items-center gap-2 px-4 h-header text-text">
-        <BrandMark size={28} />
-        <span className="text-[15px] font-semibold tracking-tight">Auditarr</span>
-        <span className="ml-auto font-mono text-[10.5px] text-muted">
-          {versionLabel}
-        </span>
+    <aside className="sidebar">
+      <div className="sb-brand">
+        <Mascot size={32} />
+        <div>
+          <div className="sb-brand-name">Auditarr</div>
+          <div className="sb-brand-sub">{versionLabel} · home-lab</div>
+        </div>
       </div>
 
-      <nav className="flex-1 overflow-y-auto px-2 pb-3 flex flex-col gap-0.5">
-        {/* v1.9 UI/UX Sprint 1 (5c): nav items chunk into three
-            visual groups (Workspace / Library / System) so 10+
-            entries don't read as one long unstructured list.
-            Each group header reuses the same style as the
-            existing Plugins divider. */}
-        {(["workspace", "library", "system"] as NavGroup[]).map((group, idx) => {
-          const items = CORE_NAV.filter((i) => (i.group ?? "workspace") === group);
+      <nav style={{ overflow: "auto", flex: 1, padding: "6px 0 12px 0" }}>
+        {NAV_GROUP_ORDER.map((group) => {
+          const items = CORE_NAV.filter((entry) => entry.group === group);
           if (items.length === 0) return null;
           return (
-            <div key={group} className="flex flex-col gap-0.5">
-              <div
-                className={cn(
-                  "px-3 pb-1 text-[10.5px] uppercase tracking-[0.08em] text-muted-2 font-semibold",
-                  idx === 0 ? "pt-3" : "pt-4",
-                )}
-              >
-                {NAV_GROUP_LABELS[group]}
-              </div>
+            <SidebarSection key={group} label={NAV_GROUP_LABELS[group]}>
               {items.map((item) => (
-                <NavItemLink
+                <SidebarLink
                   key={item.key}
                   to={item.path}
                   icon={item.icon}
                   label={item.label}
-                  badge={item.badgeKey ? stats?.[item.badgeKey] : undefined}
-                  /* v1.9 UI/UX Sprint 1 (5c): update-available dot
-                     moves from Help to Changelog. Updates have lived
-                     on Changelog since Stage 12; the Help dot was a
-                     stale leak. */
+                  count={item.badgeKey ? stats?.[item.badgeKey] : undefined}
+                  countSev={severityForBadge(
+                    item.badgeKey ? (stats?.[item.badgeKey] ?? 0) : 0,
+                  )}
                   dot={item.key === "changelog" && updateAvailable}
                   end={item.path === "/"}
                 />
               ))}
-            </div>
+            </SidebarSection>
           );
         })}
-
-        {pluginNav.length > 0 && (
-          <div className="flex flex-col gap-0.5">
-            <div className="px-3 pt-4 pb-1 text-[10.5px] uppercase tracking-[0.08em] text-muted-2 font-semibold">
-              Plugins
-            </div>
-            {pluginNav.map((entry) => (
-              <NavItemLink
-                key={entry.key}
-                to={`/plugins/${entry.key}`}
-                icon={entry.icon as never}
-                label={entry.label}
-                badge={entry.badge?.()}
-              />
-            ))}
-          </div>
-        )}
       </nav>
 
-      {/* v1.9 UI/UX Sprint 1 (3b): footer card becomes the AvatarMenu
-          trigger. Theme / accent / nav-layout — previously buried in
-          Settings → Workspace → Appearance — live in the popover.
-          Sign out + Account links live in the same menu so the bottom
-          of the sidebar is one focusable surface instead of three. */}
-      <div className="px-2 py-2 border-t border-border">
+      <div className="sb-foot">
+        {/* AvatarMenu hosts theme/accent/density/nav-layout/Account/
+            Sign-out. Without it mounted here those preferences are
+            only reachable via ⌘K → palette which operators don't
+            necessarily discover. The "stacked" variant matches the
+            sidebar's footer rhythm; the ⌘K hint pill remains the
+            second-row affordance. */}
         <AvatarMenu variant="stacked" align="top" />
+        <button
+          type="button"
+          className="sb-foot-cmd"
+          onClick={() => openCommandPalette(true)}
+          aria-label="Open command palette"
+          title="Command palette (⌘K)"
+        >
+          ⌘K
+        </button>
       </div>
     </aside>
   );
 }
 
-function NavItemLink({
+function SidebarSection({
+  label,
+  children,
+}: {
+  label: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="sb-section">
+      <div className="sb-section-label">{label}</div>
+      <div className="sb-nav">{children}</div>
+    </div>
+  );
+}
+
+function SidebarLink({
   to,
   icon,
   label,
-  badge,
+  count,
+  countSev,
   dot,
   end,
 }: {
   to: string;
-  icon: Parameters<typeof Icon>[0]["name"];
+  icon: IconIName;
   label: string;
-  badge?: number;
-  /** Show a small coloured dot in the right margin (e.g. update available). */
+  count?: number;
+  countSev?: string;
   dot?: boolean;
   end?: boolean;
 }) {
+  // ``NavLink``'s default active match ignores the search string, so
+  // ``/settings?tab=libraries`` matches the same pathname as
+  // ``/settings`` and we'd light up both rail entries at once. The
+  // fix: when the ``to`` carries a query, only treat the entry as
+  // active when the live URL carries the exact same query.
+  const parts = to.split("?");
+  const path = parts[0] ?? to;
+  const query = parts[1] ?? "";
+  const requiresQuery = Boolean(query);
   return (
     <NavLink
       to={to}
       end={end}
       className={({ isActive }) =>
-        cn(
-          "flex items-center gap-2.5 px-3 h-8 rounded-[6px] text-[13px]",
-          "text-text-2 hover:bg-[var(--hover)] transition-colors",
-          isActive && "bg-[var(--active)] text-text font-medium",
-        )
+        isActive && requiresQuery
+          ? // Defer the check to the inner render below; mark this
+            // class as "candidate-active" only when the pathname
+            // matches. The actual ``aria-current`` is set inside.
+            "candidate-active"
+          : ""
       }
     >
-      <Icon name={icon} size={16} />
-      <span className="flex-1 truncate">{label}</span>
-      {dot ? (
-        <span
-          className="h-2 w-2 rounded-full bg-sev-info"
-          aria-label="Update available"
-          title="Update available"
-        />
-      ) : null}
-      {typeof badge === "number" ? (
-        <span
-          className={cn(
-            "min-w-[20px] h-[18px] inline-flex items-center justify-center px-1.5",
-            "rounded-full text-[10.5px] font-mono font-semibold",
-            "bg-surface-sunk text-text-2 border border-border",
-          )}
-        >
-          {badge.toLocaleString()}
-        </span>
-      ) : null}
+      {({ isActive }) => {
+        let effectiveActive = isActive;
+        if (requiresQuery && typeof window !== "undefined") {
+          const params = new URLSearchParams(window.location.search);
+          const expected = new URLSearchParams(query ?? "");
+          let matched = window.location.pathname.startsWith(path);
+          for (const [k, v] of expected.entries()) {
+            if (params.get(k) !== v) {
+              matched = false;
+              break;
+            }
+          }
+          effectiveActive = matched;
+        } else if (isActive && typeof window !== "undefined") {
+          // Plain-path entries (no query): de-activate when the URL
+          // is the path-param-deeper match of a sibling rail entry
+          // that owns the active query. E.g. the bare ``/settings``
+          // entry should NOT light up while the URL is
+          // ``/settings?tab=libraries`` — that's the Libraries rail
+          // entry's territory.
+          const search = window.location.search;
+          if (path === "/settings" && /[?&]tab=libraries\b/.test(search)) {
+            effectiveActive = false;
+          }
+        }
+        return (
+          <span
+            className="sb-link"
+            aria-current={effectiveActive ? "page" : undefined}
+            // The NavLink wrapper handles routing; the inner <span>
+            // carries the design's ``aria-current="page"`` so the
+            // CSS selector ``.sb-link[aria-current="page"]`` hits.
+          >
+            <span className="ico">
+              <IconI name={icon} />
+            </span>
+            {label}
+            {dot ? (
+              <span
+                className={cn("count", "sev-info")}
+                aria-label="Update available"
+                title="Update available"
+                style={{
+                  width: 8,
+                  height: 8,
+                  padding: 0,
+                  borderRadius: "50%",
+                  background: "var(--sev-info)",
+                }}
+              />
+            ) : typeof count === "number" && count > 0 ? (
+              // Hide zero-count badges — they're visual noise
+              // (visual-audit finding #22).
+              <span className={cn("count", countSev)}>
+                {count.toLocaleString()}
+              </span>
+            ) : null}
+          </span>
+        );
+      }}
     </NavLink>
   );
 }

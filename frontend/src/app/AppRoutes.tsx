@@ -15,6 +15,7 @@ import { HelpPage } from "@/features/help/HelpPage";
 import { IntegrationsPage } from "@/features/integrations/IntegrationsPage";
 import { NotificationsPage } from "@/features/notifications/NotificationsPage";
 import { OptimizationPage } from "@/features/optimization/OptimizationPage";
+import { PlaybackPage } from "@/features/playback/PlaybackPage";
 import { PluginsPage } from "@/features/plugins/PluginsPage";
 import { RulesPage } from "@/features/rules/RulesPage";
 import { RuleEditorPage } from "@/features/rules/RuleEditorPage";
@@ -66,6 +67,9 @@ export function AppRoutes() {
           element={<Navigate to="/rules?tab=automation" replace />}
         />
         <Route path="optimization" element={<OptimizationPage />} />
+        {/* v1.10 redesign — Playback promoted from Dashboard
+            drill-in drawer to its own top-level page. */}
+        <Route path="playback" element={<PlaybackPage />} />
         {/* Stage 14 (audit follow-up): per-scan detail. Triggered
             from the Dashboard's Recent scans card. */}
         <Route path="scans/:scanId" element={<ScanDetailPage />} />

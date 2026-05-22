@@ -29,11 +29,11 @@
  *                FilesPager, FilesRunScanButton
  */
 
-import { PageHeader } from "@/components/shell/PageHeader";
 import { Card, CardBody } from "@/components/ui/Card";
 import { ScanProgressBar } from "@/components/ui/ScanProgressBar";
 import { EmptyState } from "@/components/ui/States";
 import { useHelpKey } from "@/hooks/useHelpKey";
+import { fmtBytes, fmtNum } from "@/lib/format";
 
 import { FileDetailDrawer } from "./FileDetailDrawer";
 import { FilesPager } from "./FilesPager";
@@ -52,21 +52,50 @@ export function FilesPage() {
   // key resolves to ``docs/files/overview.md``.
   useHelpKey("files.overview");
   const s = useFilesPageState();
+  const totalFiles = s.list.data?.total ?? 0;
+  const visibleFiles = s.list.data?.items.length ?? 0;
+  const visibleSize = (s.list.data?.items ?? []).reduce(
+    (acc, item) => acc + (item.size_bytes ?? 0),
+    0,
+  );
 
   return (
     <>
-      <PageHeader
-        title="Files"
-        sub="Browse, filter, and inspect every file Auditarr has indexed"
-        helpKey="files.overview"
-        actions={
-          <>
-            {/* Stage 8 (audit follow-up): the inline Pill was a
-                yes/no spinner; the new ScanProgressBar shows actual
-                progress (files_seen / files_total_estimate +
-                percent) driven by ``scan.progress`` WS events. Falls
-                back to the indeterminate visual until the scanner
-                finishes ``_enumerate`` and emits a total estimate. */}
+      <div className="page page-wide" style={{ paddingBottom: 24 }}>
+        {/* Page heading — the Topbar carries the breadcrumb, this
+            block carries the big title + result count + the
+            row-level action cluster the design package surfaces
+            at the top right (search · export · re-evaluate). */}
+        <div
+          style={{
+            display: "flex",
+            alignItems: "end",
+            justifyContent: "space-between",
+            marginBottom: 16,
+            gap: 16,
+            flexWrap: "wrap",
+          }}
+        >
+          <div>
+            <h1
+              style={{
+                margin: 0,
+                fontSize: 24,
+                fontWeight: 500,
+                letterSpacing: "-0.02em",
+              }}
+            >
+              Files
+            </h1>
+            <div
+              className="mute"
+              style={{ marginTop: 6, fontSize: 13.5, color: "var(--muted)" }}
+            >
+              {fmtNum(visibleFiles)} of {fmtNum(totalFiles)} files
+              {s.selected.size > 0 ? ` · ${s.selected.size} selected` : null}
+            </div>
+          </div>
+          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
             <ScanProgressBar />
             <FilesRunScanButton
               libraryId={s.libraryId}
@@ -75,11 +104,11 @@ export function FilesPage() {
               onScanAll={() => s.triggerScanAll.mutate({})}
               isPending={s.triggerScan.isPending || s.triggerScanAll.isPending}
             />
-          </>
-        }
-      />
-      <div className="p-6 flex flex-col gap-4 files-page">
-        {/* v1.8.1: 409 banner with "Unstick library" action. */}
+          </div>
+        </div>
+
+        <div className="files-page" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          {/* v1.8.1: 409 banner with "Unstick library" action. */}
         <FilesScanErrorBanner
           error={s.triggerScan.error}
           libraryId={s.libraryId}
@@ -194,6 +223,43 @@ export function FilesPage() {
             ) : null}
           </Card>
         )}
+
+        {/* Design package's sticky footer — shows the Σ size + Σ
+            transcode count for the visible row set so operators
+            don't have to scroll to know what they're looking at. */}
+        {visibleFiles > 0 ? (
+          <div
+            style={{
+              position: "sticky",
+              bottom: 0,
+              marginTop: 8,
+              padding: "10px 16px",
+              background: "var(--surface)",
+              border: "1px solid var(--border)",
+              borderRadius: "var(--radius)",
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              fontSize: 12,
+              color: "var(--muted)",
+              fontFamily: "var(--font-mono)",
+            }}
+          >
+            <span>
+              {fmtNum(visibleFiles)} row{visibleFiles === 1 ? "" : "s"}
+              {s.sort?.key
+                ? ` · sorted by ${s.sort.key} (${s.sort.dir})`
+                : null}
+            </span>
+            <span>
+              Σ size {fmtBytes(visibleSize)}
+              {totalFiles > visibleFiles
+                ? ` · showing page ${s.page + 1} of ${Math.max(1, s.totalPages)}`
+                : null}
+            </span>
+          </div>
+        ) : null}
+        </div>
       </div>
 
       {s.drawerFile ? (

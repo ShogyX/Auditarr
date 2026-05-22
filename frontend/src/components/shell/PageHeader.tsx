@@ -1,7 +1,25 @@
+/**
+ * PageHeader — v1.10 redesign.
+ *
+ * Adopted the design package's title-row pattern: a 24px-h1
+ * on the left with an optional subtitle, action cluster on the
+ * right, wrapped in a ``.page page-wide`` container so the header
+ * sits flush with the body that pages render below it.
+ *
+ * Pages that already paint their own ``.page page-wide`` wrapper
+ * (e.g. the refactored Dashboard, Files, Rules) should NOT mount
+ * PageHeader — the Topbar now carries the breadcrumb and the page
+ * owns the big title. This component remains for the pages that
+ * haven't been hand-refit yet; once every page is migrated it
+ * gets retired entirely.
+ *
+ * The ⌘K palette chip and the per-page help button continue to
+ * appear in the right cluster so the discovery affordances the v1.9
+ * design surfaced don't regress.
+ */
 import type { ReactNode } from "react";
 
-import { Icon } from "@/components/ui/Icon";
-import { cn } from "@/lib/cn";
+import { IconI } from "@/components/ui/IconI";
 import { useCommandPaletteStore } from "@/stores/commandPaletteStore";
 import { useHelpStore } from "@/stores/helpStore";
 
@@ -14,53 +32,89 @@ interface PageHeaderProps {
   className?: string;
 }
 
-export function PageHeader({ title, sub, actions, helpKey, className }: PageHeaderProps) {
+export function PageHeader({
+  title,
+  sub,
+  actions,
+  helpKey,
+  className,
+}: PageHeaderProps) {
   const open = useHelpStore((s) => s.open);
-  // v1.9 UI/UX Sprint 1 (5a): every PageHeader gets a ⌘K chip so
-  // operators discover the palette even if they never read docs.
   const openPalette = useCommandPaletteStore((s) => s.setOpen);
 
   return (
-    <header
-      className={cn(
-        "flex items-start justify-between gap-4 px-6 py-4 border-b border-border bg-surface",
-        className,
-      )}
+    <div
+      className={`page page-wide ${className ?? ""}`.trim()}
+      style={{ paddingBottom: 0 }}
     >
-      <div className="min-w-0">
-        <h1 className="text-[18px] font-semibold tracking-tight m-0">{title}</h1>
-        {sub ? <div className="mt-0.5 text-[12.5px] text-muted">{sub}</div> : null}
-      </div>
-      <div className="flex items-center gap-2 shrink-0">
-        {actions}
-        <button
-          type="button"
-          onClick={() => openPalette(true)}
-          aria-label="Open command palette"
-          title="Command palette (⌘K)"
-          className={cn(
-            "inline-flex items-center gap-1.5 px-2 h-7 rounded-[5px]",
-            "border border-border bg-surface-2 text-text-2 hover:bg-[var(--hover)] transition-colors",
-          )}
+      <div
+        style={{
+          display: "flex",
+          alignItems: "end",
+          justifyContent: "space-between",
+          marginBottom: 16,
+          gap: 16,
+          flexWrap: "wrap",
+        }}
+      >
+        <div style={{ minWidth: 0 }}>
+          <h1
+            style={{
+              margin: 0,
+              fontSize: 24,
+              fontWeight: 500,
+              letterSpacing: "-0.02em",
+            }}
+          >
+            {title}
+          </h1>
+          {sub ? (
+            <div
+              className="mute"
+              style={{ marginTop: 6, fontSize: 13.5, color: "var(--muted)" }}
+            >
+              {sub}
+            </div>
+          ) : null}
+        </div>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            flexShrink: 0,
+            flexWrap: "wrap",
+          }}
         >
-          <Icon name="search" size={12} />
-          <span className="text-[10.5px] font-mono">⌘K</span>
-        </button>
-        {helpKey ? (
+          {actions}
           <button
             type="button"
-            onClick={() => open(helpKey)}
-            aria-label="Help for this screen"
-            title="Help (⌘/)"
-            className={cn(
-              "h-7 w-7 rounded-[5px] inline-flex items-center justify-center",
-              "border border-border bg-surface-2 text-text-2 hover:bg-[var(--hover)] transition-colors",
-            )}
+            onClick={() => openPalette(true)}
+            aria-label="Open command palette"
+            title="Command palette (⌘K)"
+            className="btn btn-ghost btn-sm"
           >
-            <Icon name="help" size={14} />
+            <span className="ico">
+              <IconI name="search" size={12} />
+            </span>
+            <span style={{ fontFamily: "var(--font-mono)", fontSize: 11 }}>
+              ⌘K
+            </span>
           </button>
-        ) : null}
+          {helpKey ? (
+            <button
+              type="button"
+              onClick={() => open(helpKey)}
+              aria-label="Help for this screen"
+              title="Help (⌘/)"
+              className="tb-icon-btn"
+              style={{ width: 28, height: 28 }}
+            >
+              <IconI name="info" size={14} />
+            </button>
+          ) : null}
+        </div>
       </div>
-    </header>
+    </div>
   );
 }

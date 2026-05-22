@@ -260,7 +260,7 @@ export const useUiStore = create<UiStore>()(
       // ``dashboardTab``. Existing persisted state is missing
       // the key; the migrate callback defaults it to the
       // at-a-glance ``library`` tab.
-      version: 2,
+      version: 3,
       migrate: (persistedState: unknown, fromVersion: number) => {
         const s = (persistedState ?? {}) as Partial<UiPreferences>;
         if (fromVersion < 1) {
@@ -294,6 +294,16 @@ export const useUiStore = create<UiStore>()(
         }
         if (fromVersion < 2) {
           return { ...s, dashboardTab: s.dashboardTab ?? "library" };
+        }
+        if (fromVersion < 3) {
+          // v1.10 redesign: the operator-facing "Disable this card"
+          // affordance is gone (DashboardCardMenu only mounts inside
+          // drawers now). Operators upgrading from v1.9 with cards
+          // disabled would see those drawers silently render empty.
+          // Clear the disabled set so every drawer drill-in works
+          // out of the box. The hidden / order state is harmless
+          // (the new dashboard doesn't read it) so we keep it.
+          return { ...s, dashboardDisabled: [] };
         }
         return s;
       },
