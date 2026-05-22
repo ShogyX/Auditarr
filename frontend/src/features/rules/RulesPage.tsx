@@ -26,10 +26,10 @@
 
 import { useNavigate } from "react-router-dom";
 
-import { PageHeader } from "@/components/shell/PageHeader";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Icon } from "@/components/ui/Icon";
+import { fmtNum } from "@/lib/format";
 import { AutomationTabContent } from "@/features/automation/AutomationTabContent";
 import { SuggestionReviewModal } from "@/features/dashboard/SuggestionReviewModal";
 import { SuggestionsCard } from "@/features/dashboard/SuggestionsCard";
@@ -69,14 +69,42 @@ export function RulesPage() {
   // one rendered.
   const isAutomationTab = s.tab === "automation";
 
+  const totalRules = (s.customRules.length ?? 0) + (s.builtinRules.data?.length ?? 0);
+
   return (
-    <>
-      <PageHeader
-        title="Rules"
-        sub="Conditions that decide severity and tags for every file in your library"
-        helpKey="rules.conditions"
-        actions={
-          isAutomationTab ? (
+    <div className="page page-wide" style={{ paddingBottom: 24 }}>
+      <div
+        style={{
+          display: "flex",
+          alignItems: "end",
+          justifyContent: "space-between",
+          marginBottom: 16,
+          gap: 16,
+          flexWrap: "wrap",
+        }}
+      >
+        <div>
+          <h1
+            style={{
+              margin: 0,
+              fontSize: 24,
+              fontWeight: 500,
+              letterSpacing: "-0.02em",
+            }}
+          >
+            Rules
+          </h1>
+          <div
+            className="mute"
+            style={{ marginTop: 6, fontSize: 13.5, color: "var(--muted)" }}
+          >
+            {fmtNum(totalRules)} rule{totalRules === 1 ? "" : "s"} ·{" "}
+            {fmtNum(s.pendingSuggestionsCount ?? 0)} suggestion
+            {(s.pendingSuggestionsCount ?? 0) === 1 ? "" : "s"}
+          </div>
+        </div>
+        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          {isAutomationTab ? (
             <Button
               size="sm"
               variant="primary"
@@ -106,18 +134,11 @@ export function RulesPage() {
                 <span className="ml-1">New rule</span>
               </Button>
             </>
-          )
-        }
-      />
+          )}
+        </div>
+      </div>
 
-      {/* v1.9 Stage 9.5.1 (OP-1) — full-bleed layout on xl. The
-          page was previously constrained to ~half the viewport,
-          leaving operators with 20+ rules scrolling constantly.
-          Wider padding only on narrow screens; xl widens to use
-          the available space. Card-based layout stays — that's
-          how the rest of the app renders — but the outer
-          container no longer caps width. */}
-      <div className="p-4 xl:p-6 flex flex-col gap-4 rules-page rules-page-wide">
+      <div className="rules-page rules-page-wide" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
         {s.evaluate.data && s.tab !== "automation" ? (
           <Card>
             <div className="px-4 py-3 text-[13px]">
@@ -230,6 +251,6 @@ export function RulesPage() {
           onClose={() => s.setReviewing(null)}
         />
       ) : null}
-    </>
+    </div>
   );
 }
