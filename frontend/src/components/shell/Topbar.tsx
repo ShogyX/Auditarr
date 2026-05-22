@@ -33,6 +33,7 @@ const ROUTE_CRUMBS: Record<string, string[]> = {
   "/automation": ["Pipeline", "Automation"],
   "/notifications": ["Pipeline", "Notifications"],
   "/integrations": ["Stack", "Integrations"],
+  "/libraries": ["Stack", "Libraries"],
   "/playback": ["Stack", "Playback"],
   "/plugins": ["Admin", "Plugins"],
   "/settings": ["Admin", "Settings"],

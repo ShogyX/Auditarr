@@ -43,48 +43,153 @@ export function HelpPage() {
   const [selectedId, setSelectedId] = useState<string | null>(initialId);
   const [query, setQuery] = useState("");
 
-  // Pick a default page once data arrives, if no hash was supplied.
-  useEffect(() => {
-    if (selectedId) return;
-    const first = firstPage(categories.data);
-    if (first) setSelectedId(first.id);
-  }, [categories.data, selectedId]);
+  // Stage 18 — no longer auto-select the first page. When the
+  // URL has no hash, render a category landing grid instead. The
+  // operator chooses a page from the grid (or sidebar) to switch
+  // into the 2-pane reader.
 
-  // Update the URL hash so links to specific pages survive reloads/share.
+  // Update the URL hash so links to specific pages survive
+  // reloads/share. Clearing the selection drops the hash.
   useEffect(() => {
     if (selectedId) {
       navigate(`#${selectedId}`, { replace: true });
+    } else if (location.hash) {
+      navigate("", { replace: true });
     }
-  }, [selectedId, navigate]);
+  }, [selectedId, location.hash, navigate]);
+
+  const isSearching = query.trim().length > 0;
+  const isLanding = selectedId === null && !isSearching;
+  const searchHits = useDocSearch(query);
 
   return (
     <>
       {/* Stage 12: title trimmed from "Help & updates" to "Help" —
           the "updates" half moved to the Changelog page. */}
-      <PageHeader title="Help" sub="Documentation, search, and contextual references" />
-      <div className="grid grid-cols-1 lg:grid-cols-[280px_minmax(0,1fr)] gap-6 p-6">
-        <DocsNav
-          categories={categories.data}
-          isLoading={categories.isLoading}
-          selectedId={selectedId}
-          onSelect={setSelectedId}
-          query={query}
-          onQuery={setQuery}
-        />
-        <DocPageView pageId={selectedId} />
+      <PageHeader
+        title="Help & docs"
+        sub="Auditarr renders its own docs from the docs/ folder. Press ⌘/ on any page for context-aware help."
+      />
+      <div className="p-6 flex flex-col gap-4">
+        {/* Stage 18 — search input lives above the landing/reader
+            switch so it's always reachable. Typing flips the page
+            into search-results mode regardless of the prior state. */}
+        <div className="relative max-w-md">
+          <Icon
+            name="search"
+            size={14}
+            className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted pointer-events-none"
+          />
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search docs…"
+            className={cn(
+              "w-full h-9 pl-8 pr-3 text-[13px]",
+              "bg-surface-2 border border-border rounded-md",
+              "focus:outline-none focus:border-border-strong focus:ring-2 focus:ring-accent",
+              "placeholder:text-muted-2",
+            )}
+          />
+        </div>
+
+        {isSearching ? (
+          <Card>
+            <CardBodyFlush>
+              <SearchResults
+                isLoading={searchHits.isLoading}
+                hits={searchHits.data}
+                onSelect={(id) => {
+                  setSelectedId(id);
+                  setQuery("");
+                }}
+              />
+            </CardBodyFlush>
+          </Card>
+        ) : isLanding ? (
+          <CategoryLanding
+            categories={categories.data}
+            isLoading={categories.isLoading}
+            onSelect={setSelectedId}
+          />
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-[280px_minmax(0,1fr)] gap-6">
+            <DocsNav
+              categories={categories.data}
+              isLoading={categories.isLoading}
+              selectedId={selectedId}
+              onSelect={setSelectedId}
+              query={query}
+              onQuery={setQuery}
+            />
+            <DocPageView pageId={selectedId} onClearSelection={() => setSelectedId(null)} />
+          </div>
+        )}
       </div>
     </>
   );
 }
 
-function firstPage(data: Record<string, DocSummary[]> | undefined): DocSummary | null {
-  if (!data) return null;
-  const cats = Object.keys(data).sort();
-  for (const c of cats) {
-    const list = data[c];
-    if (list && list.length > 0) return list[0] ?? null;
+/** Stage 18 — the design's landing grid: each category becomes a
+ *  card whose body lists the docs inside as click-through rows. */
+function CategoryLanding({
+  categories,
+  isLoading,
+  onSelect,
+}: {
+  categories: Record<string, DocSummary[]> | undefined;
+  isLoading: boolean;
+  onSelect: (id: string) => void;
+}) {
+  if (isLoading) {
+    return <LoadingState label="Loading docs…" />;
   }
-  return null;
+  if (!categories || Object.keys(categories).length === 0) {
+    return (
+      <EmptyState
+        icon="info"
+        title="No documentation"
+        description="Drop Markdown files into the docs/ directory and reload."
+      />
+    );
+  }
+  const ordered = Object.keys(categories).sort((a, b) => a.localeCompare(b));
+  return (
+    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+      {ordered.map((category) => {
+        const pages = (categories[category] ?? [])
+          .slice()
+          .sort((a, b) => a.title.localeCompare(b.title));
+        return (
+          <div className="card" key={category}>
+            <div className="card-h">
+              <span className="ttl">{category}</span>
+              <span className="sub">{pages.length} {pages.length === 1 ? "page" : "pages"}</span>
+            </div>
+            <div className="card-b" style={{ padding: 0 }}>
+              {pages.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => onSelect(p.id)}
+                  className={cn(
+                    "w-full text-left px-4 py-2.5 text-[13px]",
+                    "border-b border-border last:border-b-0",
+                    "hover:bg-[var(--hover)] transition-colors",
+                    "flex items-center justify-between gap-2",
+                  )}
+                >
+                  <span className="truncate">{p.title}</span>
+                  <Icon name="chev_right" size={12} className="text-muted-2 shrink-0" />
+                </button>
+              ))}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
 }
 
 function DocsNav({
@@ -261,7 +366,13 @@ function SearchResults({
   );
 }
 
-function DocPageView({ pageId }: { pageId: string | null }) {
+function DocPageView({
+  pageId,
+  onClearSelection,
+}: {
+  pageId: string | null;
+  onClearSelection?: () => void;
+}) {
   const page = useDocPage(pageId);
 
   if (!pageId) {
@@ -304,6 +415,17 @@ function DocPageView({ pageId }: { pageId: string | null }) {
       <CardHead
         title={
           <span className="inline-flex items-center gap-2">
+            {onClearSelection ? (
+              <button
+                type="button"
+                onClick={onClearSelection}
+                className="text-[11.5px] text-muted hover:text-text inline-flex items-center gap-1"
+                title="Back to all categories"
+              >
+                <Icon name="chev_left" size={12} />
+                Categories
+              </button>
+            ) : null}
             <Tag>{page.data.category}</Tag>
             <span className="truncate">{page.data.title}</span>
           </span>

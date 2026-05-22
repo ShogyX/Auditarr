@@ -82,6 +82,7 @@ const NAV_ENTRIES: readonly { label: string; path: string; crumbs: string[] }[] 
   { label: "Automation", path: "/rules?tab=automation", crumbs: ["Audit", "Rules"] },
   { label: "Notifications", path: "/notifications", crumbs: ["Pipeline", "Notifications"] },
   { label: "Integrations", path: "/integrations", crumbs: ["Stack", "Integrations"] },
+  { label: "Libraries", path: "/libraries", crumbs: ["Stack", "Libraries"] },
   { label: "Playback", path: "/playback", crumbs: ["Stack", "Playback"] },
   { label: "Plugins", path: "/plugins", crumbs: ["Admin", "Plugins"] },
   { label: "Logs", path: "/system/logs", crumbs: ["Admin", "Logs"] },
