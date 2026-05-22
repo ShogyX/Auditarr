@@ -74,7 +74,7 @@ for (const r of LIGHT_ROUTES) {
   test(`light theme — ${r.label}`, async ({ page }) => {
     await loginAndSeed(page, "light");
     await page.goto(`${LIVE_BASE}${r.path}`);
-    await expect(page.locator(".sidebar")).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator(".topbar")).toBeVisible({ timeout: 10_000 });
     await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => {});
     await page.screenshot({
       path: `/tmp/auditarr-shots/light-${r.label}.png`,
@@ -87,7 +87,7 @@ test("narrow viewport (768x900) — sidebar/dashboard responsive", async ({ page
   await loginAndSeed(page, "dark");
   await page.setViewportSize({ width: 768, height: 900 });
   await page.goto(`${LIVE_BASE}/`);
-  await expect(page.locator(".sidebar")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator(".topbar")).toBeVisible({ timeout: 10_000 });
   await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => {});
   await page.screenshot({
     path: "/tmp/auditarr-shots/narrow-dashboard.png",
@@ -99,7 +99,7 @@ test("narrow viewport (768x900) — files page", async ({ page }) => {
   await loginAndSeed(page, "dark");
   await page.setViewportSize({ width: 768, height: 900 });
   await page.goto(`${LIVE_BASE}/files`);
-  await expect(page.locator(".sidebar")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator(".topbar")).toBeVisible({ timeout: 10_000 });
   await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => {});
   await page.screenshot({
     path: "/tmp/auditarr-shots/narrow-files.png",
@@ -111,7 +111,7 @@ test("narrow viewport (768x900) — rules page", async ({ page }) => {
   await loginAndSeed(page, "dark");
   await page.setViewportSize({ width: 768, height: 900 });
   await page.goto(`${LIVE_BASE}/rules`);
-  await expect(page.locator(".sidebar")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator(".topbar")).toBeVisible({ timeout: 10_000 });
   await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => {});
   await page.screenshot({
     path: "/tmp/auditarr-shots/narrow-rules.png",
@@ -122,7 +122,7 @@ test("narrow viewport (768x900) — rules page", async ({ page }) => {
 test("files page row drawer opens", async ({ page }) => {
   await loginAndSeed(page);
   await page.goto(`${LIVE_BASE}/files`);
-  await expect(page.locator(".sidebar")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator(".topbar")).toBeVisible({ timeout: 10_000 });
   await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => {});
   // click the first file row
   const row = page.locator("tbody tr").first();
@@ -137,7 +137,7 @@ test("files page row drawer opens", async ({ page }) => {
 test("rules: New rule editor opens", async ({ page }) => {
   await loginAndSeed(page);
   await page.goto(`${LIVE_BASE}/rules`);
-  await expect(page.locator(".sidebar")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator(".topbar")).toBeVisible({ timeout: 10_000 });
   await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => {});
   await page.getByRole("button", { name: /new rule/i }).first().click({ timeout: 5000 }).catch(() => {});
   await page.waitForTimeout(700);
@@ -150,7 +150,7 @@ test("rules: New rule editor opens", async ({ page }) => {
 test("optimization: New profile dialog opens", async ({ page }) => {
   await loginAndSeed(page);
   await page.goto(`${LIVE_BASE}/optimization`);
-  await expect(page.locator(".sidebar")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator(".topbar")).toBeVisible({ timeout: 10_000 });
   await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => {});
   await page.getByRole("button", { name: /new profile/i }).first().click({ timeout: 5000 }).catch(() => {});
   await page.waitForTimeout(700);
@@ -163,7 +163,7 @@ test("optimization: New profile dialog opens", async ({ page }) => {
 test("notifications: New channel (Add) opens", async ({ page }) => {
   await loginAndSeed(page);
   await page.goto(`${LIVE_BASE}/notifications`);
-  await expect(page.locator(".sidebar")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator(".topbar")).toBeVisible({ timeout: 10_000 });
   await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => {});
   // The Add button approach
   await page.getByRole("button", { name: /^add$/i }).first().click({ timeout: 5000 }).catch(() => {});
@@ -177,7 +177,7 @@ test("notifications: New channel (Add) opens", async ({ page }) => {
 test("settings: libraries add library dialog opens", async ({ page }) => {
   await loginAndSeed(page);
   await page.goto(`${LIVE_BASE}/settings?section=libraries`);
-  await expect(page.locator(".sidebar")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator(".topbar")).toBeVisible({ timeout: 10_000 });
   await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => {});
   await page.getByRole("button", { name: /add library/i }).first().click({ timeout: 5000 }).catch(() => {});
   await page.waitForTimeout(700);
@@ -190,7 +190,7 @@ test("settings: libraries add library dialog opens", async ({ page }) => {
 test("command palette filters on 'files'", async ({ page }) => {
   await loginAndSeed(page);
   await page.goto(`${LIVE_BASE}/`);
-  await expect(page.locator(".sidebar")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator(".topbar")).toBeVisible({ timeout: 10_000 });
   await page.keyboard.press("Control+k");
   await page.waitForTimeout(400);
   await page.keyboard.type("files");
@@ -204,7 +204,7 @@ test("command palette filters on 'files'", async ({ page }) => {
 test("dashboard hero: click Queue optimization", async ({ page }) => {
   await loginAndSeed(page);
   await page.goto(`${LIVE_BASE}/`);
-  await expect(page.locator(".sidebar")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator(".topbar")).toBeVisible({ timeout: 10_000 });
   await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => {});
   // Capture initial state, then click
   const queueBtn = page.getByRole("button", { name: /queue .* optimization/i }).first();
@@ -219,7 +219,7 @@ test("dashboard hero: click Queue optimization", async ({ page }) => {
 test("settings — appearance light toggle screenshot", async ({ page }) => {
   await loginAndSeed(page, "light");
   await page.goto(`${LIVE_BASE}/settings?section=runtime`);
-  await expect(page.locator(".sidebar")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator(".topbar")).toBeVisible({ timeout: 10_000 });
   await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => {});
   await page.screenshot({
     path: "/tmp/auditarr-shots/light-settings-runtime.png",
@@ -230,7 +230,7 @@ test("settings — appearance light toggle screenshot", async ({ page }) => {
 test("logs page wide content", async ({ page }) => {
   await loginAndSeed(page);
   await page.goto(`${LIVE_BASE}/system/logs`);
-  await expect(page.locator(".sidebar")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator(".topbar")).toBeVisible({ timeout: 10_000 });
   await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => {});
   await page.screenshot({
     path: "/tmp/auditarr-shots/logs-fullpage.png",
@@ -241,7 +241,7 @@ test("logs page wide content", async ({ page }) => {
 test("plugins page wide content", async ({ page }) => {
   await loginAndSeed(page);
   await page.goto(`${LIVE_BASE}/plugins`);
-  await expect(page.locator(".sidebar")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator(".topbar")).toBeVisible({ timeout: 10_000 });
   await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => {});
   await page.screenshot({
     path: "/tmp/auditarr-shots/plugins-fullpage.png",
@@ -252,7 +252,7 @@ test("plugins page wide content", async ({ page }) => {
 test("changelog fullpage", async ({ page }) => {
   await loginAndSeed(page);
   await page.goto(`${LIVE_BASE}/changelog`);
-  await expect(page.locator(".sidebar")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator(".topbar")).toBeVisible({ timeout: 10_000 });
   await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => {});
   await page.screenshot({
     path: "/tmp/auditarr-shots/changelog-fullpage.png",

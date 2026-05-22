@@ -31,7 +31,7 @@ for (const p of pages) {
   test(`aux page ${p.name}`, async ({ page }) => {
     await loginAndSeed(page);
     await page.goto(`${LIVE_BASE}${p.url}`);
-    await expect(page.locator(".sidebar")).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator(".topbar")).toBeVisible({ timeout: 10_000 });
     await page.waitForLoadState("networkidle", { timeout: 10_000 }).catch(() => {});
     await page.screenshot({ path: `/tmp/auditarr-shots/aux-${p.name}.png`, fullPage: true });
   });

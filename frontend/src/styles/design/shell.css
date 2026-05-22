@@ -5,6 +5,11 @@
   height: 100vh;
   overflow: hidden;
 }
+/* Stage 16 — the new design eliminates the persistent left
+   sidebar. ``.app-no-sidebar`` collapses the grid to a single
+   column; the topbar's breadcrumb + ⌘K palette + avatar menu
+   together replace the prior rail. */
+.app-no-sidebar { grid-template-columns: 1fr; }
 
 .sidebar {
   border-right: 1px solid var(--border);
@@ -148,6 +153,15 @@
 .tb-title { display: flex; align-items: center; gap: 10px; font-weight: 500; }
 .tb-title .crumb { color: var(--muted); }
 .tb-title .crumb-sep { color: var(--muted-2); }
+/* Stage 16 — ancestor crumbs are clickable buttons. Strip the
+   default button chrome so they read as inline text. */
+.tb-title .crumb-link {
+  background: transparent; border: 0; padding: 0;
+  font: inherit; cursor: pointer;
+  color: var(--muted);
+  transition: color 120ms ease;
+}
+.tb-title .crumb-link:hover { color: var(--text); }
 .tb-cmd {
   margin-left: auto;
   display: flex; align-items: center; gap: 8px;

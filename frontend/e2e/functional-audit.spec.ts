@@ -143,7 +143,7 @@ test("sidebar: all 13 nav entries navigate without error", async ({ page }) => {
   ];
   for (const entry of entries) {
     await page
-      .locator(".sidebar")
+      .locator(".topbar")
       .getByRole("link", { name: entry.label })
       .first()
       .click();
@@ -193,7 +193,7 @@ test("dashboard: 'Tune rules' link navigates to /rules", async ({ page }) => {
 test("files: row click opens detail drawer", async ({ page }) => {
   await loginAndSeed(page);
   await page.goto(`${LIVE_BASE}/files`);
-  await expect(page.locator(".sidebar")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator(".topbar")).toBeVisible({ timeout: 10_000 });
   // Wait for table to populate.
   const firstRow = page.locator("table tbody tr").first();
   await expect(firstRow).toBeVisible({ timeout: 10_000 });
@@ -207,7 +207,7 @@ test("files: row click opens detail drawer", async ({ page }) => {
 test("files: severity scope toggle filters the list", async ({ page }) => {
   await loginAndSeed(page);
   await page.goto(`${LIVE_BASE}/files`);
-  await expect(page.locator(".sidebar")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator(".topbar")).toBeVisible({ timeout: 10_000 });
   // Click an inactive severity chip — count should change.
   const beforeCount = await page.locator("table tbody tr").count();
   const okChip = page.getByRole("button", { name: /^ok$/i }).first();
@@ -227,7 +227,7 @@ test("files: severity scope toggle filters the list", async ({ page }) => {
 test("rules: 'New rule' button opens the editor at /rules/new", async ({ page }) => {
   await loginAndSeed(page);
   await page.goto(`${LIVE_BASE}/rules`);
-  await expect(page.locator(".sidebar")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator(".topbar")).toBeVisible({ timeout: 10_000 });
   await page.getByRole("button", { name: /new rule/i }).first().click();
   await expect(page).toHaveURL(/\/rules\/new/);
 });
@@ -235,7 +235,7 @@ test("rules: 'New rule' button opens the editor at /rules/new", async ({ page })
 test("rules: tab strip switches view", async ({ page }) => {
   await loginAndSeed(page);
   await page.goto(`${LIVE_BASE}/rules`);
-  await expect(page.locator(".sidebar")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator(".topbar")).toBeVisible({ timeout: 10_000 });
   // Click "Built-in" tab.
   const builtin = page.getByRole("button", { name: /^built-in/i }).first();
   if (await builtin.isVisible().catch(() => false)) {
@@ -250,7 +250,7 @@ test("rules: tab strip switches view", async ({ page }) => {
 test("settings: rail click switches section", async ({ page }) => {
   await loginAndSeed(page);
   await page.goto(`${LIVE_BASE}/settings`);
-  await expect(page.locator(".sidebar")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator(".topbar")).toBeVisible({ timeout: 10_000 });
   await page.getByRole("tab", { name: /proactive engine/i }).click();
   await expect(page).toHaveURL(/section=proactive/);
   await expect(page.getByText(/Server specs/i)).toBeVisible();
@@ -302,7 +302,7 @@ test("command palette: typing filters results + Enter navigates", async ({ page 
 test("integrations: 'Add integration' button opens connector popover", async ({ page }) => {
   await loginAndSeed(page);
   await page.goto(`${LIVE_BASE}/integrations`);
-  await expect(page.locator(".sidebar")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator(".topbar")).toBeVisible({ timeout: 10_000 });
   const btn = page.getByRole("button", { name: /add integration/i }).first();
   await expect(btn).toBeEnabled();
   await btn.click();

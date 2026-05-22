@@ -12,6 +12,7 @@
 import { useMemo } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
+import { AvatarMenu } from "@/components/shell/AvatarMenu";
 import { IconI } from "@/components/ui/IconI";
 import { useTriggerScanAll } from "@/hooks/useMedia";
 import { toast } from "@/lib/toast";
@@ -23,27 +24,29 @@ import { useScanProgressStore } from "@/stores/scanProgressStore";
 import { NotifDropdown } from "./NotifDropdown";
 import { useNotifDropdown } from "./useNotifDropdown";
 
-/** Per-route breadcrumbs. Keep keys in sync with ``nav.ts``. */
-const ROUTE_CRUMBS: Record<string, string[]> = {
-  "/": ["Dashboard"],
-  "/files": ["Library", "Files"],
-  "/rules": ["Audit", "Rules"],
-  "/rules/new": ["Audit", "Rules", "New"],
-  "/optimization": ["Pipeline", "Optimization"],
-  "/automation": ["Pipeline", "Automation"],
-  "/notifications": ["Pipeline", "Notifications"],
-  "/integrations": ["Stack", "Integrations"],
-  "/playback": ["Stack", "Playback"],
-  "/plugins": ["Admin", "Plugins"],
-  "/settings": ["Admin", "Settings"],
-  "/settings/audit": ["Admin", "Settings", "Audit log"],
-  "/system/logs": ["Admin", "Logs"],
-  "/help": ["Admin", "Help & docs"],
-  "/changelog": ["Admin", "Changelog"],
-  "/account": ["Admin", "Account"],
+/** Per-route breadcrumbs. Each entry is the label + the target the
+ *  ancestor jumps to when clicked. The final crumb is non-clickable
+ *  (it's the current page). */
+const ROUTE_CRUMBS: Record<string, { label: string; to?: string }[]> = {
+  "/": [{ label: "Dashboard" }],
+  "/files": [{ label: "Library" }, { label: "Files" }],
+  "/rules": [{ label: "Audit" }, { label: "Rules" }],
+  "/rules/new": [{ label: "Audit" }, { label: "Rules", to: "/rules" }, { label: "New" }],
+  "/optimization": [{ label: "Pipeline" }, { label: "Optimization" }],
+  "/automation": [{ label: "Pipeline" }, { label: "Automation" }],
+  "/notifications": [{ label: "Pipeline" }, { label: "Notifications" }],
+  "/integrations": [{ label: "Stack" }, { label: "Integrations" }],
+  "/playback": [{ label: "Stack" }, { label: "Playback" }],
+  "/plugins": [{ label: "Admin" }, { label: "Plugins" }],
+  "/settings": [{ label: "Admin" }, { label: "Settings" }],
+  "/settings/audit": [{ label: "Admin" }, { label: "Settings", to: "/settings" }, { label: "Audit log" }],
+  "/system/logs": [{ label: "Admin" }, { label: "Logs" }],
+  "/help": [{ label: "Admin" }, { label: "Help & docs" }],
+  "/changelog": [{ label: "Admin" }, { label: "Changelog" }],
+  "/account": [{ label: "Admin" }, { label: "Account" }],
 };
 
-function resolveCrumbs(pathname: string): string[] {
+function resolveCrumbs(pathname: string): { label: string; to?: string }[] {
   if (ROUTE_CRUMBS[pathname]) return ROUTE_CRUMBS[pathname];
   // Walk progressively shorter prefixes so /rules/:ruleId/edit still
   // lands on something sensible (the /rules/new entry above covers
@@ -56,7 +59,7 @@ function resolveCrumbs(pathname: string): string[] {
       if (crumbs) return crumbs;
     }
   }
-  return [pathname];
+  return [{ label: pathname }];
 }
 
 export function Topbar() {
@@ -109,14 +112,25 @@ export function Topbar() {
   return (
     <header className="topbar">
       <div className="tb-title">
-        {crumbs.map((label, idx) => (
-          <span key={`${label}-${idx}`} style={{ display: "contents" }}>
-            {idx > 0 && <span className="crumb-sep">/</span>}
-            <span className={idx === crumbs.length - 1 ? "" : "crumb"}>
-              {label}
+        {crumbs.map((c, idx) => {
+          const isLast = idx === crumbs.length - 1;
+          return (
+            <span key={`${c.label}-${idx}`} style={{ display: "contents" }}>
+              {idx > 0 && <span className="crumb-sep">/</span>}
+              {!isLast && c.to ? (
+                <button
+                  type="button"
+                  className="crumb crumb-link"
+                  onClick={() => navigate(c.to!)}
+                >
+                  {c.label}
+                </button>
+              ) : (
+                <span className={isLast ? "" : "crumb"}>{c.label}</span>
+              )}
             </span>
-          </span>
-        ))}
+          );
+        })}
       </div>
 
       <button
@@ -160,15 +174,7 @@ export function Topbar() {
         >
           <IconI name="info" />
         </button>
-        <button
-          type="button"
-          className="tb-icon-btn"
-          onClick={() => navigate("/settings")}
-          aria-label="Settings"
-          title="Settings"
-        >
-          <IconI name="settings" />
-        </button>
+        <AvatarMenu variant="compact" align="bottom" />
       </div>
 
       {notif.open && (
