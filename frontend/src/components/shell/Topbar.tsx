@@ -13,7 +13,11 @@ import { useMemo } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
 import { IconI } from "@/components/ui/IconI";
+import { useTriggerScanAll } from "@/hooks/useMedia";
+import { toast } from "@/lib/toast";
+import { useAuthStore } from "@/stores/authStore";
 import { useCommandPaletteStore } from "@/stores/commandPaletteStore";
+import { useHelpStore } from "@/stores/helpStore";
 import { useScanProgressStore } from "@/stores/scanProgressStore";
 
 import { NotifDropdown } from "./NotifDropdown";
@@ -61,6 +65,10 @@ export function Topbar() {
   const crumbs = useMemo(() => resolveCrumbs(location.pathname), [location.pathname]);
 
   const openCommandPalette = useCommandPaletteStore((state) => state.setOpen);
+  const openHelp = useHelpStore((state) => state.open);
+  const user = useAuthStore((state) => state.user);
+  const isAdmin = user?.role === "admin";
+  const triggerScanAll = useTriggerScanAll();
   // Subscribe to individual fields rather than constructing a new object
   // inside the selector — Zustand's default ``Object.is`` equality
   // would otherwise see a fresh reference on every store mutation and
@@ -71,11 +79,31 @@ export function Topbar() {
   const notif = useNotifDropdown();
 
   function handleRunScan() {
-    // The dedicated /scans page handles the actual enqueue; the
-    // shell button is shorthand for "open the place I'd start a
-    // scan from". Once a scan is running, the same button reads
-    // "Scanning…" and routes to the live progress page.
-    navigate(scanning ? `/scans/${scanRunId ?? ""}` : "/files");
+    if (scanning) {
+      // A scan is already running — jump to the live progress page.
+      navigate(`/scans/${scanRunId ?? ""}`);
+      return;
+    }
+    if (!isAdmin) {
+      // Non-admins can't trigger scan-all; route them to /files where
+      // a per-library scan affordance might be available.
+      navigate("/files");
+      return;
+    }
+    triggerScanAll.mutate(
+      {},
+      {
+        onSuccess: (runs) =>
+          toast(
+            `Queued scan for ${runs.length} ${
+              runs.length === 1 ? "library" : "libraries"
+            }`,
+            "ok",
+          ),
+        onError: (err) =>
+          toast(`Scan-all failed: ${(err as Error).message}`, "error"),
+      },
+    );
   }
 
   return (
@@ -126,8 +154,18 @@ export function Topbar() {
         <button
           type="button"
           className="tb-icon-btn"
+          onClick={() => openHelp()}
+          aria-label="Help (⌘/)"
+          title="Help (⌘/)"
+        >
+          <IconI name="info" />
+        </button>
+        <button
+          type="button"
+          className="tb-icon-btn"
           onClick={() => navigate("/settings")}
           aria-label="Settings"
+          title="Settings"
         >
           <IconI name="settings" />
         </button>

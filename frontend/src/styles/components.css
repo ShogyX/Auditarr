@@ -1268,7 +1268,14 @@ select.settings-input {
   gap: 10px;
   padding: 14px 18px;
   border-bottom: 1px solid var(--border);
+  /* Visual-audit #3 — give the head room to grow so a long path
+     plus a multi-pill "Matched rules" row doesn't clip into the
+     border below. ``min-height`` lets short heads stay compact
+     while a busy head expands naturally. */
+  min-height: 64px;
+  flex-wrap: wrap;
 }
+.file-drawer-head > * { min-width: 0; }
 .file-drawer-body {
   flex: 1;
   overflow-y: auto;

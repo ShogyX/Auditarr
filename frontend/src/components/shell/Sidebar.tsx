@@ -15,11 +15,11 @@
 import type { ReactNode } from "react";
 import { NavLink } from "react-router-dom";
 
+import { AvatarMenu } from "@/components/shell/AvatarMenu";
 import { Mascot } from "@/components/shell/Mascot";
 import { IconI, type IconName as IconIName } from "@/components/ui/IconI";
 import { useSystemVersion } from "@/hooks/useSystem";
 import { useUpdaterStatus } from "@/hooks/useUpdater";
-import { useAuthStore } from "@/stores/authStore";
 import { useCommandPaletteStore } from "@/stores/commandPaletteStore";
 import { cn } from "@/lib/cn";
 
@@ -43,7 +43,6 @@ function severityForBadge(value: number, kind?: "warn" | "high"): string {
 }
 
 export function Sidebar({ stats }: SidebarProps) {
-  const user = useAuthStore((state) => state.user);
   // Selecting the action (``setOpen``) rather than the ``open`` flag —
   // we want the function the button invokes, not the boolean state.
   const openCommandPalette = useCommandPaletteStore((state) => state.setOpen);
@@ -52,17 +51,14 @@ export function Sidebar({ stats }: SidebarProps) {
   const systemVersion = useSystemVersion();
   const liveVersion =
     systemVersion.data?.app_version ?? systemVersion.data?.sdk_version;
+  // While the version probe is in flight, render an em-dash so the
+  // chip never reads a fake version Auditarr never shipped (the
+  // old "v2.1.0" hardcoded fallback was misleading on slow boots).
   const versionLabel = liveVersion
     ? liveVersion.startsWith("v")
       ? liveVersion
       : `v${liveVersion}`
-    : "v2.1.0";
-
-  const initials = (user?.email ?? user?.username ?? "??")
-    .slice(0, 2)
-    .toUpperCase();
-  const username = user?.username ?? user?.email ?? "operator";
-  const roleLabel = user?.role ?? "user";
+    : "—";
 
   return (
     <aside className="sidebar">
@@ -100,16 +96,19 @@ export function Sidebar({ stats }: SidebarProps) {
       </nav>
 
       <div className="sb-foot">
-        <div className="sb-avatar">{initials}</div>
-        <div className="sb-foot-user">
-          <b>{username}</b>
-          <span>{roleLabel}</span>
-        </div>
+        {/* AvatarMenu hosts theme/accent/density/nav-layout/Account/
+            Sign-out. Without it mounted here those preferences are
+            only reachable via ⌘K → palette which operators don't
+            necessarily discover. The "stacked" variant matches the
+            sidebar's footer rhythm; the ⌘K hint pill remains the
+            second-row affordance. */}
+        <AvatarMenu variant="stacked" align="top" />
         <button
           type="button"
           className="sb-foot-cmd"
           onClick={() => openCommandPalette(true)}
           aria-label="Open command palette"
+          title="Command palette (⌘K)"
         >
           ⌘K
         </button>
@@ -150,38 +149,88 @@ function SidebarLink({
   dot?: boolean;
   end?: boolean;
 }) {
+  // ``NavLink``'s default active match ignores the search string, so
+  // ``/settings?tab=libraries`` matches the same pathname as
+  // ``/settings`` and we'd light up both rail entries at once. The
+  // fix: when the ``to`` carries a query, only treat the entry as
+  // active when the live URL carries the exact same query.
+  const parts = to.split("?");
+  const path = parts[0] ?? to;
+  const query = parts[1] ?? "";
+  const requiresQuery = Boolean(query);
   return (
-    <NavLink to={to} end={end}>
-      {({ isActive }) => (
-        <span
-          className="sb-link"
-          aria-current={isActive ? "page" : undefined}
-          // The NavLink wrapper handles routing; the inner <span>
-          // carries the design's ``aria-current="page"`` so the
-          // CSS selector ``.sb-link[aria-current="page"]`` hits.
-        >
-          <span className="ico">
-            <IconI name={icon} />
+    <NavLink
+      to={to}
+      end={end}
+      className={({ isActive }) =>
+        isActive && requiresQuery
+          ? // Defer the check to the inner render below; mark this
+            // class as "candidate-active" only when the pathname
+            // matches. The actual ``aria-current`` is set inside.
+            "candidate-active"
+          : ""
+      }
+    >
+      {({ isActive }) => {
+        let effectiveActive = isActive;
+        if (requiresQuery && typeof window !== "undefined") {
+          const params = new URLSearchParams(window.location.search);
+          const expected = new URLSearchParams(query ?? "");
+          let matched = window.location.pathname.startsWith(path);
+          for (const [k, v] of expected.entries()) {
+            if (params.get(k) !== v) {
+              matched = false;
+              break;
+            }
+          }
+          effectiveActive = matched;
+        } else if (isActive && typeof window !== "undefined") {
+          // Plain-path entries (no query): de-activate when the URL
+          // is the path-param-deeper match of a sibling rail entry
+          // that owns the active query. E.g. the bare ``/settings``
+          // entry should NOT light up while the URL is
+          // ``/settings?tab=libraries`` — that's the Libraries rail
+          // entry's territory.
+          const search = window.location.search;
+          if (path === "/settings" && /[?&]tab=libraries\b/.test(search)) {
+            effectiveActive = false;
+          }
+        }
+        return (
+          <span
+            className="sb-link"
+            aria-current={effectiveActive ? "page" : undefined}
+            // The NavLink wrapper handles routing; the inner <span>
+            // carries the design's ``aria-current="page"`` so the
+            // CSS selector ``.sb-link[aria-current="page"]`` hits.
+          >
+            <span className="ico">
+              <IconI name={icon} />
+            </span>
+            {label}
+            {dot ? (
+              <span
+                className={cn("count", "sev-info")}
+                aria-label="Update available"
+                title="Update available"
+                style={{
+                  width: 8,
+                  height: 8,
+                  padding: 0,
+                  borderRadius: "50%",
+                  background: "var(--sev-info)",
+                }}
+              />
+            ) : typeof count === "number" && count > 0 ? (
+              // Hide zero-count badges — they're visual noise
+              // (visual-audit finding #22).
+              <span className={cn("count", countSev)}>
+                {count.toLocaleString()}
+              </span>
+            ) : null}
           </span>
-          {label}
-          {dot ? (
-            <span
-              className={cn("count", "sev-info")}
-              aria-label="Update available"
-              title="Update available"
-              style={{
-                width: 8,
-                height: 8,
-                padding: 0,
-                borderRadius: "50%",
-                background: "var(--sev-info)",
-              }}
-            />
-          ) : typeof count === "number" ? (
-            <span className={cn("count", countSev)}>{count.toLocaleString()}</span>
-          ) : null}
-        </span>
-      )}
+        );
+      }}
     </NavLink>
   );
 }

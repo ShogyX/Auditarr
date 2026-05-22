@@ -299,7 +299,7 @@ export function DashboardPage() {
                   {heroTop3.map((f, i) => (
                     <span key={f.media_file_id ?? f.path}>
                       {i > 0 ? (i === heroTop3.length - 1 ? " and " : ", ") : ""}
-                      <em>{f.filename ?? "Untitled"}</em>
+                      <em>{f.filename ?? deriveTitle(f.path)}</em>
                     </span>
                   ))}{" "}
                   burned through {fmtNum(trend7d.transcode)} player transcodes
@@ -678,7 +678,7 @@ function AttentionList(props: {
     rows.push({
       sev: idx === 0 ? "error" : idx === 1 ? "high" : "warn",
       ico: "video",
-      title: `${file.filename ?? "Untitled"} transcoded ${file.transcode_count}×`,
+      title: `${file.filename ?? deriveTitle(file.path)} transcoded ${file.transcode_count}×`,
       meta: "30d",
       onClick: props.onTranscoded,
     });
@@ -1342,6 +1342,15 @@ function formatTimeAgo(value: string | null | undefined): string {
   const diffDay = Math.floor(diffHr / 24);
   if (diffDay < 30) return `${diffDay}d ago`;
   return new Date(t).toLocaleDateString();
+}
+
+function deriveTitle(path: string | null | undefined): string {
+  // Fall back to the file's basename when no filename / title is
+  // present. Reads cleaner than the literal "Untitled" placeholder
+  // (visual-audit finding #21).
+  if (!path) return "an untitled file";
+  const segments = path.split("/").filter(Boolean);
+  return segments[segments.length - 1] ?? path;
 }
 
 function statusToSev(status: string): string {

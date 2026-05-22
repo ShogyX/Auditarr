@@ -32,13 +32,19 @@ interface PageHeaderProps {
   className?: string;
 }
 
-export function PageHeader({ title, sub, actions, helpKey }: PageHeaderProps) {
+export function PageHeader({
+  title,
+  sub,
+  actions,
+  helpKey,
+  className,
+}: PageHeaderProps) {
   const open = useHelpStore((s) => s.open);
   const openPalette = useCommandPaletteStore((s) => s.setOpen);
 
   return (
     <div
-      className="page page-wide"
+      className={`page page-wide ${className ?? ""}`.trim()}
       style={{ paddingBottom: 0 }}
     >
       <div
