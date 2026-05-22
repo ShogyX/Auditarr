@@ -18,7 +18,7 @@
  * never want to ship — we always render the live count from the
  * dashboard API.
  */
-import { useState } from "react";
+import { useState, type ComponentProps, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
 import { IconI } from "@/components/ui/IconI";
@@ -587,7 +587,7 @@ function PulseCell({
   children,
 }: {
   label: string;
-  children: React.ReactNode;
+  children: ReactNode;
 }) {
   return (
     <div className="pulse-cell">
@@ -668,7 +668,7 @@ function AttentionList(props: {
 }) {
   const rows: {
     sev: "ok" | "info" | "warn" | "high" | "error" | "crit";
-    ico: React.ComponentProps<typeof IconI>["name"];
+    ico: ComponentProps<typeof IconI>["name"];
     title: string;
     meta: string;
     onClick: () => void;
@@ -1233,7 +1233,7 @@ function ActivityColumn({
   emptyLabel: string;
   cta: string | null;
   onAction: (() => void) | null;
-  children: React.ReactNode;
+  children: ReactNode;
 }) {
   const items = Array.isArray(children) ? children : [children];
   const hasContent = items.some((c) => c);

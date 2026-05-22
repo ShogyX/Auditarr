@@ -14,7 +14,7 @@
  * The proactive engine reads these on every tick; the AI
  * suggestion service injects them into the LLM prompt.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { apiClient } from "@/services/apiClient";
@@ -369,7 +369,7 @@ function SettingRow({
 }: {
   label: string;
   hint?: string;
-  children: React.ReactNode;
+  children: ReactNode;
 }) {
   return (
     <div

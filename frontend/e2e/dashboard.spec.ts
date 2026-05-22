@@ -11,7 +11,7 @@
  * Gated behind PLAYWRIGHT_LIVE=1 so it doesn't run in the unit
  * preview suite.
  */
-import { test, expect, request } from "@playwright/test";
+import { test, expect, request, type Page } from "@playwright/test";
 
 const LIVE = process.env.PLAYWRIGHT_LIVE === "1";
 
@@ -25,7 +25,7 @@ test.describe.configure({ mode: "serial" });
 
 let cachedAuth: { user: unknown; tokens: { access_token: string; refresh_token: string } } | null = null;
 
-async function loginAndSeed(page: any) {
+async function loginAndSeed(page: Page) {
   if (!cachedAuth) {
     const ctx = await request.newContext();
     const loginRes = await ctx.post(`${LIVE_BASE}/api/v1/auth/login`, {
@@ -45,7 +45,7 @@ async function loginAndSeed(page: any) {
   const { user, tokens } = cachedAuth;
 
   await page.addInitScript(
-    ({ user, tokens }: any) => {
+    ({ user, tokens }: { user: unknown; tokens: { access_token: string; refresh_token: string } }) => {
       window.localStorage.setItem(
         "auditarr.auth",
         JSON.stringify({

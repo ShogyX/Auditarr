@@ -12,6 +12,7 @@
  * existing semantics (deep-link, browser history) but render the
  * classes the design's CSS targets.
  */
+import type { ReactNode } from "react";
 import { NavLink } from "react-router-dom";
 
 import { Mascot } from "@/components/shell/Mascot";
@@ -122,7 +123,7 @@ function SidebarSection({
   children,
 }: {
   label: string;
-  children: React.ReactNode;
+  children: ReactNode;
 }) {
   return (
     <div className="sb-section">
