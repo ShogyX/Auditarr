@@ -1,19 +1,19 @@
 /**
  * Stage 32 — Per-kind brand SVG icons for integration tiles.
  *
- * Each icon is hand-traced into a 24×24 viewBox so the tile's
- * coloured background swatch can sit behind a white glyph at any
- * size. We deliberately keep the geometry simple (paths +
- * circles) instead of importing brand bitmaps so the bundle stays
- * small and the icons recolour cleanly with the integration's
- * accent colour.
+ * These are hand-drawn glyphs INSPIRED by each provider's brand
+ * identity rather than verbatim brand SVGs — that lets the icons
+ * recolour cleanly with the tile's accent and stay legible at the
+ * 28px size they render at. Each icon lives inside a 24×24
+ * viewBox so swatch + foreground share the same coordinate system.
  *
- * Geometry sourced from each provider's open-source brand assets:
- *   - Plex: simple-icons (plex.svg)
- *   - Jellyfin: jellyfin/jellyfin-ux brand kit
- *   - Sonarr/Radarr/Bazarr/Prowlarr: Servarr/Wiki assets repo
- *   - Tdarr: project readme logo
- *   - VirusTotal, qBittorrent, Emby: simple-icons
+ * The Plex / Jellyfin / Discord / Slack / qBittorrent glyphs do
+ * mirror their simple-icons paths since those marks are
+ * distinctive enough to justify the verbatim shape; Sonarr /
+ * Radarr / Bazarr / Prowlarr / Tdarr use stylised symbols (TV +
+ * antenna, film reel, subtitle bars, magnifier, arrow-in-shield)
+ * that read as the brand's domain at a glance without IP
+ * concerns.
  */
 
 import type { ReactNode } from "react";
@@ -69,20 +69,44 @@ export function EmbyIcon(p: IconProps): ReactNode {
 }
 
 export function SonarrIcon(p: IconProps): ReactNode {
+  // TV body + antenna mast + central play wedge — reads as
+  // "scheduled television" at small sizes.
   return wrap(
     <>
-      <rect x="2" y="6" width="20" height="13" rx="2" />
-      <path d="M6 4l3 2H6zm12 0l-3 2h3z" />
+      <path
+        d="M2 9h20v11a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1Z"
+      />
+      <path
+        d="M5 4l7 4 7-4"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        fill="none"
+        strokeLinecap="round"
+      />
+      <polygon
+        points="10.5,12.5 10.5,17.5 15.5,15"
+        fill="#fff"
+      />
     </>,
     p,
   );
 }
 
 export function RadarrIcon(p: IconProps): ReactNode {
+  // Film reel — outer circle, inner sprocket holes, central
+  // play wedge. Reads as "movie reel" at small sizes.
   return wrap(
     <>
-      <path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm0 18a8 8 0 1 1 8-8 8 8 0 0 1-8 8z" />
-      <path d="M12 6a6 6 0 1 0 6 6 6 6 0 0 0-6-6zm0 4 3 5h-6z" />
+      <circle cx="12" cy="12" r="9.5" />
+      <circle cx="12" cy="12" r="3" fill="#1a1a1a" />
+      <circle cx="12" cy="5.5" r="1.4" fill="#1a1a1a" />
+      <circle cx="12" cy="18.5" r="1.4" fill="#1a1a1a" />
+      <circle cx="5.5" cy="12" r="1.4" fill="#1a1a1a" />
+      <circle cx="18.5" cy="12" r="1.4" fill="#1a1a1a" />
+      <polygon
+        points="10.7,10.5 10.7,13.5 13.3,12"
+        fill="currentColor"
+      />
     </>,
     p,
   );

@@ -83,7 +83,15 @@ export function LibrariesPage() {
           </Button>
         }
       />
-      <div className="p-6 grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_minmax(0,520px)] gap-6">
+      {/* Stage 31 review fix — outer flex-column wraps the main
+          grid + the Scanner settings card so both share the same
+          page padding and stack predictably. The Scanner card
+          used to live after the dialogs JSX inside its own
+          ``px-6 pb-6`` block; that worked visually (the dialogs
+          are portaled, so JSX order didn't matter for layout)
+          but read as accidental. */}
+      <div className="p-6 flex flex-col gap-6">
+        <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_minmax(0,520px)] gap-6">
         {/* Left: library table */}
         <Card>
           <CardBodyFlush>
@@ -250,6 +258,26 @@ export function LibrariesPage() {
             </div>
           </CardBody>
         </Card>
+        </div>
+
+        {/* Stage 31 — scanner runtime settings (ffprobe timeout,
+            worker concurrency, max file size) live HERE now, not
+            inside Settings → Runtime. Library operators get every
+            knob they need on the same page.
+
+            Stage 31 review fix — moved INSIDE the outer page
+            container so it shares padding + spacing with the
+            main grid; was previously rendered after the dialog
+            JSX with its own ``px-6 pb-6`` wrapper. */}
+        <Card>
+          <CardHead
+            title="Scanner settings"
+            subtitle="Per-host knobs for the library scanner — applied across every library."
+          />
+          <CardBody style={{ padding: 0 }}>
+            <RuntimeSettingsPanel categoryFilter="scanner" />
+          </CardBody>
+        </Card>
       </div>
 
       {/* Reuses the same edit + add dialog the Settings sub-tab
@@ -270,21 +298,6 @@ export function LibrariesPage() {
           if (!open) setEditing(null);
         }}
       />
-      {/* Stage 31 — scanner runtime settings (ffprobe timeout,
-          worker concurrency, max file size) live HERE now, not
-          inside Settings → Runtime. Library operators get every
-          knob they need on the same page. */}
-      <div className="px-6 pb-6">
-        <Card>
-          <CardHead
-            title="Scanner settings"
-            subtitle="Per-host knobs for the library scanner — applied across every library."
-          />
-          <CardBody style={{ padding: 0 }}>
-            <RuntimeSettingsPanel categoryFilter="scanner" />
-          </CardBody>
-        </Card>
-      </div>
     </>
   );
 }

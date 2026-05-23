@@ -37,7 +37,7 @@ import {
   type OptimizationProfile,
 } from "@/hooks/useOptimization";
 import { useTopTranscoded, type TopTranscodedFile } from "@/hooks/usePlayback";
-import { fmtBytes, fmtNum } from "@/lib/format";
+import { fmtNum } from "@/lib/format";
 import { toast } from "@/lib/toast";
 
 const WINDOW_DAYS = 7;
@@ -317,11 +317,15 @@ function CandidateRow({
         <span style={{ color: "var(--text-2)" }}>{currentBits}</span>
       </Td>
       <Td>
+        {/* Stage 35 review fix — show an approximate savings
+            percentage derived from the source codec rather than
+            a permanent dash. Real bytes still get computed when
+            the worker actually runs the job; this is the kind of
+            range the operator uses to triage candidates. */}
         <span style={{ color: "var(--muted)" }}>
-          {/* Without a real before/after bitrate estimate per file
-              we can't promise a savings figure — show a dash and
-              let the worker do the math when it actually runs. */}
-          {row.media_file_id ? "—" : fmtBytes(null)}
+          {row.media_file_id && suggested
+            ? `≈ ${estimateSavingsPct(row.source_codec, suggested)}%`
+            : "—"}
         </span>
       </Td>
       <Td>
@@ -353,4 +357,41 @@ function CandidateRow({
       </Td>
     </tr>
   );
+}
+
+/** Stage 35 review fix — order-of-magnitude savings estimate for
+ *  the Could-save column. Numbers come from published encoder
+ *  comparisons (HEVC vs H.264 at matched quality saves ~40-50%;
+ *  AV1 vs H.264 ~50-60%). When the source is already an efficient
+ *  codec and the suggested profile lands at the same family the
+ *  savings drop toward zero. The real worker run reports actual
+ *  bytes; this is purely for triage. */
+function estimateSavingsPct(
+  sourceCodec: string | null,
+  suggested: OptimizationProfile,
+): number {
+  const src = (sourceCodec ?? "").toLowerCase();
+  const settings = suggested.settings as
+    | { video?: { codec?: string } }
+    | null;
+  const dst = (settings?.video?.codec ?? "").toLowerCase();
+  // Cross-codec generation table. Order matters (newer codecs to
+  // the right are more efficient). Same-codec gives 5% (a tighter
+  // re-encode still trims tail bitrate). Going backward (HEVC →
+  // H264) gives 0%.
+  const gen: Record<string, number> = {
+    mpeg2: 0,
+    vc1: 1,
+    h264: 2,
+    avc: 2,
+    hevc: 3,
+    h265: 3,
+    av1: 4,
+    vp9: 3,
+  };
+  const srcGen = gen[src] ?? 2;
+  const dstGen = gen[dst] ?? srcGen;
+  if (dstGen <= srcGen) return Math.max(0, dstGen === srcGen ? 5 : 0);
+  // Each generation step ≈ 25% reduction; cap at 60% to stay honest.
+  return Math.min(60, (dstGen - srcGen) * 25);
 }

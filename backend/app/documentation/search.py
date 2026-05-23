@@ -21,11 +21,19 @@ from dataclasses import dataclass
 
 from app.documentation.types import DocPage, DocSearchHit
 
-# Field weights for ranking. Tuned to the doc set's character: titles short
-# and authoritative, tags curated, body verbose but high-signal.
-_TITLE_WEIGHT = 6.0
-_TAG_WEIGHT = 4.0
-_SUMMARY_WEIGHT = 3.0
+# Field weights for ranking.
+#
+# Stage 26 review fix — the spec mandates the ordering
+# "Category, Sub-category, content" for ranked matches. The
+# previous weighting led with title (a content field), which
+# pushed category hits below same-word title hits. The new
+# ordering puts category match first, then tags (acting as
+# sub-category), then the content fields (title → summary →
+# body) — exactly the order the spec describes.
+_CATEGORY_WEIGHT = 8.0
+_TAG_WEIGHT = 6.0
+_TITLE_WEIGHT = 4.0
+_SUMMARY_WEIGHT = 2.0
 _BODY_WEIGHT = 1.0
 
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]*")
@@ -46,6 +54,7 @@ def _tokenize(text: str) -> list[str]:
 
 @dataclass(slots=True)
 class _PageFields:
+    category_tokens: list[str]
     title_tokens: list[str]
     tag_tokens: list[str]
     summary_tokens: list[str]
@@ -68,6 +77,10 @@ class SearchIndex:
 
     def _index_page(self, page: DocPage) -> None:
         fields = _PageFields(
+            # Stage 26 review fix — index the category so query
+            # tokens matching the category contribute to rank.
+            # Category is a single-word slug, no stopword stripping.
+            category_tokens=[page.category.lower()] if page.category else [],
             title_tokens=_tokenize(page.title),
             tag_tokens=[t.lower() for t in page.tags],
             summary_tokens=_tokenize(page.summary),
@@ -75,6 +88,7 @@ class SearchIndex:
         )
         self._pages[page.id] = fields
         for tok in {
+            *fields.category_tokens,
             *fields.title_tokens,
             *fields.tag_tokens,
             *fields.summary_tokens,
@@ -130,8 +144,9 @@ class SearchIndex:
         matched_terms = 0
         for term in terms:
             tf = (
-                fields.title_tokens.count(term) * _TITLE_WEIGHT
+                fields.category_tokens.count(term) * _CATEGORY_WEIGHT
                 + fields.tag_tokens.count(term) * _TAG_WEIGHT
+                + fields.title_tokens.count(term) * _TITLE_WEIGHT
                 + fields.summary_tokens.count(term) * _SUMMARY_WEIGHT
                 + fields.body_tokens.count(term) * _BODY_WEIGHT
             )

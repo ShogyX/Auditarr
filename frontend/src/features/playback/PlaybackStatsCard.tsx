@@ -199,10 +199,15 @@ function TabButton({
       aria-selected={active}
       onClick={onClick}
       className={cn(
-        "text-[12.5px] px-3 py-1.5 border-b-2 -mb-px transition-colors",
+        // Stage 30 review fix — tab strip text bumped 12.5→14px to
+        // match the row body the strip introduces (per spec
+        // "bigger / clearer text" on Playback Insight Card).
+        // Inactive tabs use --muted instead of --muted-2 so they
+        // stay legible.
+        "text-[14px] font-medium px-3 py-1.5 border-b-2 -mb-px transition-colors",
         active
           ? "border-accent text-text"
-          : "border-transparent text-muted-2 hover:text-text",
+          : "border-transparent text-muted hover:text-text",
       )}
     >
       {children}
