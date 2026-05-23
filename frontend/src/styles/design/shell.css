@@ -266,9 +266,10 @@
 /* ── pills / chips ──────────────────────────────────────── */
 .pill {
   display: inline-flex; align-items: center; gap: 5px;
-  padding: 2px 8px;
+  padding: 3px 9px;
   border-radius: 99px;
-  font-size: 11px;
+  /* Stage 24 — 11px → 12px so pills are readable at a glance. */
+  font-size: 12px;
   font-weight: 500;
   letter-spacing: 0.01em;
   border: 1px solid transparent;
@@ -291,12 +292,13 @@
 
 .chip {
   display: inline-flex; align-items: center; gap: 4px;
-  padding: 2px 6px;
+  padding: 3px 7px;
   border: 1px solid var(--border);
   border-radius: 4px;
   background: var(--surface-2);
   font-family: var(--font-mono);
-  font-size: 11px;
+  /* Stage 24 — 11px → 12px to match the new pill rhythm. */
+  font-size: 12px;
   color: var(--text-2);
 }
 .chip .x { color: var(--muted-2); cursor: pointer; }
@@ -305,12 +307,14 @@
 /* ── buttons ────────────────────────────────────────────── */
 .btn {
   display: inline-flex; align-items: center; gap: 6px;
-  padding: 6px 12px;
+  padding: 7px 13px;
   border-radius: 7px;
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--text);
-  font-size: 13px;
+  /* Stage 24 — 13px → 14px base so buttons are readable next to
+     the new pill rhythm. */
+  font-size: 14px;
   font-weight: 500;
   line-height: 1.4;
   white-space: nowrap;
@@ -329,8 +333,10 @@
   color: var(--text-2);
 }
 .btn-ghost:hover { background: var(--hover); color: var(--text); }
-.btn-sm { padding: 4px 9px; font-size: 12px; }
-.btn-lg { padding: 9px 16px; font-size: 14px; }
+/* Stage 24 — bump btn-sm from 12 to 13 to match the new chip+pill
+   pair. btn-lg follows naturally. */
+.btn-sm { padding: 5px 10px; font-size: 13px; }
+.btn-lg { padding: 10px 18px; font-size: 15px; }
 .btn-danger {
   color: var(--sev-error);
   border-color: color-mix(in oklch, var(--sev-error) 30%, var(--border));
