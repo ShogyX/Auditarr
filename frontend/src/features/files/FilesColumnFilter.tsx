@@ -261,13 +261,25 @@ export function FilesColumnFilter(props: FilesColumnFilterProps) {
               aria-label={`Filter ${label}`}
             >
               {/* Stage 20 — optional SORT section, matching the new
-                  design's combined sort + filter popover. */}
+                  design's combined sort + filter popover.
+                  Stage 37 review fix — wrap in a proper
+                  ``role="radiogroup"`` and let each SortRadio
+                  expose ``role="radio"`` with ``aria-checked`` so
+                  screen readers announce the group + the current
+                  selection. */}
               {props.sortable && props.onSort ? (
                 <div className="px-3 pt-2.5 pb-1.5">
-                  <div className="text-[10px] uppercase tracking-[0.08em] text-muted font-mono mb-1.5">
+                  <div
+                    id={`sort-label-${label}`}
+                    className="text-[10px] uppercase tracking-[0.08em] text-muted font-mono mb-1.5"
+                  >
                     Sort
                   </div>
-                  <div className="flex items-center gap-3">
+                  <div
+                    role="radiogroup"
+                    aria-labelledby={`sort-label-${label}`}
+                    className="flex items-center gap-3"
+                  >
                     <SortRadio
                       label="Ascending"
                       checked={props.sortDir === "asc"}
@@ -348,12 +360,13 @@ function SortRadio({
   return (
     <button
       type="button"
+      role="radio"
+      aria-checked={checked}
       onClick={onClick}
       className={cn(
         "inline-flex items-center gap-1.5 text-[12.5px]",
         checked ? "text-text" : "text-muted hover:text-text-2",
       )}
-      aria-pressed={checked}
     >
       <span
         className={cn(

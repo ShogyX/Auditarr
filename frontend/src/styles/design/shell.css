@@ -432,6 +432,29 @@
   gap: 16px;
   margin-bottom: 16px;
 }
+/* Stage 38 review fix — tablet viewport (~641-1024px) was
+   stuck on the desktop layout: 2-col hero + 3-col library
+   health + 3-col activity all squeezed into ~700px and the
+   donuts/codec bars collided. Stack to 1 column at ≤1024 so
+   each card gets full width before the 640px phone breakpoint
+   below kicks in. ``library-health-grid`` is the class on the
+   3-col split-donut section; ``activity-row`` is the new
+   shared class for the 3-col activity grid. */
+.library-health-grid,
+.activity-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+@media (max-width: 1024px) {
+  .dash-grid,
+  .dash-row-2,
+  .dash-row-3,
+  .library-health-grid,
+  .activity-row {
+    grid-template-columns: 1fr;
+  }
+}
 
 /* ── hero card ──────────────────────────────────────────── */
 .hero {

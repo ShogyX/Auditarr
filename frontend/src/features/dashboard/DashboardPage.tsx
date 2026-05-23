@@ -563,14 +563,13 @@ export function DashboardPage() {
           </div>
         </header>
         <div className="card-b">
+          {/* Stage 38 review fix — was inline style overriding the
+              CSS class. Now relies on the .library-health-grid
+              rule so the tablet media query (@max-width:1024px)
+              actually applies and stacks the panels. */}
           <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.4fr)",
-              gap: 24,
-              alignItems: "start",
-            }}
             className="library-health-grid"
+            style={{ alignItems: "start" }}
           >
             {/* Stage 38 review fix — real per-category severity from
                 the new ``/dashboard/severity-by-category`` endpoint.
@@ -1268,13 +1267,9 @@ function ActivityGrid({
   onOpenRecentJobs: () => void;
 }) {
   return (
-    <div
-      style={{
-        display: "grid",
-        gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
-        gap: 12,
-      }}
-    >
+    // Stage 38 review fix — moved to ``.activity-row`` class so
+    // the tablet media query stacks the 3 columns at ≤1024px.
+    <div className="activity-row">
       <ActivityColumn
         title="Recent scans"
         emptyLabel="No scans yet"

@@ -173,8 +173,12 @@ export function IntegrationGridTile({
 
       <div
         style={{
+          // Stage 32 review fix — wrap action buttons + version
+          // label so a tile at phone widths (≤480px) doesn't
+          // clip the trailing version pill or overflow horizontally.
           display: "flex",
           alignItems: "center",
+          flexWrap: "wrap",
           gap: 6,
           padding: "10px 14px",
           borderTop: "1px solid var(--border)",
@@ -352,7 +356,16 @@ function formatConfigValue(v: unknown): string {
   if (v === null || v === undefined) return "—";
   if (typeof v === "boolean") return v ? "true" : "false";
   if (Array.isArray(v)) return v.length === 0 ? "[]" : v.join(", ");
-  if (typeof v === "object") return JSON.stringify(v);
+  if (typeof v === "object") {
+    // Review fix — JSON.stringify throws on cyclic structures.
+    // Config payloads should never carry cycles but errors here
+    // would crash the whole tile, so guard defensively.
+    try {
+      return JSON.stringify(v);
+    } catch {
+      return "[unserializable]";
+    }
+  }
   return String(v);
 }
 
@@ -497,6 +510,12 @@ function VirusTotalDrillIn() {
           type="button"
           onClick={() => openDrawer("pending")}
           title="Open the VirusTotal lookup queue"
+          // Review fix — kept ``all: unset`` to strip the default
+          // button chrome but re-added an accessible focus-visible
+          // outline so keyboard users can still see focus on this
+          // tile-spanning trigger. Same pattern as the other
+          // ``all: unset`` buttons on the dashboard.
+          className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2 focus-visible:rounded"
           style={{
             all: "unset",
             display: "flex",

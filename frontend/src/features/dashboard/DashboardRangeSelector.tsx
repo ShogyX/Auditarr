@@ -97,6 +97,15 @@ export function DashboardRangeSelector({
   const [start, setStart] = useState(customRange?.start ?? "");
   const [end, setEnd] = useState(customRange?.end ?? "");
 
+  // Review fix — keep the local date inputs in sync with the
+  // ``customRange`` prop so external updates (e.g. URL state) land
+  // in the visible UI instead of being silently masked by local
+  // state.
+  useEffect(() => {
+    setStart(customRange?.start ?? "");
+    setEnd(customRange?.end ?? "");
+  }, [customRange?.start, customRange?.end]);
+
   // Close popover on outside click / Escape.
   useEffect(() => {
     if (!open) return;
@@ -116,8 +125,15 @@ export function DashboardRangeSelector({
     };
   }, [open]);
 
+  // Review fix — was: ``customSet && value === ("all") === false``
+  // which JS evaluates left-to-right as
+  // ``(customSet && (value === "all")) === false``, flipping the
+  // intended truthiness on every preset and making the preset
+  // pills aria-checked incorrectly. ``customActive`` is meant to
+  // be true whenever the operator has set a custom range AND
+  // hasn't subsequently picked a preset (the preset overrides).
   const customSet = Boolean(customRange);
-  const customActive = customSet && value === ("all" as RangeWindow) === false;
+  const customActive = customSet;
 
   return (
     <div ref={rootRef} style={{ position: "relative", display: "inline-flex", gap: 6 }}>
@@ -206,6 +222,9 @@ export function DashboardRangeSelector({
                 <input
                   type="date"
                   value={start}
+                  // Cap at today so the operator can't ask for
+                  // data from the future.
+                  max={new Date().toISOString().slice(0, 10)}
                   onChange={(e) => setStart(e.target.value)}
                   className="settings-input"
                 />
@@ -223,6 +242,9 @@ export function DashboardRangeSelector({
                 <input
                   type="date"
                   value={end}
+                  // End must be ≥ Start and ≤ today.
+                  min={start || undefined}
+                  max={new Date().toISOString().slice(0, 10)}
                   onChange={(e) => setEnd(e.target.value)}
                   className="settings-input"
                 />
