@@ -127,43 +127,37 @@ Stage 29 — Plugins page  (commit pending push)
 - Playwright verified at /plugins — only Hello shown; Installed
   counter reads 1.
 
+Stage 30 — Playback improvements  (commit pending push)
+-------------------------------------------------------
+- Backend: TopTranscodedRow + TopTranscodedFile schema now carry
+  container, audio_codec, width, height, has_subtitles. The
+  top_transcoded SQL joins MediaFile and groups by those columns
+  so each row is described fully.
+- Frontend TopTranscodedFile type extended to match.
+- PlaybackStatsCard top-transcoded panel rewritten — filename 14px,
+  per-row facet line (CODEC / CONTAINER / AUDIO / RES / SUBS), bar
+  96px, counter 14px bold.
+- PlaybackPage 4 pulse tiles are now clickable buttons. Click
+  scrolls the stats card into view and dispatches a ``playback.tab``
+  CustomEvent which PlaybackStatsCard listens for to flip its tab.
+- TopPlayersPanel widened (360→420), rows taller (12→16px padding),
+  device name 13→15px / 600 weight, counter 13→18px bold + uppercase
+  "TRANSCODES" sublabel, top-N raised 5→8.
+- ESLint config grew a ``CustomEvent`` global.
+- Backend playback tests: 90 passed. Playwright verified.
+
 ==============================================================================
 ACTIVE STAGE
 ==============================================================================
-
-Stage 30 — Playback improvements
-  * bigger / brighter text inside PlaybackStatsCard
-  * each transcode row shows codec / container / audio / resolution
-    / subs in a readable layout
-  * 4 top stat tiles clickable → drill into the underlying reason
-  * Top Players card larger with bigger text
-  * playwright verify
-
-==============================================================================
-PENDING STAGES (do in this order)
-==============================================================================
-
-Stage 28 — Logs uniform width
-  * every log row renders with the SAME column widths
-  * playwright verify at /system/logs
-
-Stage 29 — Plugins page (no integrations, removable Hello)
-  * filter integrations OUT of the Plugins list
-  * Hello example plugin must be uninstall-able
-  * Installed counter = 1 when Hello present, 0 after removal
-
-Stage 30 — Playback improvements
-  * bigger / brighter text inside PlaybackStatsCard
-  * each row shows codec / container / audio / resolution / subs
-  * 4 top stat tiles become clickable → drill into the underlying
-    reason (open a Drawer or navigate to filtered Files)
-  * Top Players card: larger, bigger text
-  * playwright verify
 
 Stage 31 — Libraries page absorbs library settings
   * move every per-library setting into /libraries (no Settings →
     Libraries sub-tab — Stage 25 already removed that rail item)
   * bigger info text
+
+==============================================================================
+PENDING STAGES (do in this order)
+==============================================================================
 
 Stage 32 — Integrations 5-up + SVG icons + VT inline + queue sidebar
   * grid 5 per row at wide viewport (with breakpoints)

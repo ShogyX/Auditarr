@@ -16,7 +16,7 @@
  * operator can compare across tabs.
  */
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { Card, CardHead } from "@/components/ui/Card";
 import { Icon } from "@/components/ui/Icon";
@@ -47,6 +47,22 @@ export function PlaybackStatsCard() {
   // Tab state. Default to the top-transcoded files — the highest-
   // signal panel for most operators ("which file keeps transcoding?").
   const [tab, setTab] = useState<PlaybackTab>("transcoded");
+
+  // Stage 30 — PlaybackPage's pulse-strip tiles dispatch a
+  // ``playback.tab`` CustomEvent to coordinate which tab is
+  // active when the operator clicks "Transcoded (30d)" /
+  // "Decision trend" / "Top offenders". The card owns its own
+  // tab state, so we listen for the event rather than lift state.
+  useEffect(() => {
+    function onTab(e: Event) {
+      const detail = (e as CustomEvent<{ tab?: PlaybackTab }>).detail;
+      if (detail?.tab === "transcoded" || detail?.tab === "devices" || detail?.tab === "trend") {
+        setTab(detail.tab);
+      }
+    }
+    window.addEventListener("playback.tab", onTab);
+    return () => window.removeEventListener("playback.tab", onTab);
+  }, []);
 
   const transcoded = useTopTranscoded({ days: 30, limit: 20 });
   const matrix = useDeviceMatrix({ days: 30 });
@@ -230,37 +246,67 @@ function TopTranscodedPanel({ items }: { items: TopTranscodedFile[] }) {
         const count = typeof item.transcode_count === "number"
           ? item.transcode_count
           : 0;
-        // v1.9 Stage 6.5 — key resolution. The pre-1.9 key fell
-        // back to ``unresolved-${item.path}``, which collides
-        // across rows when ``path`` is null. Include the row
-        // index as a tiebreaker.
         const key =
           item.media_file_id ?? `unresolved-${item.path ?? "?"}-${idx}`;
         const label = item.filename || item.path || "(unknown file)";
+
+        // Stage 30 — describe what's being transcoded across each
+        // dimension (codec, container, audio, resolution, subs)
+        // so an operator can see why this file landed on the list
+        // without drilling into it.
+        const facets: { label: string; value: string }[] = [];
+        if (item.source_codec || item.target_codec) {
+          facets.push({
+            label: "Codec",
+            value: `${item.source_codec ?? "?"} → ${item.target_codec ?? "?"}`,
+          });
+        }
+        if (item.container) {
+          facets.push({ label: "Container", value: item.container });
+        }
+        if (item.audio_codec) {
+          facets.push({ label: "Audio", value: item.audio_codec });
+        }
+        if (item.width != null && item.height != null) {
+          facets.push({
+            label: "Res",
+            value: `${item.width}×${item.height}`,
+          });
+        }
+        facets.push({
+          label: "Subs",
+          value: item.has_subtitles ? "yes" : "no",
+        });
+
         return (
           <li
             key={key}
-            className="grid grid-cols-[1fr_auto] gap-3 items-center py-1.5 border-b border-border last:border-b-0"
+            className="grid grid-cols-[1fr_auto] gap-3 items-start py-3 border-b border-border last:border-b-0"
           >
             <div className="min-w-0">
-              <div className="text-[12.5px] truncate">
+              <div className="flex items-center gap-2">
                 {item.media_file_id === null ? (
                   <Pill>unresolved</Pill>
                 ) : null}
-                <span className="ml-1 font-mono text-[11.5px] text-muted-2">
+                <span className="font-mono text-[14px] text-text truncate">
                   {label}
                 </span>
               </div>
-              {item.source_codec || item.target_codec ? (
-                <div className="text-[11px] text-muted-2 mt-0.5">
-                  {item.source_codec ?? "?"} → {item.target_codec ?? "?"}
-                </div>
-              ) : null}
+              <div className="text-[12.5px] text-text-2 mt-1 flex flex-wrap gap-x-3 gap-y-1">
+                {facets.map((f) => (
+                  <span key={f.label} className="inline-flex items-baseline gap-1">
+                    <span className="font-mono text-[10.5px] uppercase tracking-wide text-muted">
+                      {f.label}
+                    </span>
+                    <span className="font-mono">{f.value}</span>
+                  </span>
+                ))}
+              </div>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 self-center">
               <div
-                className="h-1.5 rounded-full bg-accent/30 relative"
-                style={{ width: 80 }}
+                className="h-2 rounded-full bg-accent/30 relative"
+                style={{ width: 96 }}
                 aria-hidden="true"
               >
                 <div
@@ -270,7 +316,7 @@ function TopTranscodedPanel({ items }: { items: TopTranscodedFile[] }) {
                   }}
                 />
               </div>
-              <span className="text-[12px] tabular-nums w-8 text-right">
+              <span className="text-[14px] font-semibold tabular-nums w-10 text-right text-text">
                 {fmtNum(count)}
               </span>
             </div>

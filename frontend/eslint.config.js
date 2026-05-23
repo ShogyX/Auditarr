@@ -36,6 +36,7 @@ export default [
         URL: "readonly",
         URLSearchParams: "readonly",
         WebSocket: "readonly",
+        CustomEvent: "readonly",
         AbortController: "readonly",
         AbortSignal: "readonly",
         FormData: "readonly",
