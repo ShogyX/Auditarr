@@ -49,14 +49,20 @@ export function HelpPage() {
   // into the 2-pane reader.
 
   // Update the URL hash so links to specific pages survive
-  // reloads/share. Clearing the selection drops the hash.
+  // reloads/share. Clearing the selection drops the hash —
+  // react-router v6 treats ``navigate("")`` as "current URL"
+  // (a no-op), so we have to construct the target explicitly
+  // to actually drop the hash.
   useEffect(() => {
     if (selectedId) {
       navigate(`#${selectedId}`, { replace: true });
     } else if (location.hash) {
-      navigate("", { replace: true });
+      navigate(
+        { pathname: location.pathname, search: location.search, hash: "" },
+        { replace: true },
+      );
     }
-  }, [selectedId, location.hash, navigate]);
+  }, [selectedId, location.hash, location.pathname, location.search, navigate]);
 
   const isSearching = query.trim().length > 0;
   const isLanding = selectedId === null && !isSearching;

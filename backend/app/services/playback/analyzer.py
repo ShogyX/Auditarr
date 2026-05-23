@@ -268,12 +268,29 @@ class PlaybackAnalyzer:
                 candidate.dedup_key
             )
             if existing is not None:
-                # Already-pending suggestion — refresh its evidence/
-                # counters in case the situation has gotten worse.
+                # Refresh evidence/counters regardless of state.
                 existing.evidence = candidate.evidence
                 existing.files_affected = candidate.files_affected
                 existing.confidence = candidate.confidence
                 existing.est_runtime_s = candidate.est_runtime_s
+                # Stage 23 (audit fix) — if the row is a dismissal
+                # whose 30-day sticky window has already expired (the
+                # ``has_recent_dismissal`` check above returned False
+                # for that reason), resurrect it. Without this branch
+                # the unique-on-dedup_key constraint kept the old
+                # dismissal alive forever and the analyzer silently
+                # skipped re-emitting the suggestion.
+                if (
+                    existing.status == "dismissed"
+                    and not await self._suggestions.has_recent_dismissal(
+                        candidate.dedup_key
+                    )
+                ):
+                    existing.status = "pending"
+                    existing.dismissed_at = None
+                    existing.dismissed_reason = None
+                    outcome.suggestions_created += 1
+                    continue
                 outcome.skipped_deduped += 1
                 continue
             await self._suggestions.add(

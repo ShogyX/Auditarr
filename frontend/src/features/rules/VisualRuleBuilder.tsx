@@ -164,12 +164,18 @@ export function VisualRuleBuilder({
   const [nestedModeOverride, setNestedModeOverride] = useState<
     boolean | null
   >(null);
-  // Auto-enable when depth > 1 (the depth-1 case is a single
-  // top-level combinator with leaf children — the flat builder
-  // handles that fine). Operator override (explicit click)
-  // takes precedence.
+  // Stage 23 (audit fix) — auto-enable nested mode whenever the
+  // loaded rule has nesting that the flat view can't faithfully
+  // round-trip, NOT just on treeDepth > 1. ``flattened.hadNesting``
+  // catches the depth-1 mixed-combinator case the previous gate
+  // missed (e.g. ``{all:[<leaf>,{any:[<a>,<b>]}]}`` at depth 2 is
+  // covered, but a depth-1 mixed shape was silently flattened on
+  // save). Operator override (explicit click) still takes
+  // precedence.
   const nestedMode =
-    nestedModeOverride !== null ? nestedModeOverride : treeDepth > 1;
+    nestedModeOverride !== null
+      ? nestedModeOverride
+      : treeDepth > 1 || flattened.hadNesting;
 
   // Builder operations — every mutation produces a new RuleDefinition
   // that we push up to the dialog.

@@ -51,6 +51,14 @@ export function LoginPage() {
           ? err.message
           : "Sign-in failed. Check your credentials and try again.",
       );
+      // Stage 23 (audit fix) — clear the password input after a
+      // 401 so the rejected credential isn't left in a focused
+      // field (e.g. on a shared kiosk after browser autofill).
+      // Other error codes (network, server) keep the value so a
+      // typo isn't re-typed.
+      if (err instanceof ApiError && err.status === 401) {
+        setPassword("");
+      }
     }
   }
 

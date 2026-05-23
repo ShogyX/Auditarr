@@ -120,6 +120,14 @@ export interface FilesColumnFilterProps {
   bucketValue?: string;
   bucketOptions?: { value: string; label: string }[];
   onBucketChange?: (v: string) => void;
+
+  // ── Stage 20 — optional SORT section ────────────────────
+  /** Render the SORT radio section at the top of the popover.
+   *  Wired up when the column has an associated sortKey on the
+   *  table. Toggling a radio fires ``onSort`` with the direction. */
+  sortable?: boolean;
+  sortDir?: "asc" | "desc" | null;
+  onSort?: (dir: "asc" | "desc") => void;
 }
 
 export function FilesColumnFilter(props: FilesColumnFilterProps) {
@@ -225,34 +233,116 @@ export function FilesColumnFilter(props: FilesColumnFilterProps) {
               role="dialog"
               aria-label={`Filter ${label}`}
             >
-          <div className="px-3 py-2 border-b border-border flex items-center justify-between gap-2">
-            <div className="text-[12.5px] font-semibold">{label}</div>
-            {activeCount > 0 ? (
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={onClear}
-                title="Clear this column's filter"
-              >
-                Clear
-              </Button>
-            ) : null}
-          </div>
+              {/* Stage 20 — optional SORT section, matching the new
+                  design's combined sort + filter popover. */}
+              {props.sortable && props.onSort ? (
+                <div className="px-3 pt-2.5 pb-1.5">
+                  <div className="text-[10px] uppercase tracking-[0.08em] text-muted font-mono mb-1.5">
+                    Sort
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <SortRadio
+                      label="Ascending"
+                      checked={props.sortDir === "asc"}
+                      onClick={() => props.onSort?.("asc")}
+                    />
+                    <SortRadio
+                      label="Descending"
+                      checked={props.sortDir === "desc"}
+                      onClick={() => props.onSort?.("desc")}
+                    />
+                  </div>
+                </div>
+              ) : null}
 
-          {mode === "search" ? (
-            <SearchInner {...props} />
-          ) : mode === "values" ? (
-            <ValuesInner {...props} />
-          ) : mode === "tri-bool" ? (
-            <TriBoolInner {...props} />
-          ) : mode === "bucket" ? (
-            <BucketInner {...props} />
-          ) : null}
+              {/* Section divider between SORT and FILTER. */}
+              {props.sortable && props.onSort ? (
+                <div className="h-px bg-border mx-3 my-1.5" />
+              ) : null}
+
+              {/* Section label — matches the reference's
+                  "FILTER BY LIBRARY" treatment. */}
+              <div className="px-3 pt-1.5 pb-0.5">
+                <div className="text-[10px] uppercase tracking-[0.08em] text-muted font-mono">
+                  Filter by {label}
+                </div>
+              </div>
+
+              {mode === "search" ? (
+                <SearchInner {...props} />
+              ) : mode === "values" ? (
+                <ValuesInner {...props} />
+              ) : mode === "tri-bool" ? (
+                <TriBoolInner {...props} />
+              ) : mode === "bucket" ? (
+                <BucketInner {...props} />
+              ) : null}
+
+              {/* Stage 20 — bottom action bar with Clear / Apply.
+                  Apply just closes the popover (filters already
+                  apply incrementally as the operator toggles).
+                  Mirrors the design's footer treatment. */}
+              <div className="px-3 py-2 border-t border-border flex items-center justify-end gap-2">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={onClear}
+                  disabled={activeCount === 0}
+                  title="Clear this column's filter"
+                >
+                  Clear
+                </Button>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onClick={() => setOpen(false)}
+                  title="Apply and close"
+                >
+                  Apply
+                </Button>
+              </div>
             </div>,
             document.body,
           )
         : null}
     </div>
+  );
+}
+
+function SortRadio({
+  label,
+  checked,
+  onClick,
+}: {
+  label: string;
+  checked: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={cn(
+        "inline-flex items-center gap-1.5 text-[12.5px]",
+        checked ? "text-text" : "text-muted hover:text-text-2",
+      )}
+      aria-pressed={checked}
+    >
+      <span
+        className={cn(
+          "inline-flex items-center justify-center w-3 h-3 rounded-full border",
+          checked
+            ? "border-accent"
+            : "border-border-strong",
+        )}
+        aria-hidden
+      >
+        {checked ? (
+          <span className="w-1.5 h-1.5 rounded-full bg-accent" />
+        ) : null}
+      </span>
+      {label}
+    </button>
   );
 }
 
@@ -332,9 +422,38 @@ function ValuesInner({
   const stateOf = (key: string): TriState =>
     valueState?.get(key) ?? "off";
 
+  // Stage 20 — Select-all bulk action. The Cycle helper rotates
+  // off→include→exclude→off; calling it the right number of times
+  // forces a row to a specific target state without surprises.
+  // (Calling once on an "exclude" row would land on "off"; calling
+  // twice lands on "include", and so on.)
+  const allIncluded =
+    rows.length > 0 && rows.every((r) => stateOf(r.key) === "include");
+
+  function cycleTo(target: TriState, current: TriState) {
+    // Number of cycle clicks to reach ``target`` from ``current``.
+    const order: TriState[] = ["off", "include", "exclude"];
+    const from = order.indexOf(current);
+    const to = order.indexOf(target);
+    return (to - from + 3) % 3;
+  }
+
+  function onSelectAll() {
+    // Click semantics: ON → all included; OFF (when allIncluded) →
+    // every row to "off" regardless of whether it was include or
+    // exclude. This avoids the old destructive bug where mixed
+    // state could end up "all excluded".
+    const target: TriState = allIncluded ? "off" : "include";
+    for (const r of rows) {
+      const current = stateOf(r.key);
+      const ticks = cycleTo(target, current);
+      for (let i = 0; i < ticks; i++) onCycleValue?.(r.key);
+    }
+  }
+
   return (
     <>
-      <div className="px-3 py-2 border-b border-border">
+      <div className="px-3 py-1.5">
         <input
           type="text"
           value={search}
@@ -367,7 +486,27 @@ function ValuesInner({
             />
           </div>
         ) : (
-          <ul className="list-none m-0 p-0 py-1">
+          <ul className="list-none m-0 p-0 py-0.5">
+            <li>
+              <button
+                type="button"
+                onClick={onSelectAll}
+                className={cn(
+                  "w-full text-left flex items-center gap-2 px-3 py-1.5 text-[12.5px]",
+                  "hover:bg-[var(--hover)] transition-colors",
+                  "border-b border-border",
+                )}
+                aria-label={allIncluded ? "Clear all" : "Select all"}
+              >
+                <FilterCheckbox checked={allIncluded} />
+                <span className="flex-1 italic text-muted-2">
+                  (Select all)
+                </span>
+                <span className="text-muted-2 text-[11px] font-mono">
+                  {rows.length}
+                </span>
+              </button>
+            </li>
             {rows.map((row) => {
               const state = stateOf(row.key);
               return (
@@ -378,7 +517,6 @@ function ValuesInner({
                     className={cn(
                       "w-full text-left flex items-center gap-2 px-3 py-1.5 text-[12.5px]",
                       "hover:bg-[var(--hover)] transition-colors",
-                      state === "include" && "bg-sev-ok/10",
                       state === "exclude" && "bg-sev-error/10",
                     )}
                     aria-label={
@@ -391,11 +529,13 @@ function ValuesInner({
                           : `Clear ${row.label}`
                     }
                   >
-                    <TriStateChip state={state} />
+                    <FilterCheckbox
+                      checked={state === "include"}
+                      excluded={state === "exclude"}
+                    />
                     <span
                       className={cn(
                         "flex-1 truncate font-mono",
-                        state === "include" && "text-sev-ok",
                         state === "exclude" && "text-sev-error",
                       )}
                       title={row.label}
@@ -415,51 +555,39 @@ function ValuesInner({
         )}
       </div>
       {field && distinct.data?.truncated ? (
-        <div className="px-3 py-1.5 border-t border-border text-[11px] text-muted-2">
+        <div className="px-3 py-1 border-t border-border text-[11px] text-muted-2">
           More than 200 distinct values — refine your search.
         </div>
       ) : null}
-      <div className="px-3 py-2 border-t border-border text-[11px] text-muted-2">
-        Click to cycle: off →{" "}
-        <span className="text-sev-ok">include</span>
-        {allowExclude ? (
-          <>
-            {" "}
-            → <span className="text-sev-error">exclude</span>
-          </>
-        ) : null}{" "}
-        → off
-      </div>
     </>
   );
 }
 
-function TriStateChip({ state }: { state: TriState }) {
-  if (state === "include") {
-    return (
-      <span
-        className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-sev-ok/20 border border-sev-ok/40 text-sev-ok"
-        aria-hidden
-      >
-        <Icon name="check" size={10} />
-      </span>
-    );
-  }
-  if (state === "exclude") {
-    return (
-      <span
-        className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-sev-error/20 border border-sev-error/40 text-sev-error"
-        aria-hidden
-      >
-        <Icon name="x" size={10} />
-      </span>
-    );
-  }
+/** Square checkbox affordance matching the new design's filter
+ *  popover. Three visual states: empty, checked (include), or
+ *  excluded (a strike-through). */
+function FilterCheckbox({
+  checked,
+  excluded,
+}: {
+  checked: boolean;
+  excluded?: boolean;
+}) {
   return (
     <span
-      className="inline-block w-4 h-4 rounded-full border border-border bg-surface-sunk"
+      className={cn(
+        "inline-flex items-center justify-center w-4 h-4 rounded-[3px] border shrink-0",
+        excluded
+          ? "border-sev-error/50 bg-sev-error/10 text-sev-error"
+          : checked
+            ? "border-accent bg-accent text-accent-fg"
+            : "border-border bg-surface-sunk",
+      )}
       aria-hidden
-    />
+    >
+      {checked ? <Icon name="check" size={10} /> : null}
+      {excluded ? <Icon name="x" size={10} /> : null}
+    </span>
   );
 }
 

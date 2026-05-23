@@ -207,14 +207,21 @@ describe("Stage 14 — HousekeepingActionsCard", () => {
 
     render(wrap(<HousekeepingActionsCard />));
 
-    fireEvent.click(screen.getByRole("button", { name: /run now/i }));
+    // Stage 22 (audit fix) — Run now is gated behind a confirm
+    // since the action is irreversible. Auto-accept it for the test.
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+    try {
+      fireEvent.click(screen.getByRole("button", { name: /run now/i }));
 
-    await waitFor(() => {
-      expect(apiPost).toHaveBeenCalledWith(
-        "/system/housekeeping/run",
-        {},
-      );
-    });
+      await waitFor(() => {
+        expect(apiPost).toHaveBeenCalledWith(
+          "/system/housekeeping/run",
+          {},
+        );
+      });
+    } finally {
+      confirmSpy.mockRestore();
+    }
     await waitFor(() => {
       expect(toastSpy).toHaveBeenCalled();
     });

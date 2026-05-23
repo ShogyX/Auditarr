@@ -42,7 +42,11 @@ const STRATEGY_DESCRIPTIONS: Record<ImportConflictStrategy, string> = {
 export function ImportRulesDialog({ onClose }: { onClose: () => void }) {
   const importRules = useImportRules();
   const [text, setText] = useState<string>("");
-  const [strategy, setStrategy] = useState<ImportConflictStrategy>("rename");
+  // Stage 23 (audit fix) — default to "skip" so a round-trip
+  // export-then-import doesn't silently produce renamed duplicates
+  // (Foo / Foo (imported) / Foo (imported 2) …). Operators who want
+  // the rename behaviour can still pick it explicitly.
+  const [strategy, setStrategy] = useState<ImportConflictStrategy>("skip");
   const [parseError, setParseError] = useState<string | null>(null);
   const [result, setResult] = useState<RuleImportResponse | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);

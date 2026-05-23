@@ -23,6 +23,7 @@ import {
 import { fmtNum } from "@/lib/format";
 
 import { PlaybackStatsCard } from "./PlaybackStatsCard";
+import { TopPlayersPanel } from "./TopPlayersPanel";
 
 export function PlaybackPage() {
   useHelpKey("playback.overview");
@@ -31,20 +32,22 @@ export function PlaybackPage() {
   const trend = useDecisionTrend({ days: 30 });
 
   // Aggregate the daily decision trend into top-level totals for the
-  // pulse strip. Each point carries direct/transcode counts per day;
-  // sum them across the 30d window.
+  // pulse strip. DecisionDayPoint is ``{day, decision, count}``;
+  // backend emits ``direct_play | direct_stream | transcode`` per
+  // services/playback/stats.py. Sum the counts grouped by decision.
   const totals = useMemo(() => {
-    const points = trend.data?.points ?? [];
     let plays = 0;
     let trans = 0;
-    for (const p of points) {
-      // The decision trend exposes per-day decision counts; sum
-      // ``direct + transcode`` for total plays and isolate the
-      // transcoded portion for the second tile.
-      const direct = (p as { direct?: number }).direct ?? 0;
-      const transcode = (p as { transcode?: number }).transcode ?? 0;
-      plays += direct + transcode;
-      trans += transcode;
+    for (const p of trend.data?.points ?? []) {
+      const count = p.count ?? 0;
+      if (
+        p.decision === "direct_play" ||
+        p.decision === "direct_stream" ||
+        p.decision === "transcode"
+      ) {
+        plays += count;
+      }
+      if (p.decision === "transcode") trans += count;
     }
     const transcodeRatePct = plays > 0 ? Math.round((trans / plays) * 100) : 0;
     return { plays, trans, transcodeRatePct };
@@ -90,7 +93,21 @@ export function PlaybackPage() {
             <div className="pulse-value">{fmtNum(offenderCount)}</div>
           </div>
         </div>
-        <PlaybackStatsCard />
+        {/* Stage 20 — main row: PlaybackStatsCard (chart + tabs) on
+            the left, Top players panel on the right. Stacks on
+            narrower viewports below the xl breakpoint. */}
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "minmax(0, 1fr) minmax(0, 360px)",
+            gap: 16,
+            alignItems: "start",
+          }}
+          className="playback-grid"
+        >
+          <PlaybackStatsCard />
+          <TopPlayersPanel />
+        </div>
       </div>
     </>
   );

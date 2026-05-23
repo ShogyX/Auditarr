@@ -341,8 +341,31 @@ class RulesService:
                         await self._session.delete(row)
 
             # Apply severity + tags to the media row.
-            media_file.severity = aggregate.severity or "ok"
-            media_file.severity_rank = aggregate.severity_rank
+            #
+            # Stage 22 (audit fix) — when this pass evaluated a SUBSET
+            # of rules (e.g. ``evaluate_rule`` firing one rule against
+            # every file), the aggregate only carries that subset's
+            # severity contribution. Naïvely writing it would clobber
+            # severity contributed by OTHER still-matching rules,
+            # silently demoting them to "ok". We compute the file's
+            # true severity from the union of (this pass's matches)
+            # plus the surviving RuleEvaluation rows for rules NOT in
+            # this pass.
+            file_severity = aggregate.severity or "ok"
+            file_severity_rank = aggregate.severity_rank
+            other_evals = await self._session.execute(
+                select(RuleEvaluation).where(
+                    RuleEvaluation.media_file_id == media_file.id,
+                    ~RuleEvaluation.rule_id.in_(evaluated_rule_ids),
+                )
+            )
+            for other in other_evals.scalars().all():
+                rank = SEVERITY_LEVELS.get(other.severity or "ok", 0)
+                if rank > file_severity_rank:
+                    file_severity = other.severity or "ok"
+                    file_severity_rank = rank
+            media_file.severity = file_severity
+            media_file.severity_rank = file_severity_rank
 
             for tag in aggregate.add_tags:
                 await self._upsert_tag(media_file.id, tag)
@@ -1001,16 +1024,30 @@ class RulesService:
         total_examined = 0
         now = utcnow()
         match_count = 0
+        # Stage 23 (audit fix) — walk every library in pages instead of
+        # capping at 10_000 files. The previous one-shot ``limit=10_000``
+        # silently skipped any library larger than that, leaving stale
+        # severity/tags on every file past the cap.
+        PAGE_SIZE = 1000
         for lib in library_rows:
             filt = MediaFilter(library_id=lib.id)
-            page = await self._media.list(filt=filt, offset=0, limit=10_000)
-            for media_file in page.items:
-                outcome = await self.evaluate_file(
-                    media_file, single_rule_list
+            offset = 0
+            while True:
+                page = await self._media.list(
+                    filt=filt, offset=offset, limit=PAGE_SIZE
                 )
-                if rule.id in outcome.matched_rule_ids:
-                    match_count += 1
-                total_examined += 1
+                if not page.items:
+                    break
+                for media_file in page.items:
+                    outcome = await self.evaluate_file(
+                        media_file, single_rule_list
+                    )
+                    if rule.id in outcome.matched_rule_ids:
+                        match_count += 1
+                    total_examined += 1
+                if len(page.items) < PAGE_SIZE:
+                    break
+                offset += PAGE_SIZE
 
         # Update rule-level tracking for the freshly-run rule.
         rule.last_evaluated_at = now
@@ -1043,18 +1080,26 @@ class RulesService:
         :class:`MediaFilter` so the database does the work — no
         in-memory tag check per row.
         """
-        # Stage 18 (audit follow-up): when ``tags_any`` is requested,
-        # we still let the repository walk the library so the
-        # filter+pagination story stays simple. The 10k cap below is
-        # the same one the historical path uses; libraries that need
-        # tag-scoped re-eval over more than 10k tagged rows are rare,
-        # and Stage 7's full pagination follow-up will cover both.
+        # Stage 23 (audit fix) — walk pages so libraries larger than
+        # 10k files still get every row re-evaluated. The historical
+        # ``limit=10_000`` one-shot silently skipped the tail.
         filt = MediaFilter(
             library_id=library_id,
             tags_any=tags_any if tags_any else None,
         )
-        page = await self._media.list(filt=filt, offset=0, limit=10_000)
-        files = page.items
+        PAGE_SIZE = 1000
+        offset = 0
+        files: list[MediaFile] = []
+        while True:
+            page = await self._media.list(
+                filt=filt, offset=offset, limit=PAGE_SIZE
+            )
+            if not page.items:
+                break
+            files.extend(page.items)
+            if len(page.items) < PAGE_SIZE:
+                break
+            offset += PAGE_SIZE
         await self.evaluate_files(files)
 
         # Update rule-level "last evaluated" tracking.

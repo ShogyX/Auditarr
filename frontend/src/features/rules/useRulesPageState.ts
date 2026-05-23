@@ -212,6 +212,7 @@ export function useRulesPageState(): UseRulesPageState {
 const VALID_TABS: ReadonlySet<RulesTab> = new Set<RulesTab>([
   "custom",
   "builtin",
+  "templates",
   "suggestions",
   "automation",
 ]);

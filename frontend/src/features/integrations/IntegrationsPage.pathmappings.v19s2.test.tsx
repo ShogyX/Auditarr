@@ -124,13 +124,14 @@ afterEach(() => {
 });
 
 describe("PathMappingsPanel home", () => {
-  it("IntegrationsPage hosts the Path-mappings editor", () => {
+  it("IntegrationsPage no longer renders the page-level Path-mappings panel", () => {
+    // Stage 21 — per-integration path mappings now live inside
+    // each integration tile's chevron drill-in. The full editor
+    // is reachable via Settings → Path mappings (next test).
     render(wrap(<IntegrationsPage />));
-    // The panel renders a "Path mappings" heading at the top.
-    // Multiple matches are acceptable (cards may share verbiage);
-    // existence is what we assert.
-    const headings = screen.getAllByText(/path mappings/i);
-    expect(headings.length).toBeGreaterThan(0);
+    // Empty integrations + no global panel = no "Path mappings"
+    // heading text on the page at all.
+    expect(screen.queryByText(/path mappings/i)).not.toBeInTheDocument();
   });
 
   it("SettingsPage rail exposes a top-level Path mappings section", () => {

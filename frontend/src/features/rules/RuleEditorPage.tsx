@@ -41,7 +41,17 @@ export function RuleEditorPage() {
   if (isNew) {
     // Skip the loading branch entirely for the create path —
     // there's nothing to fetch.
-    return <RuleEditorBody rule={null} onDone={() => navigate("/rules")} />;
+    //
+    // Stage 23 (audit fix) — key on "new" so form state resets if
+    // the operator navigates back to /rules/new from a previous
+    // edit without unmounting the page.
+    return (
+      <RuleEditorBody
+        key="new"
+        rule={null}
+        onDone={() => navigate("/rules")}
+      />
+    );
   }
 
   if (ruleQuery.isLoading) {
@@ -89,6 +99,10 @@ export function RuleEditorPage() {
 
   return (
     <RuleEditorBody
+      // Stage 23 (audit fix) — keyed on rule.id so navigating from
+      // one rule's edit URL to another's via in-app routing
+      // remounts the editor with fresh form state.
+      key={ruleQuery.data?.id ?? "edit"}
       rule={ruleQuery.data}
       onDone={() => navigate("/rules")}
     />

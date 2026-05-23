@@ -262,27 +262,20 @@ export const useUiStore = create<UiStore>()(
       // at-a-glance ``library`` tab.
       version: 3,
       migrate: (persistedState: unknown, fromVersion: number) => {
-        const s = (persistedState ?? {}) as Partial<UiPreferences>;
+        // Stage 23 (audit fix) — sequential mutation instead of
+        // ``if … return …`` early-exits. The previous chain made a
+        // version-1 operator skip the v3 dashboardDisabled cleanup
+        // (and any future migrations layered on top).
+        let s = (persistedState ?? {}) as Partial<UiPreferences>;
         if (fromVersion < 1) {
-          // Compute the order from current visible cards.
-          // Visible = every canonical card NOT in
-          // ``dashboardHidden``. Existing operators see their
-          // collapsed sections preserved AND a sensible
-          // default order matching what they're already
-          // looking at.
           const hidden = new Set(s.dashboardHidden ?? []);
           const visible = DASHBOARD_CARD_KEYS.filter(
             (k) => !hidden.has(k),
           );
-          // Cards in ``hidden`` are still in the grid (just
-          // collapsed). They should also be in
-          // ``dashboardOrder`` — collapse and disable are
-          // different concepts. Re-add them at the end so
-          // the operator-visible cards stay first.
           const collapsedAtEnd = DASHBOARD_CARD_KEYS.filter((k) =>
             hidden.has(k),
           );
-          return {
+          s = {
             ...s,
             dashboardOrder: s.dashboardOrder ?? [
               ...visible,
@@ -293,17 +286,14 @@ export const useUiStore = create<UiStore>()(
           };
         }
         if (fromVersion < 2) {
-          return { ...s, dashboardTab: s.dashboardTab ?? "library" };
+          s = { ...s, dashboardTab: s.dashboardTab ?? "library" };
         }
         if (fromVersion < 3) {
           // v1.10 redesign: the operator-facing "Disable this card"
           // affordance is gone (DashboardCardMenu only mounts inside
           // drawers now). Operators upgrading from v1.9 with cards
           // disabled would see those drawers silently render empty.
-          // Clear the disabled set so every drawer drill-in works
-          // out of the box. The hidden / order state is harmless
-          // (the new dashboard doesn't read it) so we keep it.
-          return { ...s, dashboardDisabled: [] };
+          s = { ...s, dashboardDisabled: [] };
         }
         return s;
       },

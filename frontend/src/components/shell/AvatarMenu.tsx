@@ -276,7 +276,13 @@ export function AvatarMenu({
             <MenuItem
               icon="arrow_up_right"
               label={logout.isPending ? "Signing out…" : "Sign out"}
-              onClick={() => logout.mutate()}
+              onClick={() => {
+                // Close the popover BEFORE firing the mutation so
+                // the menu doesn't linger on screen during the
+                // network round-trip + route swap.
+                close();
+                logout.mutate();
+              }}
               disabled={logout.isPending}
               danger
             />
