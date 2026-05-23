@@ -1,23 +1,24 @@
 /**
- * Stage 12 audit fix (Issue 17) — Help page is now docs-only.
+ * Stage 26 — Help & docs.
  *
- * The UpdaterPanel (installed/available version + apply history)
- * moved to the Changelog page so the Help page can stay focused on
- * documentation: search, category tree, page reader. No other
- * behavior changed — the docs nav, search, and page renderer are
- * unchanged.
+ * Card-only landing: every category renders as a card in a 3-column
+ * responsive grid (3 → 2 → 1 at the standard breakpoints), and the
+ * card body lists the pages inside as clickable rows. Picking a row
+ * opens the page in a slide-in Drawer; there is no 2-pane reader
+ * mode any more. Search ranks against title / category / summary /
+ * body via the existing backend ``/docs/search`` endpoint.
  *
- * The previous page mixed two distinct mental models — "I need to
- * read about X" (docs) and "what version am I on" (updater) — in
- * one route. The audit flagged that as the root cause for Issue 17;
- * this split lets each surface stand on its own.
+ * Quick-start categories ("getting-started", "overview") float to
+ * the front so introductory material is the first thing operators
+ * see.
  */
 
 import { useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
 import { PageHeader } from "@/components/shell/PageHeader";
-import { Card, CardBody, CardBodyFlush, CardHead } from "@/components/ui/Card";
+import { Drawer, DrawerBody, DrawerHead } from "@/components/ui/Drawer";
+import { Card, CardBody } from "@/components/ui/Card";
 import { DocBody } from "@/components/ui/DocBody";
 import { Icon } from "@/components/ui/Icon";
 import { Pill, Tag } from "@/components/ui/Pill";
@@ -32,6 +33,63 @@ import {
 import { useHelpKey } from "@/hooks/useHelpKey";
 import { cn } from "@/lib/cn";
 
+/** Categories Auditarr ships docs for. The order here is the order
+ *  cards render in. Quick-start material first; reference deep
+ *  end last. Categories not listed here fall in alphabetically
+ *  after the explicit list. */
+const CATEGORY_ORDER: string[] = [
+  "getting-started",
+  "overview",
+  "general",
+  "guide",
+  "dashboard",
+  "files",
+  "rules",
+  "automation",
+  "optimization",
+  "integrations",
+  "notifications",
+  "playback",
+  "plugins",
+  "settings",
+  "account",
+  "security",
+  "system",
+  "updater",
+  "reference",
+];
+
+/** Pages whose IDs match these patterns sort to the top of their
+ *  category. Quick-start / intro material first. */
+const INTRO_PAGE_HINTS = [
+  /\/installation$/i,
+  /\/first-scan$/i,
+  /\/quick.*start/i,
+  /\/getting-started/i,
+  /\/overview$/i,
+  /\/introduction/i,
+];
+
+function categoryRank(name: string): number {
+  const idx = CATEGORY_ORDER.indexOf(name.toLowerCase());
+  return idx === -1 ? 999 : idx;
+}
+
+function pageRank(p: DocSummary): number {
+  for (let i = 0; i < INTRO_PAGE_HINTS.length; i += 1) {
+    const re = INTRO_PAGE_HINTS[i];
+    if (re && re.test(p.id)) return i;
+  }
+  return INTRO_PAGE_HINTS.length;
+}
+
+function categoryLabel(name: string): string {
+  return name
+    .split(/[-_]/)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
+}
+
 export function HelpPage() {
   useHelpKey("help.docs");
 
@@ -42,17 +100,10 @@ export function HelpPage() {
   const initialId = location.hash ? location.hash.slice(1) : null;
   const [selectedId, setSelectedId] = useState<string | null>(initialId);
   const [query, setQuery] = useState("");
+  const searchHits = useDocSearch(query);
 
-  // Stage 18 — no longer auto-select the first page. When the
-  // URL has no hash, render a category landing grid instead. The
-  // operator chooses a page from the grid (or sidebar) to switch
-  // into the 2-pane reader.
-
-  // Update the URL hash so links to specific pages survive
-  // reloads/share. Clearing the selection drops the hash —
-  // react-router v6 treats ``navigate("")`` as "current URL"
-  // (a no-op), so we have to construct the target explicitly
-  // to actually drop the hash.
+  // Mirror the selection in the URL hash so deep-links survive a
+  // reload + share-link out of the drawer reader.
   useEffect(() => {
     if (selectedId) {
       navigate(`#${selectedId}`, { replace: true });
@@ -65,44 +116,38 @@ export function HelpPage() {
   }, [selectedId, location.hash, location.pathname, location.search, navigate]);
 
   const isSearching = query.trim().length > 0;
-  const isLanding = selectedId === null && !isSearching;
-  const searchHits = useDocSearch(query);
 
   return (
     <>
-      {/* Stage 12: title trimmed from "Help & updates" to "Help" —
-          the "updates" half moved to the Changelog page. */}
       <PageHeader
         title="Help & docs"
         sub="Auditarr renders its own docs from the docs/ folder. Press ⌘/ on any page for context-aware help."
       />
-      <div className="p-6 flex flex-col gap-4">
-        {/* Stage 18 — search input lives above the landing/reader
-            switch so it's always reachable. Typing flips the page
-            into search-results mode regardless of the prior state. */}
-        <div className="relative max-w-md">
+      <div className="p-6 flex flex-col gap-5">
+        <div className="relative max-w-lg">
           <Icon
             name="search"
-            size={14}
-            className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted pointer-events-none"
+            size={15}
+            className="absolute left-3 top-1/2 -translate-y-1/2 text-muted pointer-events-none"
           />
           <input
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search docs…"
+            placeholder="Search docs — title, category, or content…"
             className={cn(
-              "w-full h-9 pl-8 pr-3 text-[13px]",
+              "w-full h-10 pl-9 pr-3 text-[14px]",
               "bg-surface-2 border border-border rounded-md",
               "focus:outline-none focus:border-border-strong focus:ring-2 focus:ring-accent",
               "placeholder:text-muted-2",
             )}
+            aria-label="Search docs"
           />
         </div>
 
         {isSearching ? (
           <Card>
-            <CardBodyFlush>
+            <CardBody style={{ padding: 0 }}>
               <SearchResults
                 isLoading={searchHits.isLoading}
                 hits={searchHits.data}
@@ -111,34 +156,30 @@ export function HelpPage() {
                   setQuery("");
                 }}
               />
-            </CardBodyFlush>
+            </CardBody>
           </Card>
-        ) : isLanding ? (
+        ) : (
           <CategoryLanding
             categories={categories.data}
             isLoading={categories.isLoading}
             onSelect={setSelectedId}
           />
-        ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-[280px_minmax(0,1fr)] gap-6">
-            <DocsNav
-              categories={categories.data}
-              isLoading={categories.isLoading}
-              selectedId={selectedId}
-              onSelect={setSelectedId}
-              query={query}
-              onQuery={setQuery}
-            />
-            <DocPageView pageId={selectedId} onClearSelection={() => setSelectedId(null)} />
-          </div>
         )}
       </div>
+
+      <Drawer
+        open={selectedId !== null}
+        onOpenChange={(open) => {
+          if (!open) setSelectedId(null);
+        }}
+        ariaLabel="Documentation page"
+      >
+        <DocPageDrawer pageId={selectedId} onClose={() => setSelectedId(null)} />
+      </Drawer>
     </>
   );
 }
 
-/** Stage 18 — the design's landing grid: each category becomes a
- *  card whose body lists the docs inside as click-through rows. */
 function CategoryLanding({
   categories,
   isLoading,
@@ -148,127 +189,16 @@ function CategoryLanding({
   isLoading: boolean;
   onSelect: (id: string) => void;
 }) {
-  if (isLoading) {
-    return <LoadingState label="Loading docs…" />;
-  }
-  if (!categories || Object.keys(categories).length === 0) {
-    return (
-      <EmptyState
-        icon="info"
-        title="No documentation"
-        description="Drop Markdown files into the docs/ directory and reload."
-      />
-    );
-  }
-  const ordered = Object.keys(categories).sort((a, b) => a.localeCompare(b));
-  return (
-    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-      {ordered.map((category) => {
-        const pages = (categories[category] ?? [])
-          .slice()
-          .sort((a, b) => a.title.localeCompare(b.title));
-        return (
-          <div className="card" key={category}>
-            <div className="card-h">
-              <span className="ttl">{category}</span>
-              <span className="sub">{pages.length} {pages.length === 1 ? "page" : "pages"}</span>
-            </div>
-            <div className="card-b" style={{ padding: 0 }}>
-              {pages.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => onSelect(p.id)}
-                  className={cn(
-                    "w-full text-left px-4 py-2.5 text-[13px]",
-                    "border-b border-border last:border-b-0",
-                    "hover:bg-[var(--hover)] transition-colors",
-                    "flex items-center justify-between gap-2",
-                  )}
-                >
-                  <span className="truncate">{p.title}</span>
-                  <Icon name="chev_right" size={12} className="text-muted-2 shrink-0" />
-                </button>
-              ))}
-            </div>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-function DocsNav({
-  categories,
-  isLoading,
-  selectedId,
-  onSelect,
-  query,
-  onQuery,
-}: {
-  categories: Record<string, DocSummary[]> | undefined;
-  isLoading: boolean;
-  selectedId: string | null;
-  onSelect: (id: string) => void;
-  query: string;
-  onQuery: (q: string) => void;
-}) {
-  const search = useDocSearch(query);
-
-  return (
-    <Card className="lg:sticky lg:top-6 self-start">
-      <div className="px-3 pt-3 pb-2">
-        <div className="relative">
-          <Icon
-            name="search"
-            size={14}
-            className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted pointer-events-none"
-          />
-          <input
-            type="search"
-            value={query}
-            onChange={(e) => onQuery(e.target.value)}
-            placeholder="Search docs…"
-            className={cn(
-              "w-full h-8 pl-8 pr-2 text-[13px]",
-              "bg-surface-2 border border-border rounded-md",
-              "focus:outline-none focus:border-border-strong focus:ring-2 focus:ring-accent",
-              "placeholder:text-muted-2",
-            )}
-          />
-        </div>
-      </div>
-      <CardBodyFlush>
-        {query.trim().length > 0 ? (
-          <SearchResults isLoading={search.isLoading} hits={search.data} onSelect={onSelect} />
-        ) : (
-          <CategoryTree
-            categories={categories}
-            isLoading={isLoading}
-            selectedId={selectedId}
-            onSelect={onSelect}
-          />
-        )}
-      </CardBodyFlush>
-    </Card>
-  );
-}
-
-function CategoryTree({
-  categories,
-  isLoading,
-  selectedId,
-  onSelect,
-}: {
-  categories: Record<string, DocSummary[]> | undefined;
-  isLoading: boolean;
-  selectedId: string | null;
-  onSelect: (id: string) => void;
-}) {
-  const ordered = useMemo(
-    () => (categories ? Object.keys(categories).sort((a, b) => a.localeCompare(b)) : []),
-    [categories],
-  );
+  // Hooks must run on every render; gate the result, not the call.
+  const ordered = useMemo(() => {
+    if (!categories) return [] as string[];
+    return Object.keys(categories).slice().sort((a, b) => {
+      const ra = categoryRank(a);
+      const rb = categoryRank(b);
+      if (ra !== rb) return ra - rb;
+      return a.localeCompare(b);
+    });
+  }, [categories]);
 
   if (isLoading) return <LoadingState label="Loading docs…" />;
   if (!categories || ordered.length === 0) {
@@ -282,34 +212,42 @@ function CategoryTree({
   }
 
   return (
-    <div className="pb-2">
+    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
       {ordered.map((category) => {
-        const pages = categories[category] ?? [];
+        const pages = (categories[category] ?? [])
+          .slice()
+          .sort((a, b) => {
+            const ra = pageRank(a);
+            const rb = pageRank(b);
+            if (ra !== rb) return ra - rb;
+            return a.title.localeCompare(b.title);
+          });
         return (
-          <div key={category} className="mt-1">
-            <div className="px-3 py-1.5 text-[10.5px] uppercase tracking-[0.08em] text-muted-2 font-semibold">
-              {category}
+          <div className="card" key={category}>
+            <div className="card-h">
+              <span className="ttl text-[15px]">{categoryLabel(category)}</span>
+              <span className="sub">
+                {pages.length} {pages.length === 1 ? "page" : "pages"}
+              </span>
             </div>
-            {pages
-              .slice()
-              .sort((a, b) => a.title.localeCompare(b.title))
-              .map((p) => (
+            <div className="card-b" style={{ padding: 0 }}>
+              {pages.map((p) => (
                 <button
                   key={p.id}
                   type="button"
                   onClick={() => onSelect(p.id)}
                   className={cn(
-                    "w-full text-left px-3 h-8 text-[12.5px] truncate flex items-center",
+                    "w-full text-left px-4 py-3 text-[14px]",
+                    "border-b border-border last:border-b-0",
                     "hover:bg-[var(--hover)] transition-colors",
-                    selectedId === p.id
-                      ? "bg-[var(--active)] text-text font-medium"
-                      : "text-text-2",
+                    "flex items-center justify-between gap-2",
                   )}
-                  title={p.title}
                 >
-                  {p.title}
+                  <span className="truncate">{p.title}</span>
+                  <Icon name="chev_right" size={13} className="text-muted-2 shrink-0" />
                 </button>
               ))}
+            </div>
           </div>
         );
       })}
@@ -337,116 +275,95 @@ function SearchResults({
     );
   }
   return (
-    <div className="pb-2">
+    <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
       {hits.map((hit) => (
-        <button
-          key={hit.page_id}
-          type="button"
-          onClick={() => onSelect(hit.page_id)}
-          className={cn(
-            "w-full text-left px-3 py-2.5 border-b border-border last:border-b-0",
-            "hover:bg-[var(--hover)] transition-colors",
-          )}
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[12.5px] font-medium truncate">{hit.title}</span>
-            <Tag>{hit.category}</Tag>
-          </div>
-          {/* Stage 13 audit fix (Issue 21): excerpt rendering. The
-              backend search index already weights body content
-              (_BODY_WEIGHT = 1.0 in backend/app/documentation/search.py)
-              and the DocSearchHit type carries the surrounding text
-              in ``excerpt``. The excerpt was already rendered here
-              prior to Stage 13 — Stage 13 only refines the styling
-              to match the audit's exact spec (text-muted-2 / mt-0.5
-              / 11px) so the excerpt reads as clearly subordinate
-              "supporting text" relative to the title. The functional
-              fix (content-aware search WITH visible excerpt) was
-              already in place. */}
-          <div className="text-[11px] text-muted-2 mt-0.5 line-clamp-2">
-            {hit.excerpt}
-          </div>
-        </button>
+        <li key={hit.page_id}>
+          <button
+            type="button"
+            onClick={() => onSelect(hit.page_id)}
+            className={cn(
+              "w-full text-left px-4 py-3 border-b border-border last:border-b-0",
+              "hover:bg-[var(--hover)] transition-colors",
+            )}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[14px] font-medium truncate">
+                {hit.title}
+              </span>
+              <Tag>{hit.category}</Tag>
+            </div>
+            <div className="text-[12px] text-muted-2 mt-1 line-clamp-2">
+              {hit.excerpt}
+            </div>
+          </button>
+        </li>
       ))}
-    </div>
+    </ul>
   );
 }
 
-function DocPageView({
+function DocPageDrawer({
   pageId,
-  onClearSelection,
+  onClose,
 }: {
   pageId: string | null;
-  onClearSelection?: () => void;
+  onClose: () => void;
 }) {
   const page = useDocPage(pageId);
 
   if (!pageId) {
-    return (
-      <Card>
-        <CardBody>
-          <EmptyState
-            icon="info"
-            title="Select a page"
-            description="Pick a topic from the left, or use search."
-          />
-        </CardBody>
-      </Card>
-    );
+    // Drawer closed; render nothing. Radix unmounts on close so this
+    // is mostly belt-and-suspenders.
+    return null;
   }
   if (page.isLoading) {
     return (
-      <Card>
-        <CardBody>
+      <>
+        <DrawerHead title="Loading…" onClose={onClose} />
+        <DrawerBody>
           <LoadingState label="Loading page…" />
-        </CardBody>
-      </Card>
+        </DrawerBody>
+      </>
     );
   }
   if (page.isError || !page.data) {
     return (
-      <Card>
-        <CardBody>
+      <>
+        <DrawerHead title="Page not found" onClose={onClose} />
+        <DrawerBody>
           <ErrorState
             title="Page not found"
             description={(page.error as Error | undefined)?.message}
           />
-        </CardBody>
-      </Card>
+        </DrawerBody>
+      </>
     );
   }
 
   return (
-    <Card>
-      <CardHead
+    <>
+      <DrawerHead
         title={
-          <span className="inline-flex items-center gap-2">
-            {onClearSelection ? (
-              <button
-                type="button"
-                onClick={onClearSelection}
-                className="text-[11.5px] text-muted hover:text-text inline-flex items-center gap-1"
-                title="Back to all categories"
-              >
-                <Icon name="chev_left" size={12} />
-                Categories
-              </button>
-            ) : null}
+          <span className="inline-flex items-center gap-2 min-w-0">
             <Tag>{page.data.category}</Tag>
             <span className="truncate">{page.data.title}</span>
           </span>
         }
-        actions={
+        subtitle={
           page.data.help_contexts[0] ? (
             <Pill className="font-mono">{page.data.help_contexts[0]}</Pill>
           ) : null
         }
+        onClose={onClose}
       />
-      <CardBody>
+      <DrawerBody>
+        {/* Stage 26 — DocBody renders with .docbody-prose; CSS in
+            components.css bumps font size + line-height there
+            (see Stage 26 commit). */}
         <DocBody html={page.data.body_html} />
         {page.data.related.length > 0 ? (
           <div className="border-t border-border pt-4 mt-6 flex flex-wrap items-center gap-2">
-            <span className="text-[11.5px] uppercase tracking-wide text-muted font-semibold">
+            <span className="text-[12px] uppercase tracking-wide text-muted font-semibold">
               Related
             </span>
             {page.data.related.map((r) => (
@@ -454,7 +371,7 @@ function DocPageView({
             ))}
           </div>
         ) : null}
-      </CardBody>
-    </Card>
+      </DrawerBody>
+    </>
   );
 }

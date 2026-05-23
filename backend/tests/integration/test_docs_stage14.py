@@ -110,11 +110,14 @@ async def test_ai_authoring_findable_via_search(
     assert any(h["page_id"] == "rules/ai-authoring" for h in hits2)
 
 
-# ── Test 3 — the upgrade-to-v1.7 doc parses + indexes
+# ── Stage 26 — upgrade-to-v1.7 doc removed per spec.
+# The previous tests asserted the doc existed and was searchable.
+# It was deleted along with the security/sweep-2026-05 and
+# security/audit-2026-05 docs in Stage 26. Confirm it stays gone.
 
 
 @pytest.mark.asyncio
-async def test_upgrade_doc_indexed_under_getting_started(
+async def test_upgrade_v17_doc_removed(
     docs_client: AsyncClient,
 ) -> None:
     resp = await docs_client.get(
@@ -122,23 +125,8 @@ async def test_upgrade_doc_indexed_under_getting_started(
     )
     assert resp.status_code == 200
     ids = [p["id"] for p in resp.json()]
-    assert "getting-started/upgrade-to-v1.7" in ids, (
-        f"expected upgrade doc to appear; got {ids}"
-    )
-
-
-@pytest.mark.asyncio
-async def test_upgrade_doc_findable_via_search(
-    docs_client: AsyncClient,
-) -> None:
-    resp = await docs_client.get(
-        "/api/v1/docs/search", params={"q": "quarantine removal", "limit": 20}
-    )
-    assert resp.status_code == 200
-    hits = resp.json()
-    ids = [h["page_id"] for h in hits]
-    assert "getting-started/upgrade-to-v1.7" in ids, (
-        f"upgrade doc not findable via search; got {ids}"
+    assert "getting-started/upgrade-to-v1.7" not in ids, (
+        "upgrade-to-v1.7 doc should have been deleted in Stage 26"
     )
 
 

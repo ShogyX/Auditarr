@@ -17,7 +17,12 @@ interface DocBodyProps {
 export function DocBody({ html, className }: DocBodyProps) {
   return (
     <div
-      className={cn("doc-body text-[13.5px] leading-relaxed text-text-2", className)}
+      // Stage 26 — bumped from 13.5px / leading-relaxed to 15px /
+      // 1.65 line-height so prose reads comfortably inside the
+      // drawer reader. Heading + code rhythm is handled by the
+      // ``.doc-body`` selectors in components.css.
+      className={cn("doc-body text-[15px] text-text-2", className)}
+      style={{ lineHeight: 1.65 }}
       dangerouslySetInnerHTML={{ __html: html }}
     />
   );

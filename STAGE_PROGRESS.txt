@@ -1,0 +1,193 @@
+==============================================================================
+Auditarr improvement-spec progress log
+==============================================================================
+
+Source spec : /root/.claude/uploads/b634baa3-5e30-45f4-9884-ffdc094d91c1/6bac071e-Improve.txt
+Branch      : fix/audit-followups
+Target PR   : PR #75 (https://github.com/ShogyX/Auditarr/pull/75)
+Reference   : Read this file at the start of each stage and update it at
+              the end. It is the single source of truth for what is done
+              vs. what remains. If a stage gets partial work, write what
+              was finished and what's left so the next session can pick
+              it up without re-reading the whole spec.
+
+Per-stage checklist when committing:
+  [ ] code changes done per spec
+  [ ] frontend: npm run typecheck && npm run lint && npm test pass
+  [ ] backend changes: pytest -k <scope> passes
+  [ ] playwright screenshot (where applicable) saved under
+      /tmp/auditarr-shots/  and visually confirmed against the spec/picture
+  [ ] commit pushed to fix/audit-followups
+  [ ] STAGE_PROGRESS.txt updated with commit sha + notes
+
+==============================================================================
+COMPLETED STAGES
+==============================================================================
+
+Stage 24 — Global typography + readability pass  (commit 230c081)
+------------------------------------------------------------------
+- tokens.css: body baseline 14px (was implicit 13), line-height 1.45
+- tokens.css: --text-2 #3a3a3d→#2a2a2d, --muted #74747a→#5d5d62,
+              --muted-2 #a1a1a6→#898990 (light theme); dark-theme
+              tokens similarly brightened by one tier each
+- shell.css: .pill 11→12px (padding 3px 9px), .chip 11→12px,
+              .btn base 13→14px, .btn-sm 12→13px, .btn-lg 14→15px
+- RuntimeSettingsPanel: added ``hideCategories`` prop, applied
+  BEFORE the default-pick so the legacy category never lights up
+
+Stage 25 — Settings consolidation  (commit 0140977)
+---------------------------------------------------
+- SettingsPage rail trimmed:
+    dropped: libraries, path-mappings, secrets, virustotal
+    added : dashboard (Workspace), updates (Server)
+    default section: dashboard (was libraries)
+- Runtime mounted with hideCategories=["integrations","dashboard"]
+- Housekeeping wrapper tightened (gap-6 → gap-4) + new
+  .settings-housekeeping class
+- Updates section mounts the existing UpdaterPanel (from
+  features/help/UpdaterPanel) — Stage 27 will retire the standalone
+  Changelog page
+- Deleted now-unused inline LibrariesCard and VirusTotalCard
+  functions inside SettingsPage.tsx + dependent imports
+- Tests updated (no longer pin Libraries default, no longer expect
+  Path-mappings/Secrets rail items)
+
+Stage 26 — Help & Docs page  (commit pending push)
+---------------------------------------------------
+- HelpPage rewritten as card-only landing + Drawer reader (Radix Dialog).
+  No more 2-pane reader; clicking a doc row opens a slide-in drawer.
+- CategoryLanding sorts categories via CATEGORY_ORDER (quick-start /
+  getting-started / overview first; reference last).
+- Per-category page sort: INTRO_PAGE_HINTS matches Installation,
+  First scan, Quick start, etc and floats them to the top.
+- DocBody text bumped 13.5 → 15px; line-height 1.65.
+- Backend search/index already supports content + title + tag +
+  summary ranking via title=6, tag=4, summary=3, body=1 weights
+  (search.py); verified the live API at /docs/categories returns
+  the cleaned-up set (46 pages).
+- Deleted docs:
+    docs/security/sweep-2026-05.md
+    docs/security/audit-2026-05.md
+    docs/getting-started/upgrade-to-v1.7.md
+  (synced to /opt/auditarr/docs and reloaded the live index.)
+- Renamed: docs/rules/plex-compatibility.md
+    title "Plex direct-play compatibility — the honest story"
+    → "Plex/Jellyfin direct-play compatibility"
+- Backend test_docs_stage14 test for the v1.7 upgrade doc was
+  rewritten to assert the doc stays REMOVED.
+- Documentation-style audit: scanned for AI-prompt phrasing
+  (I think / I'd recommend / Here's how / etc) — no matches; docs
+  are already in documentation voice. No rewrites needed.
+
+==============================================================================
+ACTIVE STAGE
+==============================================================================
+
+  * delete /changelog route + sidebar entry + Topbar breadcrumb
+  * delete frontend/src/features/help/ChangelogPage.tsx
+  * surface CHANGELOG.md inside docs corpus (Help & Docs)
+  * Stage 25 already mounted UpdaterPanel in Settings → Updates;
+    confirm parity (no functionality lost from the old route)
+
+==============================================================================
+PENDING STAGES (do in this order)
+==============================================================================
+
+Stage 28 — Logs uniform width
+  * every log row renders with the SAME column widths
+  * playwright verify at /system/logs
+
+Stage 29 — Plugins page (no integrations, removable Hello)
+  * filter integrations OUT of the Plugins list
+  * Hello example plugin must be uninstall-able
+  * Installed counter = 1 when Hello present, 0 after removal
+
+Stage 30 — Playback improvements
+  * bigger / brighter text inside PlaybackStatsCard
+  * each row shows codec / container / audio / resolution / subs
+  * 4 top stat tiles become clickable → drill into the underlying
+    reason (open a Drawer or navigate to filtered Files)
+  * Top Players card: larger, bigger text
+  * playwright verify
+
+Stage 31 — Libraries page absorbs library settings
+  * move every per-library setting into /libraries (no Settings →
+    Libraries sub-tab — Stage 25 already removed that rail item)
+  * bigger info text
+
+Stage 32 — Integrations 5-up + SVG icons + VT inline + queue sidebar
+  * grid 5 per row at wide viewport (with breakpoints)
+  * drop the chevron — settings auto-displayed under each tile
+  * wider tiles, bigger text
+  * VT quota+queue auto-displayed inside the VT tile
+  * clicking Quota/Queue opens a Drawer listing files awaiting
+    lookup vs already looked up
+  * replace 2-letter avatars with real provider SVG icons
+    (plex, jellyfin, sonarr, radarr, bazarr, tdarr, virustotal,
+     prowlarr, qbittorrent, emby, ai-provider)
+
+Stage 33 — Notifications redesign (mirror Stage 32 design)
+  * tile grid like Integrations
+  * Recent deliveries in one of 4 top stat tiles, clickable
+
+Stage 34 — Automation verify (already lives inside Rules)
+  * confirm /automation route is gone, content lives at
+    /rules?tab=automation
+  * Automation tab body matches the attached cron-table picture:
+    JOB / CRON / LAST RUN / NEXT RUN / STATUS / Run now per row
+  * playwright verify
+
+Stage 35 — Optimization redesign
+  * match the 2 attached pictures (suggested candidates + jobs +
+    profiles)
+  * playback insights inside Optimization pick up Stage 30's
+    improvements
+
+Stage 36 — Rules improvements
+  * bigger / brighter text
+  * Suggestions tab → card-based grid (not list)
+  * priority explainer: multi-rule triage + tag filtering for
+    later targeted rules
+
+Stage 37 — Files page polish
+  * bigger text
+  * per-category color differentiation
+    (media / subtitle / image / metadata / junk distinct tints)
+  * column-sort popover matches the attached picture
+  * popover does NOT close when an item inside is clicked
+    (only on Apply or outside-click)
+
+Stage 38 — Dashboard overhaul (BIG)
+  * full-screen layout (no scroll for primary info @ 1440x900)
+  * "Silently costing you" — media name only + bulleted list
+  * 5 stat tiles clickable → filtered Files/Optimization
+  * "Needs your attention" — summary: files crit/error,
+    unhealthy integrations, suggestions >95% confidence,
+    files flagged incompatible, files missing preferred audio/subs
+  * Codec MIX shows AV1, HEVC, H264, VC1, etc
+  * Library health filtered to media only
+  * Library health split: media + subtitles panels
+  * Time-range selector everywhere (24H / 7D / 30D / 90D / All / custom)
+  * Chart: explicit X/Y axes + toggleable series (playbacks,
+    transcodes, codecs, subs, devices, resolution)
+  * Chart clickable → focus mode (full-screen)
+
+==============================================================================
+NOTES FOR CONTINUATION
+==============================================================================
+
+* Worktree isolation isn't available in this environment (cwd /opt
+  isn't a git repo). Spawning agents with isolation="worktree"
+  fails. Work serially.
+* Backend lives at /opt/auditarr (live) and /root/auditarr-fix/backend
+  (repo copy — edit here).
+* Frontend lives at /root/auditarr-fix/frontend. Build artifacts
+  deploy to /opt/auditarr/frontend.
+* Playwright spec hub: /root/auditarr-fix/frontend/e2e/. Run with
+  PLAYWRIGHT_LIVE=1.
+* Test credentials: visual_test / visual-test-pw-1!.
+* Pre-commit: typecheck + lint --max-warnings=0 + npm test --run.
+* Co-author tag on every commit:
+  Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>
+* When a stage has a picture reference, save the resulting Playwright
+  screenshot to /tmp/auditarr-shots/ and compare before committing.
