@@ -35,7 +35,7 @@ import {
 import { toast } from "@/lib/toast";
 
 import { GalleryTable } from "./GalleryTable";
-import { InstalledTable } from "./InstalledTable";
+import { BUILTIN_PLUGIN_IDS, InstalledTable } from "./InstalledTable";
 import { LifecycleErrorsCard } from "./LifecycleErrorsCard";
 import { PluginSettingsDialog } from "./PluginSettingsDialog";
 import { PluginsToolbar } from "./PluginsToolbar";
@@ -174,7 +174,14 @@ export function PluginsPage() {
           <PluginsToolbar
             tab={tab}
             onTab={setTab}
-            installedCount={plugins.data?.length ?? 0}
+            installedCount={
+              // Stage 29 — counter excludes built-in connectors so it
+              // reads "1" when only the Hello example is installed
+              // (and "0" once Hello is uninstalled).
+              (plugins.data ?? []).filter(
+                (p) => !BUILTIN_PLUGIN_IDS.has(p.id),
+              ).length
+            }
             galleryCount={gallery.data?.plugins?.length ?? 0}
             search={search}
             onSearch={setSearch}

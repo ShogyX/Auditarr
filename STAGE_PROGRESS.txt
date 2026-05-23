@@ -79,7 +79,7 @@ Stage 26 — Help & Docs page  (commit pending push)
   (I think / I'd recommend / Here's how / etc) — no matches; docs
   are already in documentation voice. No rewrites needed.
 
-Stage 27 — Changelog removal + Updates relocation  (commit pending push)
+Stage 27 — Changelog removal + Updates relocation  (commit fad14ae)
 ------------------------------------------------------------------------
 - /changelog now Navigate-redirects to /help (preserves bookmarks).
 - ChangelogPage.tsx deleted.
@@ -92,7 +92,7 @@ Stage 27 — Changelog removal + Updates relocation  (commit pending push)
 - UpdaterPanel itself unchanged; still mounted by Settings → Updates
   (Stage 25). No functionality lost from the old route.
 
-Stage 28 — Logs uniform width  (commit pending push)
+Stage 28 — Logs uniform width  (commit 46635b4)
 ----------------------------------------------------
 - LogsPage table now uses table-layout: fixed + colgroup with
   pinned widths (Time 90, Level 84, Service 140, Event 32%,
@@ -106,14 +106,38 @@ Stage 28 — Logs uniform width  (commit pending push)
   grid; long request_id / path values now wrap rather than pushing
   other columns.
 
+Stage 29 — Plugins page  (commit pending push)
+----------------------------------------------
+- InstalledTable: removed the "show built-in connectors" toggle
+  entirely. Built-ins are now unconditionally excluded.
+- BUILTIN_PLUGIN_IDS extended with ai-provider / tracearr /
+  prowlarr / qbittorrent / emby / webhook (plus the original
+  plex/jellyfin/sonarr/radarr/bazarr/tdarr/virustotal) so every
+  connector kind is filtered.
+- example-hello is NOT in the set — the example plugin still
+  surfaces and is uninstall-able via the existing
+  UninstallConfirmDialog flow. Backend loader.uninstall() works
+  regardless of whether the plugin lives in plugin_dir or
+  builtin_plugin_dir.
+- Installed counter in PluginsToolbar derives from
+  ``plugins.data.filter(p => !BUILTIN_PLUGIN_IDS.has(p.id)).length``
+  so it reads "1" when only Hello is installed and "0" after
+  uninstall.
+- builtinHidden test rewritten to pin the new no-toggle behavior.
+- Playwright verified at /plugins — only Hello shown; Installed
+  counter reads 1.
+
 ==============================================================================
 ACTIVE STAGE
 ==============================================================================
 
-Stage 29 — Plugins page
-  * no integrations show up under Plugins
-  * Hello example plugin must be uninstall-able
-  * Installed counter = 1 when Hello present, 0 after removal
+Stage 30 — Playback improvements
+  * bigger / brighter text inside PlaybackStatsCard
+  * each transcode row shows codec / container / audio / resolution
+    / subs in a readable layout
+  * 4 top stat tiles clickable → drill into the underlying reason
+  * Top Players card larger with bigger text
+  * playwright verify
 
 ==============================================================================
 PENDING STAGES (do in this order)
