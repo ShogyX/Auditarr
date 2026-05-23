@@ -468,6 +468,36 @@ class DashboardStats:
                 setattr(counts, severity, getattr(counts, severity) + count)
         return counts
 
+    async def severity_by_category(
+        self,
+    ) -> dict[str, SeverityCounts]:
+        """Stage 38 review fix — per-category severity breakdown.
+
+        The dashboard's Library Health card needs separate Media
+        vs Subtitles donuts; the original endpoint only returned
+        whole-library severity. This single query groups by
+        ``(category, severity)`` and emits one ``SeverityCounts``
+        per category. Categories that the library doesn't have any
+        files in are omitted from the response.
+        """
+        stmt = (
+            select(
+                MediaFile.category,
+                MediaFile.severity,
+                func.count(MediaFile.id),
+            )
+            .group_by(MediaFile.category, MediaFile.severity)
+        )
+        rows = await self._session.execute(stmt)
+        out: dict[str, SeverityCounts] = {}
+        for category, severity, count in rows.all():
+            count = int(count)
+            bucket = out.setdefault(category or "unknown", SeverityCounts())
+            bucket.total += count
+            if severity in SEVERITY_LABELS:
+                setattr(bucket, severity, getattr(bucket, severity) + count)
+        return out
+
     async def _optimization_counts(self) -> OptimizationCounts:
         rows = await self._session.execute(
             select(OptimizationItem.status, func.count(OptimizationItem.id))

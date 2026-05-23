@@ -134,13 +134,13 @@ describe("PathMappingsPanel home", () => {
     expect(screen.queryByText(/path mappings/i)).not.toBeInTheDocument();
   });
 
-  it("SettingsPage rail exposes a top-level Path mappings section", () => {
-    // v1.9 UI/UX Sprint 1 (3a): Path mappings is a first-class
-    // rail item in the new Settings IA. The previous "summary
-    // card linking out" pattern is retired.
+  it("SettingsPage no longer exposes a Path mappings rail item", () => {
+    // Stage 25 — Path mappings was removed from Settings entirely;
+    // the per-integration editor lives inside each Integration
+    // tile's drill-in. There is no global editor surface anymore.
     render(wrap(<SettingsPage />));
     expect(
-      screen.getByRole("tab", { name: /^path mappings$/i }),
-    ).toBeInTheDocument();
+      screen.queryByRole("tab", { name: /^path mappings$/i }),
+    ).toBeNull();
   });
 });

@@ -168,10 +168,27 @@ export function FilesColumnFilter(props: FilesColumnFilterProps) {
 
   // Click-outside + Escape close. The popover is portaled out so
   // both the trigger and the popover have to be checked.
+  //
+  // Stage 37 review fix — the previous implementation deferred the
+  // close decision via requestAnimationFrame. That introduced a
+  // race: clicking a value row triggers a parent state update +
+  // re-render, and by the time the RAF callback runs, the target
+  // DOM node has been detached and remounted. ``popoverRef.current
+  // .contains(detachedTarget)`` is then ``false`` even though the
+  // click was conceptually inside the popover, so the popover
+  // closes.
+  //
+  // The fix is to make the decision SYNCHRONOUSLY at pointerdown,
+  // before React processes the click and re-renders. At that
+  // moment the DOM is stable and ``contains()`` reflects the
+  // gesture's actual origin. We also short-circuit immediately
+  // on the click target being either the trigger or anywhere
+  // under the portaled popover wrapper.
   useEffect(() => {
     if (!open) return;
-    const onDoc = (e: MouseEvent) => {
-      const target = e.target as Node;
+    const onDoc = (e: Event) => {
+      const target = e.target as Node | null;
+      if (!target) return;
       if (rootRef.current?.contains(target)) return;
       if (popoverRef.current?.contains(target)) return;
       setOpen(false);
@@ -179,10 +196,13 @@ export function FilesColumnFilter(props: FilesColumnFilterProps) {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setOpen(false);
     };
-    document.addEventListener("mousedown", onDoc);
+    // ``pointerdown`` fires before ``mousedown`` and before
+    // React's synthetic ``onClick`` chain — the perfect place to
+    // observe the gesture's origin while the DOM is still stable.
+    document.addEventListener("pointerdown", onDoc, true);
     document.addEventListener("keydown", onKey);
     return () => {
-      document.removeEventListener("mousedown", onDoc);
+      document.removeEventListener("pointerdown", onDoc, true);
       document.removeEventListener("keydown", onKey);
     };
   }, [open]);
@@ -223,6 +243,13 @@ export function FilesColumnFilter(props: FilesColumnFilterProps) {
             <div
               ref={popoverRef}
               onClick={(e) => e.stopPropagation()}
+              // Stage 37 — the document-level click-outside listener
+              // fires on ``mousedown``, which bubbles before our
+              // ``onClick`` runs. Block it at the source so a row
+              // click never reaches the document handler — the
+              // popover only closes on outside clicks or the Apply /
+              // Clear / Escape paths now.
+              onMouseDown={(e) => e.stopPropagation()}
               style={{
                 position: "fixed",
                 top: coords.top,
@@ -234,13 +261,25 @@ export function FilesColumnFilter(props: FilesColumnFilterProps) {
               aria-label={`Filter ${label}`}
             >
               {/* Stage 20 — optional SORT section, matching the new
-                  design's combined sort + filter popover. */}
+                  design's combined sort + filter popover.
+                  Stage 37 review fix — wrap in a proper
+                  ``role="radiogroup"`` and let each SortRadio
+                  expose ``role="radio"`` with ``aria-checked`` so
+                  screen readers announce the group + the current
+                  selection. */}
               {props.sortable && props.onSort ? (
                 <div className="px-3 pt-2.5 pb-1.5">
-                  <div className="text-[10px] uppercase tracking-[0.08em] text-muted font-mono mb-1.5">
+                  <div
+                    id={`sort-label-${label}`}
+                    className="text-[10px] uppercase tracking-[0.08em] text-muted font-mono mb-1.5"
+                  >
                     Sort
                   </div>
-                  <div className="flex items-center gap-3">
+                  <div
+                    role="radiogroup"
+                    aria-labelledby={`sort-label-${label}`}
+                    className="flex items-center gap-3"
+                  >
                     <SortRadio
                       label="Ascending"
                       checked={props.sortDir === "asc"}
@@ -321,12 +360,13 @@ function SortRadio({
   return (
     <button
       type="button"
+      role="radio"
+      aria-checked={checked}
       onClick={onClick}
       className={cn(
         "inline-flex items-center gap-1.5 text-[12.5px]",
         checked ? "text-text" : "text-muted hover:text-text-2",
       )}
-      aria-pressed={checked}
     >
       <span
         className={cn(

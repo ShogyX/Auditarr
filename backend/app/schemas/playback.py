@@ -81,6 +81,14 @@ class TopTranscodedFile(BaseModel):
     last_transcoded_at: _dt.datetime | None = None
     source_codec: str | None = None
     target_codec: str | None = None
+    # Stage 30 — surface enough source metadata that the Playback
+    # offenders row can describe WHAT is being transcoded
+    # (container, audio codec, resolution, subtitle presence).
+    container: str | None = None
+    audio_codec: str | None = None
+    width: int | None = None
+    height: int | None = None
+    has_subtitles: bool = False
 
 
 class TopTranscodedResponse(BaseModel):

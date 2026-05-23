@@ -22,7 +22,6 @@ const pages = [
   { name: "plugins", url: "/plugins" },
   { name: "logs", url: "/system/logs" },
   { name: "help", url: "/help" },
-  { name: "changelog", url: "/changelog" },
   { name: "account", url: "/account" },
   { name: "audit-log", url: "/settings/audit" },
   { name: "rules-new", url: "/rules/new" },

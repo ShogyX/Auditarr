@@ -1,6 +1,6 @@
 ---
 id: rules/plex-compatibility
-title: Plex direct-play compatibility — the honest story
+title: Plex/Jellyfin direct-play compatibility
 category: rules
 tags: [rules, plex, compatibility, transcode, direct-play]
 summary: Plex direct-play compatibility varies by client. The built-in compatibility rule flags codecs that fail on most clients, not all clients.

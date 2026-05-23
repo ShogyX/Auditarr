@@ -3,8 +3,8 @@
  *
  * Extracted from the inline ``ConfiguredCard`` in
  * ``IntegrationsPage``. Standard 4-way state branch (loading /
- * error / empty / data); each row is an ``IntegrationRow`` with its
- * own expandable discovery panel.
+ * error / empty / data); each integration renders as an
+ * ``IntegrationGridTile`` with its own expandable drill-in (Stage 20+).
  */
 
 import {
@@ -77,13 +77,7 @@ export function ConfiguredIntegrationsCard({
   }
 
   return (
-    <div
-      style={{
-        display: "grid",
-        gridTemplateColumns: "repeat(auto-fill, minmax(360px, 1fr))",
-        gap: 16,
-      }}
-    >
+    <div className="integrations-grid">
       {integrations.data.map((i) => (
         <IntegrationGridTile
           key={i.id}

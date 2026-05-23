@@ -288,6 +288,50 @@ export function useVirustotalStatus() {
   });
 }
 
+// ── Stage 32 — VirusTotal queue listing ────────────────────────
+
+/** One row in either the pending-lookup or done-lookup VT queue
+ *  feed. ``verdict`` is null for pending rows and populated with
+ *  the ``vt_status`` value for done rows. */
+export interface VirustotalQueueItem {
+  media_file_id: string;
+  filename: string;
+  path: string;
+  size_bytes: number | null;
+  enqueued_at: string | null;
+  last_attempted_at: string | null;
+  attempt_count: number;
+  verdict: string | null;
+}
+
+export interface VirustotalQueueResponse {
+  status: "pending" | "done";
+  items: VirustotalQueueItem[];
+  count: number;
+}
+
+/** Stage 32 — listing of files in the VT pipeline. Powers the
+ *  drawer that opens when an operator clicks the "Files awaiting
+ *  lookup" row on the VT tile. ``status`` toggles between the
+ *  pending feed (still queued) and the done feed (verdict
+ *  recorded). The hook stays disabled until the drawer is open
+ *  so the page doesn't pre-fetch the lists. */
+export function useVirustotalQueue(
+  status: "pending" | "done",
+  enabled: boolean,
+) {
+  return useQuery({
+    queryKey: ["integrations", "virustotal", "queue", status],
+    queryFn: () =>
+      apiClient.get<VirustotalQueueResponse>(
+        `/integrations/virustotal/queue?status=${status}&limit=100`,
+      ),
+    enabled,
+    staleTime: 10_000,
+    refetchInterval: enabled ? 30_000 : false,
+  });
+}
+
 
 // ── v1.9 Stage 7.1 — discovery hooks ───────────────────────────
 

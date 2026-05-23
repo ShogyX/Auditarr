@@ -51,11 +51,10 @@ export const CORE_NAV: readonly CoreNavItem[] = [
     badgeKey: "activeOptimizations",
     group: "pipeline",
   },
-  // Automation merged into the Rules page as a tab (Stage 10
-  // audit). The route still exists and AppRoutes redirects it
-  // to ``/rules?tab=automation``; we keep the nav entry so
-  // operators reach it via the design's expected grouping.
-  { key: "automation", label: "Automation", icon: "audit", path: "/automation", group: "pipeline" },
+  // Stage 34 — Automation no longer has its own sidebar entry.
+  // The standalone /automation route still redirects to
+  // /rules?tab=automation so existing bookmarks keep working,
+  // but operators discover automation from inside Rules now.
   { key: "notifications", label: "Notifications", icon: "bell", path: "/notifications", group: "pipeline" },
 
   // ── Stack ──
@@ -71,7 +70,7 @@ export const CORE_NAV: readonly CoreNavItem[] = [
   { key: "logs", label: "Logs", icon: "code", path: "/system/logs", group: "admin" },
   { key: "settings", label: "Settings", icon: "settings", path: "/settings", group: "admin" },
   { key: "help", label: "Help & docs", icon: "doc", path: "/help", group: "admin" },
-  // Changelog stays available but tucked under Admin so the
-  // sidebar matches the design's 4-section split.
-  { key: "changelog", label: "Changelog", icon: "info", path: "/changelog", group: "admin" },
+  // Stage 27 — Changelog page removed. Updater moved to
+  // /settings?section=updates; CHANGELOG.md surfaces as a doc
+  // inside /help.
 ];

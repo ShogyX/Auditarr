@@ -1,20 +1,15 @@
 /**
- * Stage 5 — Optimization page (slim orchestrator).
+ * Stage 5 / Stage 35 — Optimization queue page.
  *
- * Composes:
- *   - ``PageHeader``                — title / sub / Run-next / New profile
- *   - ``OptimizationProfilesCard``  — profile list
- *   - ``OptimizationQueueCard``     — recent queue items
- *   - ``OptimizationProfileDialog`` — create / edit (Stage-1 Modal)
- *
- * Pre-Stage-5:  527 LOC
- * Post-Stage-5:  ~80 LOC (this file)
- *
- * Stage 5 also adopts the Stage-1 ``Modal`` primitive inside the
- * profile dialog. This is the first feature where Stage-1 primitive
- * adoption is *safe* (no tests pinning the previous DOM); the
- * Files and Rules features deferred adoption to "b" stages because
- * their existing tests pin specific contract that would invalidate.
+ * Stage 35 retitles the page to "Optimization queue" + descriptive
+ * subtitle ("ffmpeg-driven re-encodes for files flagged by your
+ * rules. Originals are kept as .bak unless you say otherwise."),
+ * adds a Pause/Resume worker toggle next to Run-next, and slots a
+ * Suggested-candidates table between the pulse strip and the
+ * jobs queue. PlaybackStatsCard remains so the operator's
+ * "what's hot" insights ride along — Stage 30's improvements
+ * (filename + facet line, clickable stat tiles) carry through
+ * because we mount the same component.
  */
 
 import { useMemo, useState } from "react";
@@ -23,6 +18,10 @@ import { PageHeader } from "@/components/shell/PageHeader";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { useHelpKey } from "@/hooks/useHelpKey";
+import {
+  useRuntimeSettings,
+  useSetRuntimeOverride,
+} from "@/hooks/useRuntimeSettings";
 import { fmtBytes, fmtNum } from "@/lib/format";
 import {
   useDeleteProfile,
@@ -38,6 +37,7 @@ import { PlaybackStatsCard } from "@/features/playback/PlaybackStatsCard";
 import { OptimizationProfileDialog } from "./OptimizationProfileDialog";
 import { OptimizationProfilesCard } from "./OptimizationProfilesCard";
 import { OptimizationQueueCard } from "./OptimizationQueueCard";
+import { SuggestedCandidatesCard } from "./SuggestedCandidatesCard";
 
 export function OptimizationPage() {
   useHelpKey("optimization.overview");
@@ -51,6 +51,17 @@ export function OptimizationPage() {
     null,
   );
 
+  // Stage 35 — worker pause/resume binds to the new
+  // ``optimization_worker_paused`` runtime flag.
+  const runtime = useRuntimeSettings();
+  const setOverride = useSetRuntimeOverride();
+  const workerPaused = useMemo(() => {
+    const field = runtime.fields.find(
+      (f) => f.key === "optimization_worker_paused",
+    );
+    return Boolean(field?.value ?? false);
+  }, [runtime.fields]);
+
   const activeCount = useMemo(
     () =>
       queue.data?.filter(
@@ -59,9 +70,6 @@ export function OptimizationPage() {
     [queue.data],
   );
 
-  // Stage 17 — derive the four stat-tile numbers from the queue.
-  // RUNNING / QUEUED come from the live statuses; DONE (24H) and
-  // RECLAIMED (24H) walk finished items inside the rolling window.
   const stats = useMemo(() => {
     const rows = queue.data ?? [];
     const day = 24 * 3600 * 1000;
@@ -90,17 +98,44 @@ export function OptimizationPage() {
   return (
     <>
       <PageHeader
-        title="Optimization"
-        sub="Transcoding profiles, the queue, and recent runs"
+        title="Optimization queue"
+        sub="ffmpeg-driven re-encodes for files flagged by your rules. Originals are kept as .bak unless you say otherwise."
         helpKey="optimization.overview"
         actions={
           <>
             <Button
               size="sm"
               variant="ghost"
+              onClick={() =>
+                setOverride.mutate({
+                  key: "optimization_worker_paused",
+                  value: !workerPaused,
+                })
+              }
+              disabled={setOverride.isPending}
+              title={
+                workerPaused
+                  ? "Resume the worker — queued items will start running again"
+                  : "Pause the worker — queued items wait, in-flight encodes finish"
+              }
+            >
+              <Icon name={workerPaused ? "play" : "pause"} size={12} />
+              <span className="ml-1">
+                {workerPaused ? "Resume worker" : "Pause worker"}
+              </span>
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
               onClick={() => runNext.mutate()}
-              disabled={runNext.isPending || activeCount === 0}
-              title="Run the next queued item synchronously"
+              disabled={
+                runNext.isPending || activeCount === 0 || workerPaused
+              }
+              title={
+                workerPaused
+                  ? "Worker is paused"
+                  : "Run the next queued item synchronously"
+              }
             >
               <Icon name="play" size={12} />
               <span className="ml-1">
@@ -119,10 +154,6 @@ export function OptimizationPage() {
         }
       />
       <div className="p-6 flex flex-col gap-6 max-w-7xl xl:max-w-none">
-        {/* Stage 17 — top-of-page stat tile row from the design
-            package's .pulse-strip vocabulary. RUNNING / QUEUED come
-            from live statuses, DONE / RECLAIMED are 24h aggregates
-            from completed queue items. */}
         <div
           className="pulse-strip"
           style={{ marginBottom: 0, gridTemplateColumns: "repeat(4, 1fr)" }}
@@ -155,11 +186,11 @@ export function OptimizationPage() {
           </div>
         </div>
 
-        {/* Stage 17 — reordered to match the new design: Jobs
-            (queue) sits above Profiles. PlaybackStatsCard stays
-            between the stats tiles and the queue so operators
-            planning the next optimization read "what's hot" before
-            the queue itself (Stage 20 contract). */}
+        {/* Stage 35 — order: Suggested candidates → playback
+            insights → Jobs queue → Profiles. The candidates table
+            sits up top because it tells the operator "here's what
+            to queue next" before they hit Run-next. */}
+        <SuggestedCandidatesCard />
         <PlaybackStatsCard />
         <OptimizationQueueCard queue={queue} pageSize={50} />
         <OptimizationProfilesCard

@@ -98,6 +98,12 @@ export interface FilesColumnHeaderFilterProps {
   label: string;
   state: FilterState;
   actions: FilterActions;
+  /** Stage 37 — when the column has an associated sortKey on the
+   *  table, pass through these so the popover renders the SORT
+   *  section (Ascending / Descending radios). */
+  sortable?: boolean;
+  sortDir?: "asc" | "desc" | null;
+  onSort?: (dir: "asc" | "desc") => void;
 }
 
 export function FilesColumnHeaderFilter({
@@ -105,14 +111,21 @@ export function FilesColumnHeaderFilter({
   label,
   state,
   actions,
+  sortable,
+  sortDir,
+  onSort,
 }: FilesColumnHeaderFilterProps) {
   const rules = useRules();
   const tagCatalog = useTagCatalog();
+  const sortProps = sortable
+    ? { sortable: true, sortDir: sortDir ?? null, onSort }
+    : {};
 
   switch (columnKey) {
     case "filename":
       return (
         <FilesColumnFilter
+          {...sortProps}
           label={label}
           mode="search"
           activeCount={state.filenameSearch.trim() ? 1 : 0}
@@ -139,6 +152,7 @@ export function FilesColumnHeaderFilter({
           : 0;
       return (
         <FilesColumnFilter
+          {...sortProps}
           label={label}
           mode="values"
           activeCount={activeIncludes + state.sevsExclude.size}
@@ -160,6 +174,7 @@ export function FilesColumnHeaderFilter({
       );
       return (
         <FilesColumnFilter
+          {...sortProps}
           label={label}
           mode="values"
           activeCount={state.categoryInclude.size + state.categoryExclude.size}
@@ -178,6 +193,7 @@ export function FilesColumnHeaderFilter({
       );
       return (
         <FilesColumnFilter
+          {...sortProps}
           label={label}
           mode="values"
           activeCount={state.activeCodecs.size + state.codecsExclude.size}
@@ -197,6 +213,7 @@ export function FilesColumnHeaderFilter({
       );
       return (
         <FilesColumnFilter
+          {...sortProps}
           label={label}
           mode="values"
           activeCount={
@@ -218,6 +235,7 @@ export function FilesColumnHeaderFilter({
       );
       return (
         <FilesColumnFilter
+          {...sortProps}
           label={label}
           mode="values"
           activeCount={
@@ -235,6 +253,7 @@ export function FilesColumnHeaderFilter({
     case "subs":
       return (
         <FilesColumnFilter
+          {...sortProps}
           label={label}
           mode="tri-bool"
           activeCount={state.hasSubtitles !== undefined ? 1 : 0}
@@ -247,6 +266,7 @@ export function FilesColumnHeaderFilter({
     case "resolution":
       return (
         <FilesColumnFilter
+          {...sortProps}
           label={label}
           mode="bucket"
           activeCount={state.resolutionBucket ? 1 : 0}
@@ -267,6 +287,7 @@ export function FilesColumnHeaderFilter({
       const valueState = buildValueState(state.tagsInclude, state.tagsExclude);
       return (
         <FilesColumnFilter
+          {...sortProps}
           label={label}
           mode="values"
           activeCount={state.tagsInclude.size + state.tagsExclude.size}
@@ -289,6 +310,7 @@ export function FilesColumnHeaderFilter({
       );
       return (
         <FilesColumnFilter
+          {...sortProps}
           label={label}
           mode="values"
           activeCount={state.rulesInclude.size + state.rulesExclude.size}

@@ -19,7 +19,6 @@ import { describe, expect, it } from "vitest";
 
 import * as useAuth from "@/hooks/useAuth";
 import * as useAutomation from "@/hooks/useAutomation";
-import * as useChangelog from "@/hooks/useChangelog";
 import * as useDashboard from "@/hooks/useDashboard";
 import * as useDocs from "@/hooks/useDocs";
 import * as useHelpKey from "@/hooks/useHelpKey";
@@ -41,7 +40,6 @@ describe("v1.9 Stage 1.3 — hook modules import without error", () => {
     const modules: Record<string, object> = {
       useAuth,
       useAutomation,
-      useChangelog,
       useDashboard,
       useDocs,
       useHelpKey,

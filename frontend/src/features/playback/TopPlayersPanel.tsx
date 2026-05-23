@@ -106,7 +106,9 @@ export function TopPlayersPanel() {
     }
     return Array.from(byKind.values())
       .sort((a, b) => b.total - a.total)
-      .slice(0, 5);
+      // Stage 30 — surface 8 rows instead of 5 since the panel grew
+      // taller / wider; operators get more signal per page.
+      .slice(0, 8);
   }, [matrix.data]);
 
   return (
@@ -141,15 +143,18 @@ export function TopPlayersPanel() {
                   display: "flex",
                   alignItems: "center",
                   gap: 12,
-                  padding: "12px 16px",
+                  // Stage 30 — taller rows + bigger labels so the
+                  // panel reads at a glance.
+                  padding: "16px 18px",
                   borderBottom: "1px solid var(--border)",
                 }}
               >
                 <div style={{ minWidth: 0, flex: 1 }}>
                   <div
                     style={{
-                      fontSize: 13,
-                      fontWeight: 500,
+                      fontSize: 15,
+                      fontWeight: 600,
+                      color: "var(--text)",
                       whiteSpace: "nowrap",
                       overflow: "hidden",
                       textOverflow: "ellipsis",
@@ -159,10 +164,10 @@ export function TopPlayersPanel() {
                   </div>
                   <div
                     style={{
-                      fontSize: 11.5,
+                      fontSize: 12.5,
                       color: "var(--muted)",
                       fontFamily: "var(--font-mono)",
-                      marginTop: 2,
+                      marginTop: 4,
                     }}
                   >
                     direct play {fmtNum(r.direct)} · transcode{" "}
@@ -171,18 +176,30 @@ export function TopPlayersPanel() {
                 </div>
                 <div
                   style={{
-                    fontSize: 13,
-                    fontWeight: 500,
+                    // Stage 30 — bigger counter so the operator
+                    // can read it across the room.
+                    fontSize: 18,
+                    fontWeight: 600,
                     color: r.transcode > 0 ? "var(--sev-warn)" : "var(--text-2)",
                     fontVariantNumeric: "tabular-nums",
                     whiteSpace: "nowrap",
+                    textAlign: "right",
                   }}
                   title={`${fmtNum(r.transcode)} transcodes`}
                 >
-                  {fmtNum(r.transcode)}{" "}
-                  <span style={{ fontSize: 10.5, color: "var(--muted-2)" }}>
+                  {fmtNum(r.transcode)}
+                  <div
+                    style={{
+                      fontSize: 11.5,
+                      color: "var(--muted-2)",
+                      fontWeight: 400,
+                      textTransform: "uppercase",
+                      letterSpacing: "0.04em",
+                      marginTop: 2,
+                    }}
+                  >
                     transcodes
-                  </span>
+                  </div>
                 </div>
               </li>
             ))}

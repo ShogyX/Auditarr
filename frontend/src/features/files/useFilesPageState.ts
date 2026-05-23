@@ -867,16 +867,39 @@ export function useFilesPageState(): UseFilesPageState {
     // v1.10 — tag / rule include & exclude and column-axis filters.
     tagsInclude,
     tagsExclude,
-    setTagsInclude,
-    setTagsExclude,
+    // Review fix — wrap raw setState setters so changing the
+    // tag / rule filter resets the page to 0. Without this,
+    // ``placeholderData: (prev) => prev`` on useMediaList would
+    // show the previous page until the new (possibly empty)
+    // result lands, masking empty-page bugs.
+    setTagsInclude: (next: Set<string>) => {
+      setTagsInclude(next);
+      setPage(0);
+    },
+    setTagsExclude: (next: Set<string>) => {
+      setTagsExclude(next);
+      setPage(0);
+    },
     tagsIncludeAll,
-    setTagsIncludeAll,
+    setTagsIncludeAll: (v: boolean) => {
+      setTagsIncludeAll(v);
+      setPage(0);
+    },
     rulesInclude,
     rulesExclude,
-    setRulesInclude,
-    setRulesExclude,
+    setRulesInclude: (next: Set<string>) => {
+      setRulesInclude(next);
+      setPage(0);
+    },
+    setRulesExclude: (next: Set<string>) => {
+      setRulesExclude(next);
+      setPage(0);
+    },
     rulesIncludeAll,
-    setRulesIncludeAll,
+    setRulesIncludeAll: (v: boolean) => {
+      setRulesIncludeAll(v);
+      setPage(0);
+    },
     hasSubtitles,
     setHasSubtitles,
     resolutionBucket,

@@ -198,9 +198,30 @@ describe("Bug-hunt 1 — error states no longer swallowed", () => {
   });
 
   it("NotificationsPage surfaces deliveries-fetch errors", async () => {
+    // Stage 33 — deliveries live inside a side Drawer that is
+    // closed by default; we need at least one configured channel
+    // so the pulse strip (where the Recent-deliveries tile sits)
+    // is rendered, then click it to open the drawer and trigger
+    // the failing fetch.
     apiGet.mockImplementation(async (path: string) => {
       if (path === "/notifications/kinds") return [];
-      if (path === "/notifications") return [];
+      if (path === "/notifications") {
+        return [
+          {
+            id: "ch-1",
+            name: "test",
+            kind: "discord",
+            enabled: true,
+            config: {},
+            min_severity_rank: 0,
+            last_delivery_status: null,
+            last_delivery_at: null,
+            last_delivery_error: null,
+            created_at: "",
+            updated_at: "",
+          },
+        ];
+      }
       if (path.startsWith("/notifications/deliveries")) {
         throw new Error("event-log unavailable");
       }
@@ -208,6 +229,10 @@ describe("Bug-hunt 1 — error states no longer swallowed", () => {
     });
 
     render(wrap(<NotificationsPage />));
+    const trigger = await screen.findByRole("button", {
+      name: /recent deliveries/i,
+    });
+    fireEvent.click(trigger);
     await waitFor(() => {
       expect(screen.getByText(/failed to load deliveries/i))
         .toBeInTheDocument();
@@ -291,11 +316,15 @@ describe("Bug-hunt 1 — dialog a11y attributes", () => {
     });
 
     render(wrap(<NotificationsPage />));
-    // The kind card renders the label + an "Add" button. There's
-    // one button per kind; with one kind seeded, we can target it
-    // unambiguously.
-    const addBtn = await screen.findByRole("button", { name: /^add$/i });
-    fireEvent.click(addBtn);
+    // Stage 33 — the kinds picker now lives in the page-header
+    // popover. Click "Add channel" to open the popover, then
+    // pick the only seeded kind to open the dialog.
+    const headerBtn = await screen.findByRole("button", {
+      name: /add channel/i,
+    });
+    fireEvent.click(headerBtn);
+    const kindBtn = await screen.findByRole("menuitem", { name: /discord/i });
+    fireEvent.click(kindBtn);
 
     const dialog = await screen.findByRole("dialog");
     expect(dialog).toHaveAttribute("aria-modal", "true");

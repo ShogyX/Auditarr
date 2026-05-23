@@ -21,7 +21,6 @@
  * Capabilities + invisible row-actions column).
  */
 
-import { useState } from "react";
 
 import {
   EmptyState,
@@ -52,6 +51,12 @@ export const BUILTIN_PLUGIN_IDS: ReadonlySet<string> = new Set([
   "bazarr",
   "tdarr",
   "virustotal",
+  "ai-provider",
+  "tracearr",
+  "prowlarr",
+  "qbittorrent",
+  "emby",
+  "webhook",
 ]);
 
 export interface InstalledTableProps {
@@ -73,11 +78,11 @@ export function InstalledTable({
   onUninstall,
   uninstallingId,
 }: InstalledTableProps) {
-  // Stage 04 — toggle for surfacing the hidden built-in connectors.
-  // Transient (not persisted) — operators only flip this for
-  // debugging; the default state on every fresh page load is
-  // "hide built-ins".
-  const [showBuiltins, setShowBuiltins] = useState<boolean>(false);
+  // Stage 29 — built-in connectors (Plex/Jellyfin/Sonarr/Radarr/
+  // Bazarr/Tdarr/VirusTotal) are integrations; their lifecycle is
+  // managed under /integrations. They never surface on the Plugins
+  // page, not even via a toggle. Operators looking for them should
+  // go to Integrations.
 
   if (plugins.isLoading) {
     return (
@@ -108,50 +113,20 @@ export function InstalledTable({
     );
   }
 
-  // Stage 04 — apply the built-in filter on top of the
-  // ``visiblePlugins`` (which already reflects the toolbar search).
-  // The page-level filter and the built-in filter compose with AND
-  // semantics: an operator searching for "plex" with built-ins
-  // hidden sees nothing — clicking the toggle reveals the match.
-  const builtinCount = visiblePlugins.filter((p) =>
-    BUILTIN_PLUGIN_IDS.has(p.id),
-  ).length;
-  const filteredPlugins = showBuiltins
-    ? visiblePlugins
-    : visiblePlugins.filter((p) => !BUILTIN_PLUGIN_IDS.has(p.id));
+  // Stage 29 — unconditionally exclude built-in connectors. The
+  // ``showBuiltins`` escape hatch is gone; integrations live on
+  // the Integrations page, not under Plugins.
+  const filteredPlugins = visiblePlugins.filter(
+    (p) => !BUILTIN_PLUGIN_IDS.has(p.id),
+  );
 
   if (filteredPlugins.length === 0) {
-    // Two empty cases: search yields nothing, OR everything in the
-    // result is a built-in and the toggle is off. Distinguish them
-    // so the operator knows whether to clear the search or flip the
-    // toggle.
-    if (builtinCount > 0 && !showBuiltins) {
-      return (
-        <div className="px-4 py-12 flex flex-col items-center gap-2">
-          <EmptyState
-            icon="folder"
-            title="Only built-in connectors match"
-            description={
-              `${builtinCount} built-in connector(s) match your search but ` +
-              "are hidden by default. Manage built-ins under the Integrations page."
-            }
-          />
-          <button
-            type="button"
-            className="settings-input"
-            onClick={() => setShowBuiltins(true)}
-          >
-            Show built-in connectors
-          </button>
-        </div>
-      );
-    }
     return (
       <div className="px-4 py-12">
         <EmptyState
           icon="folder"
-          title="No plugins match"
-          description="Clear the search to see every plugin."
+          title="No plugins installed"
+          description="Use the Install plugin button above to upload a plugin zip, or drop a plugin directory into the configured plugin folder and restart Auditarr."
         />
       </div>
     );
@@ -159,27 +134,6 @@ export function InstalledTable({
 
   return (
     <div className="files-table-wrap">
-      {/* Stage 04 — built-in connector toggle. Renders inline above
-          the table; off by default so the page reads as plugin-only. */}
-      <div className="px-4 py-2 flex items-center justify-end gap-2 text-[11.5px] text-muted-2">
-        {builtinCount > 0 ? (
-          <button
-            type="button"
-            className="settings-input"
-            aria-pressed={showBuiltins}
-            onClick={() => setShowBuiltins((v) => !v)}
-            title={
-              showBuiltins
-                ? "Hide built-in connectors"
-                : "Show built-in connectors"
-            }
-          >
-            {showBuiltins
-              ? `Hide ${builtinCount} built-in connector${builtinCount === 1 ? "" : "s"}`
-              : `Show ${builtinCount} built-in connector${builtinCount === 1 ? "" : "s"}`}
-          </button>
-        ) : null}
-      </div>
       <table className="files-table" role="grid">
         <thead>
           <tr>

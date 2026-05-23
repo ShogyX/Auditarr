@@ -12,7 +12,7 @@
  * The Device matrix tab inside PlaybackStatsCard already shows the
  * same data set in a different layout.
  */
-import { useMemo } from "react";
+import { useMemo, useRef, type ReactNode } from "react";
 
 import { PageHeader } from "@/components/shell/PageHeader";
 import { useHelpKey } from "@/hooks/useHelpKey";
@@ -30,6 +30,21 @@ export function PlaybackPage() {
 
   const transcoded = useTopTranscoded({ days: 30, limit: 20 });
   const trend = useDecisionTrend({ days: 30 });
+
+  // Stage 30 — clicking a stat tile scrolls the page to the
+  // underlying explainer (the Top transcoded list / device matrix
+  // / decision trend tabs inside PlaybackStatsCard) and switches
+  // that card's active tab. The PlaybackStatsCard owns its own
+  // tab state, so we coordinate via a tiny imperative ref.
+  const statsRef = useRef<HTMLDivElement | null>(null);
+  function focusStats(tab: "transcoded" | "devices" | "trend") {
+    statsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    // Surface the requested tab on the card. Fires a CustomEvent
+    // the card listens to so we don't have to lift its state up.
+    window.dispatchEvent(
+      new CustomEvent("playback.tab", { detail: { tab } }),
+    );
+  }
 
   // Aggregate the daily decision trend into top-level totals for the
   // pulse strip. DecisionDayPoint is ``{day, decision, count}``;
@@ -66,40 +81,51 @@ export function PlaybackPage() {
           className="pulse-strip"
           style={{ marginBottom: 0, gridTemplateColumns: "repeat(4, 1fr)" }}
         >
-          <div className="pulse-cell">
-            <div className="pulse-label">Playbacks (30d)</div>
-            <div className="pulse-value">{fmtNum(totals.plays)}</div>
-          </div>
-          <div className="pulse-cell">
-            <div className="pulse-label">Transcoded (30d)</div>
-            <div
-              className="pulse-value"
-              style={{
-                color: totals.trans > 0 ? "var(--sev-warn)" : undefined,
-              }}
-            >
-              {fmtNum(totals.trans)}
-            </div>
-          </div>
-          <div className="pulse-cell">
-            <div className="pulse-label">Transcode rate</div>
-            <div className="pulse-value">
-              {totals.transcodeRatePct}
-              <span className="unit">%</span>
-            </div>
-          </div>
-          <div className="pulse-cell">
-            <div className="pulse-label">Top offenders</div>
-            <div className="pulse-value">{fmtNum(offenderCount)}</div>
-          </div>
+          {/* Stage 30 review fix — each tile now drills into a
+              DIFFERENT underlying reason. Playbacks → daily decision
+              trend; Transcoded → top-transcoded files; Transcode
+              rate → decision trend (the rate is the trend's
+              transcode share); Top offenders → device matrix
+              (which devices are causing the bulk of transcodes). */}
+          <ClickableStat
+            label="Playbacks (30d)"
+            value={fmtNum(totals.plays)}
+            title="Open the Decision-trend chart — every day, every decision."
+            onClick={() => focusStats("trend")}
+          />
+          <ClickableStat
+            label="Transcoded (30d)"
+            value={fmtNum(totals.trans)}
+            color={totals.trans > 0 ? "var(--sev-warn)" : undefined}
+            title="Open the Top-transcoded list."
+            onClick={() => focusStats("transcoded")}
+          />
+          <ClickableStat
+            label="Transcode rate"
+            value={
+              <>
+                {totals.transcodeRatePct}
+                <span className="unit">%</span>
+              </>
+            }
+            title="Open the Decision-trend chart."
+            onClick={() => focusStats("trend")}
+          />
+          <ClickableStat
+            label="Top offenders"
+            value={fmtNum(offenderCount)}
+            title="Open the Device matrix — which devices drive the transcode load."
+            onClick={() => focusStats("devices")}
+          />
         </div>
         {/* Stage 20 — main row: PlaybackStatsCard (chart + tabs) on
             the left, Top players panel on the right. Stacks on
             narrower viewports below the xl breakpoint. */}
         <div
+          ref={statsRef}
           style={{
             display: "grid",
-            gridTemplateColumns: "minmax(0, 1fr) minmax(0, 360px)",
+            gridTemplateColumns: "minmax(0, 1fr) minmax(0, 420px)",
             gap: 16,
             alignItems: "start",
           }}
@@ -110,5 +136,43 @@ export function PlaybackPage() {
         </div>
       </div>
     </>
+  );
+}
+
+/** Stage 30 — pulse tile rendered as a button so the operator can
+ *  jump from "X transcodes in 30 days" to the explainer panel
+ *  (Top transcoded / Device matrix / Decision trend) inside
+ *  PlaybackStatsCard. */
+function ClickableStat({
+  label,
+  value,
+  color,
+  title,
+  onClick,
+}: {
+  label: string;
+  value: ReactNode;
+  color?: string;
+  title: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={title}
+      className="pulse-cell"
+      style={{
+        textAlign: "left",
+        background: "var(--surface)",
+        cursor: "pointer",
+        border: 0,
+      }}
+    >
+      <div className="pulse-label">{label}</div>
+      <div className="pulse-value" style={color ? { color } : undefined}>
+        {value}
+      </div>
+    </button>
   );
 }

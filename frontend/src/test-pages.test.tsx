@@ -159,29 +159,28 @@ describe("page-mount smoke", () => {
     expect(screen.getAllByText(/settings/i).length).toBeGreaterThan(0);
   });
 
-  it("SettingsPage exposes the Stage 22 runtime/secrets panels via the flat rail", () => {
-    // Smoke-only: with apiClient.get mocked to return null, every new
-    // panel should render its admin/empty state rather than throwing.
-    //
-    // v1.9 UI/UX Sprint 1 (3a): Settings is one rail (no tabs / no
-    // sub-tabs). Runtime / Secrets are top-level sections. Path
-    // mappings is also a top-level section (no more summary card
-    // link — the editor mounts directly).
+  it("SettingsPage exposes the runtime/dashboard/updates panels via the flat rail", () => {
+    // Stage 25 — Settings trimmed. Smoke-only: every new panel
+    // should render rather than throwing.
     render(wrap(<SettingsPage />));
 
     // Runtime is reachable via the rail.
     fireEvent.click(screen.getByRole("tab", { name: /^runtime$/i }));
     expect(screen.getAllByText(/runtime settings/i).length).toBeGreaterThan(0);
 
-    // Secrets is reachable via the rail.
-    fireEvent.click(screen.getByRole("tab", { name: /^secrets$/i }));
-    expect(screen.getAllByText(/^secrets$/i).length).toBeGreaterThan(0);
-
-    // Path mappings has its own first-class rail item — no in-page
-    // tab to a different page.
+    // Dashboard is the default section.
     expect(
-      screen.getByRole("tab", { name: /^path mappings$/i }),
+      screen.getByRole("tab", { name: /^dashboard$/i }),
     ).toBeInTheDocument();
+    // Updates is a top-level section.
+    expect(
+      screen.getByRole("tab", { name: /^updates$/i }),
+    ).toBeInTheDocument();
+
+    // Legacy sections removed.
+    expect(screen.queryByRole("tab", { name: /^secrets$/i })).toBeNull();
+    expect(screen.queryByRole("tab", { name: /^path mappings$/i })).toBeNull();
+    expect(screen.queryByRole("tab", { name: /^virustotal$/i })).toBeNull();
 
     expect(errors.filter((e) => !/jsdom/i.test(e))).toEqual([]);
   });

@@ -129,6 +129,21 @@ export function useDashboardLibraries() {
   });
 }
 
+/** Stage 38 review fix — severity counts keyed by file category
+ *  (media / subtitle / image / metadata / junk / unknown). Drives
+ *  the Library Health card's Media vs Subtitles donut split so
+ *  each panel reflects only the files it claims to. */
+export function useDashboardSeverityByCategory() {
+  return useQuery({
+    queryKey: ["dashboard", "severity-by-category"],
+    queryFn: () =>
+      apiClient.get<Record<string, SeverityCounts>>(
+        "/dashboard/severity-by-category",
+      ),
+    staleTime: 15_000,
+  });
+}
+
 export function useDashboardIntegrations() {
   return useQuery({
     queryKey: ["dashboard", "integrations"],

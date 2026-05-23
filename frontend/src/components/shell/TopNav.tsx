@@ -1,6 +1,5 @@
 import { NavLink } from "react-router-dom";
 
-import { useUpdaterStatus } from "@/hooks/useUpdater";
 import { cn } from "@/lib/cn";
 
 import { AvatarMenu } from "./AvatarMenu";
@@ -13,11 +12,6 @@ interface TopNavProps {
 }
 
 export function TopNav(_props: TopNavProps = {}) {
-  // Stage 14: surface the update-available dot in TopNav layout too —
-  // it was only wired to Sidebar in Stage 11.
-  const updaterStatus = useUpdaterStatus();
-  const updateAvailable = updaterStatus.data?.has_update ?? false;
-
   return (
     <div
       className={cn(
@@ -42,16 +36,6 @@ export function TopNav(_props: TopNavProps = {}) {
             }
           >
             {item.label}
-            {/* v1.9 UI/UX Sprint 1 (5c): update-available dot moves
-                from Help to Changelog. Updates live on Changelog
-                since Stage 12; the Help dot was a stale leak. */}
-            {item.key === "changelog" && updateAvailable ? (
-              <span
-                className="ml-1.5 h-1.5 w-1.5 rounded-full bg-sev-info"
-                aria-label="Update available"
-                title="Update available"
-              />
-            ) : null}
           </NavLink>
         ))}
       </nav>

@@ -72,6 +72,15 @@ class TopTranscodedRow:
     last_transcoded_at: _dt.datetime | None
     source_codec: str | None
     target_codec: str | None
+    # Stage 30 — surface enough source metadata that the Playback
+    # offenders row can spell out "what's being transcoded" without
+    # a per-row drill-in. All optional because some files predate
+    # the probe migration.
+    container: str | None = None
+    audio_codec: str | None = None
+    width: int | None = None
+    height: int | None = None
+    has_subtitles: bool = False
 
 
 @dataclass(slots=True)
@@ -232,6 +241,16 @@ class PlaybackStatsService:
                 # per file anyway.
                 func.max(PlaybackEvent.source_codec).label("source_codec"),
                 func.max(PlaybackEvent.target_codec).label("target_codec"),
+                # Stage 30 — surface enough source metadata that the
+                # Playback offenders row can describe WHAT is being
+                # transcoded (container, audio, resolution, subs).
+                # Aggregations use the underlying MediaFile row because
+                # those columns are file-stable, not event-stable.
+                MediaFile.container.label("container"),
+                MediaFile.audio_codec.label("audio_codec"),
+                MediaFile.width.label("width"),
+                MediaFile.height.label("height"),
+                MediaFile.has_subtitles.label("has_subtitles"),
             )
             .join(MediaFile, MediaFile.id == PlaybackEvent.media_file_id)
             .where(
@@ -240,7 +259,14 @@ class PlaybackStatsService:
                 PlaybackEvent.media_file_id.is_not(None),
             )
             .group_by(
-                PlaybackEvent.media_file_id, MediaFile.path, MediaFile.filename
+                PlaybackEvent.media_file_id,
+                MediaFile.path,
+                MediaFile.filename,
+                MediaFile.container,
+                MediaFile.audio_codec,
+                MediaFile.width,
+                MediaFile.height,
+                MediaFile.has_subtitles,
             )
             .order_by(desc("transcode_count"))
             .limit(limit)
@@ -255,6 +281,11 @@ class PlaybackStatsService:
                 last_transcoded_at=r.last_transcoded_at,
                 source_codec=r.source_codec,
                 target_codec=r.target_codec,
+                container=r.container,
+                audio_codec=r.audio_codec,
+                width=r.width,
+                height=r.height,
+                has_subtitles=bool(r.has_subtitles),
             )
             for r in resolved_rows
         ]

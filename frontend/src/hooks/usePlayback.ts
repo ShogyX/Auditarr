@@ -52,6 +52,13 @@ export interface TopTranscodedFile {
   last_transcoded_at: string | null;
   source_codec: string | null;
   target_codec: string | null;
+  // Stage 30 — surfaced per-file so the row can describe what
+  // is being transcoded without a drill-in.
+  container: string | null;
+  audio_codec: string | null;
+  width: number | null;
+  height: number | null;
+  has_subtitles: boolean;
 }
 
 export interface TopTranscodedResponse {

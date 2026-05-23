@@ -1,18 +1,21 @@
 /**
- * Stage 04 — built-in connectors are hidden from the Plugins
- * page by default.
+ * Stage 29 — built-in connectors NEVER surface in the Plugins
+ * page. The previous Stage 04 toggle ("show built-in connectors")
+ * was removed because operators wanting to manage Plex/Jellyfin/
+ * etc go to /integrations, and seeing them on /plugins misled
+ * them into thinking they could uninstall.
  *
- * Plan §267: "render the table with both built-in and custom
- * plugins in the data; assert built-ins are hidden by default;
- * toggle 'Show built-in connectors'; assert they appear."
- *
- * Built-ins are first-party integrations whose lifecycle is
- * managed under the Integrations page; surfacing them on the
- * Plugins page misleads operators into thinking they can
- * uninstall them. The toggle exists for the rare debugging case.
+ * The BUILTIN_PLUGIN_IDS set still drives the exclusion; this
+ * test pins:
+ *   * the canonical seven IDs stay in the set
+ *   * the example-hello plugin is NOT in the set (it's the
+ *     reference how-to-author plugin and operators can uninstall it)
+ *   * the table renders only non-built-in plugins
+ *   * a search that lands on only built-ins yields the standard
+ *     "no plugins installed" empty state (no toggle)
  */
 import { describe, expect, it } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 
 import {
   InstalledTable,
@@ -26,15 +29,10 @@ function makePlugin(over: Partial<PluginSummary> & { id: string }): PluginSummar
     description: "",
     author: "",
     version: "1.0.0",
-    enabled: true,
     status: "loaded",
-    last_loaded_at: null,
     last_error: null,
     capabilities: [],
-    settings_schema: null,
-    is_builtin: false,
     type: "integration",
-    homepage: null,
     ...over,
   } as PluginSummary;
 }
@@ -48,12 +46,13 @@ function makeQueryMock(plugins: PluginSummary[]) {
   };
 }
 
-describe("InstalledTable — Stage 04 built-in hiding", () => {
+describe("InstalledTable — Stage 29 built-in connectors are excluded", () => {
   const customPlugin = makePlugin({ id: "my-custom-plugin", name: "Custom" });
+  const helloPlugin = makePlugin({ id: "example-hello", name: "Hello (example)" });
   const plexPlugin = makePlugin({ id: "plex", name: "Plex" });
   const tdarrPlugin = makePlugin({ id: "tdarr", name: "Tdarr" });
 
-  const all = [customPlugin, plexPlugin, tdarrPlugin];
+  const all = [customPlugin, helloPlugin, plexPlugin, tdarrPlugin];
 
   it("BUILTIN_PLUGIN_IDS contains the seven first-party connectors", () => {
     for (const id of [
@@ -63,16 +62,16 @@ describe("InstalledTable — Stage 04 built-in hiding", () => {
       "radarr",
       "bazarr",
       "tdarr",
+      "virustotal",
     ]) {
       expect(BUILTIN_PLUGIN_IDS.has(id)).toBe(true);
     }
-    // ``hello`` / example plugin is NOT in the list — it's
-    // literally the canonical "how to author a plugin" example.
+    // Hello stays uninstallable; the example plugin is NOT a built-in.
     expect(BUILTIN_PLUGIN_IDS.has("hello")).toBe(false);
     expect(BUILTIN_PLUGIN_IDS.has("example-hello")).toBe(false);
   });
 
-  it("hides built-in connectors by default", () => {
+  it("excludes built-in connectors unconditionally", () => {
     const noop = () => {};
     render(
       <InstalledTable
@@ -85,43 +84,19 @@ describe("InstalledTable — Stage 04 built-in hiding", () => {
         uninstallingId={null}
       />,
     );
+    // Custom + Hello surface; Plex/Tdarr do not.
     expect(screen.queryByText("Custom")).not.toBeNull();
+    expect(screen.queryByText("Hello (example)")).not.toBeNull();
     expect(screen.queryByText("Plex")).toBeNull();
     expect(screen.queryByText("Tdarr")).toBeNull();
-    // The toggle button announces the hidden count.
+    // No toggle button — it's gone.
     expect(
-      screen.getByRole("button", { name: /show 2 built-in connectors/i }),
-    ).not.toBeNull();
+      screen.queryByRole("button", { name: /built-in connectors/i }),
+    ).toBeNull();
   });
 
-  it("reveals built-in connectors after clicking the toggle", () => {
+  it("when only built-ins are in the visible set, falls back to the empty state", () => {
     const noop = () => {};
-    render(
-      <InstalledTable
-        plugins={makeQueryMock(all) as never}
-        visiblePlugins={all}
-        onConfigure={noop}
-        onReload={noop}
-        reloadingId={null}
-        onUninstall={noop}
-        uninstallingId={null}
-      />,
-    );
-    fireEvent.click(
-      screen.getByRole("button", { name: /show 2 built-in connectors/i }),
-    );
-    expect(screen.getByText("Plex")).not.toBeNull();
-    expect(screen.getByText("Tdarr")).not.toBeNull();
-    // Toggle text inverts.
-    expect(
-      screen.getByRole("button", { name: /hide 2 built-in connectors/i }),
-    ).not.toBeNull();
-  });
-
-  it("when search matches only built-ins, shows a hint and an inline reveal button", () => {
-    const noop = () => {};
-    // visiblePlugins is what the search filter has already
-    // narrowed to. Simulate a search that landed on just Plex.
     render(
       <InstalledTable
         plugins={makeQueryMock(all) as never}
@@ -133,29 +108,9 @@ describe("InstalledTable — Stage 04 built-in hiding", () => {
         uninstallingId={null}
       />,
     );
-    // The "only built-in connectors match" empty state surfaces.
-    expect(
-      screen.getByText(/only built-in connectors match/i),
-    ).not.toBeNull();
-    // And the inline reveal button is present.
-    expect(
-      screen.getByRole("button", { name: /show built-in connectors/i }),
-    ).not.toBeNull();
-  });
-
-  it("does not render the toggle when there are no built-ins in the visible set", () => {
-    const noop = () => {};
-    render(
-      <InstalledTable
-        plugins={makeQueryMock([customPlugin]) as never}
-        visiblePlugins={[customPlugin]}
-        onConfigure={noop}
-        onReload={noop}
-        reloadingId={null}
-        onUninstall={noop}
-        uninstallingId={null}
-      />,
-    );
+    // After filtering Plex out, the table is empty — show the
+    // standard empty state rather than the old "show built-ins" hint.
+    expect(screen.getByText(/no plugins installed/i)).not.toBeNull();
     expect(
       screen.queryByRole("button", { name: /built-in connectors/i }),
     ).toBeNull();

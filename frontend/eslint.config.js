@@ -36,6 +36,7 @@ export default [
         URL: "readonly",
         URLSearchParams: "readonly",
         WebSocket: "readonly",
+        CustomEvent: "readonly",
         AbortController: "readonly",
         AbortSignal: "readonly",
         FormData: "readonly",
@@ -53,6 +54,10 @@ export default [
         clearTimeout: "readonly",
         setInterval: "readonly",
         clearInterval: "readonly",
+        requestAnimationFrame: "readonly",
+        cancelAnimationFrame: "readonly",
+        // Pointer events
+        PointerEvent: "readonly",
         // Window-level dialogs
         alert: "readonly",
         confirm: "readonly",

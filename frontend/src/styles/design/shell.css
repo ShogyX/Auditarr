@@ -266,9 +266,10 @@
 /* ── pills / chips ──────────────────────────────────────── */
 .pill {
   display: inline-flex; align-items: center; gap: 5px;
-  padding: 2px 8px;
+  padding: 3px 9px;
   border-radius: 99px;
-  font-size: 11px;
+  /* Stage 24 — 11px → 12px so pills are readable at a glance. */
+  font-size: 12px;
   font-weight: 500;
   letter-spacing: 0.01em;
   border: 1px solid transparent;
@@ -291,12 +292,13 @@
 
 .chip {
   display: inline-flex; align-items: center; gap: 4px;
-  padding: 2px 6px;
+  padding: 3px 7px;
   border: 1px solid var(--border);
   border-radius: 4px;
   background: var(--surface-2);
   font-family: var(--font-mono);
-  font-size: 11px;
+  /* Stage 24 — 11px → 12px to match the new pill rhythm. */
+  font-size: 12px;
   color: var(--text-2);
 }
 .chip .x { color: var(--muted-2); cursor: pointer; }
@@ -305,12 +307,14 @@
 /* ── buttons ────────────────────────────────────────────── */
 .btn {
   display: inline-flex; align-items: center; gap: 6px;
-  padding: 6px 12px;
+  padding: 7px 13px;
   border-radius: 7px;
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--text);
-  font-size: 13px;
+  /* Stage 24 — 13px → 14px base so buttons are readable next to
+     the new pill rhythm. */
+  font-size: 14px;
   font-weight: 500;
   line-height: 1.4;
   white-space: nowrap;
@@ -329,8 +333,10 @@
   color: var(--text-2);
 }
 .btn-ghost:hover { background: var(--hover); color: var(--text); }
-.btn-sm { padding: 4px 9px; font-size: 12px; }
-.btn-lg { padding: 9px 16px; font-size: 14px; }
+/* Stage 24 — bump btn-sm from 12 to 13 to match the new chip+pill
+   pair. btn-lg follows naturally. */
+.btn-sm { padding: 5px 10px; font-size: 13px; }
+.btn-lg { padding: 10px 18px; font-size: 15px; }
 .btn-danger {
   color: var(--sev-error);
   border-color: color-mix(in oklch, var(--sev-error) 30%, var(--border));
@@ -425,6 +431,29 @@
   grid-template-columns: 1.4fr 1fr;
   gap: 16px;
   margin-bottom: 16px;
+}
+/* Stage 38 review fix — tablet viewport (~641-1024px) was
+   stuck on the desktop layout: 2-col hero + 3-col library
+   health + 3-col activity all squeezed into ~700px and the
+   donuts/codec bars collided. Stack to 1 column at ≤1024 so
+   each card gets full width before the 640px phone breakpoint
+   below kicks in. ``library-health-grid`` is the class on the
+   3-col split-donut section; ``activity-row`` is the new
+   shared class for the 3-col activity grid. */
+.library-health-grid,
+.activity-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+@media (max-width: 1024px) {
+  .dash-grid,
+  .dash-row-2,
+  .dash-row-3,
+  .library-health-grid,
+  .activity-row {
+    grid-template-columns: 1fr;
+  }
 }
 
 /* ── hero card ──────────────────────────────────────────── */
@@ -1063,5 +1092,31 @@
   .dash-grid, .dash-row-2, .dash-row-3 { grid-template-columns: 1fr; }
   .pulse-strip { grid-template-columns: repeat(2, 1fr); }
   .pulse-cell { padding: 12px 14px; }
+}
+
+/* ── Stage 32 — Integrations responsive grid ──────────────────
+   5 columns at ≥1440, stepping down 5→4→3→2→1 at the
+   breakpoints below. Drives both the Integrations page and the
+   Stage 33 Notifications page (same tile geometry). */
+/* Stage 37 review fix — breakpoints are now exclusive so a
+   viewport at exactly 1440px keeps the 5-column layout (off-by-one
+   bug: the previous ``max-width: 1440px`` was inclusive and
+   dropped to 4 cols at 1440 itself). */
+.integrations-grid {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+@media (max-width: 1439px) {
+  .integrations-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (max-width: 1179px) {
+  .integrations-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 879px) {
+  .integrations-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 559px) {
+  .integrations-grid { grid-template-columns: 1fr; }
 }
 

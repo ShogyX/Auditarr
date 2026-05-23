@@ -44,3 +44,49 @@ export const SEVERITY_META: Record<
   error: { label: "Error", scope: "media", color: "sev-error" },
   crit: { label: "Critical", scope: "all", color: "sev-crit" },
 };
+
+/** Stage 37 — per-category tint for the Files-page Category
+ *  column. Each category renders with its own foreground +
+ *  faint background so a sweep of a column visually reads as a
+ *  histogram (media / subtitle / image / metadata / junk).
+ *
+ *  Colors are pulled from the design system's token palette but
+ *  rendered inline because the Pill primitive only supports the
+ *  ``sev`` vocabulary natively. Values match WCAG-AA on both
+ *  light and dark backgrounds — the swatches use color-mix to
+ *  derive a subtle background tint from the foreground hue. */
+export const CATEGORY_COLORS: Record<string, { fg: string; bg: string }> = {
+  media: {
+    fg: "var(--accent)",
+    bg: "color-mix(in oklab, var(--accent) 15%, transparent)",
+  },
+  subtitle: {
+    fg: "var(--sev-info)",
+    bg: "color-mix(in oklab, var(--sev-info) 15%, transparent)",
+  },
+  image: {
+    fg: "var(--sev-warn)",
+    bg: "color-mix(in oklab, var(--sev-warn) 15%, transparent)",
+  },
+  metadata: {
+    fg: "#c084fc",
+    bg: "color-mix(in oklab, #c084fc 18%, transparent)",
+  },
+  junk: {
+    fg: "var(--sev-error)",
+    bg: "color-mix(in oklab, var(--sev-error) 15%, transparent)",
+  },
+  unknown: {
+    fg: "var(--muted)",
+    bg: "color-mix(in oklab, var(--muted) 18%, transparent)",
+  },
+};
+
+export function categoryColor(value: string): { fg: string; bg: string } {
+  return (
+    CATEGORY_COLORS[value] ?? {
+      fg: "var(--text-2)",
+      bg: "color-mix(in oklab, var(--text-2) 12%, transparent)",
+    }
+  );
+}

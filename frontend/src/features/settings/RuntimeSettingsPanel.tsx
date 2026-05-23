@@ -63,10 +63,19 @@ export interface RuntimeSettingsPanelProps {
    * category until the operator picks another.
    */
   categoryFilter?: string;
+
+  /**
+   * Stage 25 — drop these category keys from the rail entirely.
+   * Used by Settings to remove the legacy ``integrations`` and
+   * ``dashboard`` runtime sub-tabs after they were either folded
+   * into per-integration tiles or promoted to a top-level section.
+   */
+  hideCategories?: string[];
 }
 
 export function RuntimeSettingsPanel({
   categoryFilter,
+  hideCategories,
 }: RuntimeSettingsPanelProps = {}) {
   const rs = useRuntimeSettings();
   const setOverride = useSetRuntimeOverride();
@@ -81,11 +90,21 @@ export function RuntimeSettingsPanel({
   // a successful save, so the operator gets visual confirmation.
   const [applied, setApplied] = useState<Set<string>>(new Set());
 
+  // Stage 25 — apply the hide-list to the categories pool BEFORE
+  // we pick a default. Otherwise an operator who lands without
+  // having clicked anything would still see the legacy category.
+  const visibleCategories = useMemo(() => {
+    if (!hideCategories || hideCategories.length === 0) return rs.categories;
+    const hidden = new Set(hideCategories);
+    return rs.categories.filter((c) => !hidden.has(c.key));
+  }, [rs.categories, hideCategories]);
+
   // Lock onto the first category once we have one.
   // Stage 7 (audit follow-up): when ``categoryFilter`` is set, the
   // panel is scoped to that one category regardless of operator
   // interaction — the rail is hidden below.
-  const effectiveCat = categoryFilter ?? activeCat ?? rs.categories[0]?.key ?? null;
+  const effectiveCat =
+    categoryFilter ?? activeCat ?? visibleCategories[0]?.key ?? null;
 
   const fieldsInCat = useMemo(() => {
     if (!effectiveCat) return [] as RuntimeField[];
@@ -249,7 +268,7 @@ export function RuntimeSettingsPanel({
               would render a single useless row. */}
           {categoryFilter ? null : (
             <RuntimeCategoryRail
-              categories={rs.categories}
+              categories={visibleCategories}
               activeKey={effectiveCat}
               onSelect={setActiveCat}
               fields={rs.fields}
