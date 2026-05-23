@@ -496,6 +496,29 @@ RUNTIME_EDITABLE: tuple[RuntimeFieldSpec, ...] = (
         field_constraints={},
         impact="immediate",
     ),
+    # Stage 35 (v1.10): global worker pause toggle. Backs the
+    # "Pause worker" / "Resume worker" button in the Optimization
+    # page header. When ON, the worker's run-next loop returns
+    # ``idle`` instead of claiming the oldest queued item, so
+    # everything stays queued until the operator flips it back.
+    # Doesn't cancel in-flight items — a job that's already
+    # mid-encode runs to completion.
+    RuntimeFieldSpec(
+        key="optimization_worker_paused",
+        label="Pause optimization worker",
+        description=(
+            "When ON, the optimization worker stops picking up new "
+            "queued items. In-flight encodes finish; queued items "
+            "wait until the worker is resumed. Useful when you "
+            "want to stop ffmpeg from running for a while without "
+            "deleting queued work."
+        ),
+        category="optimization",
+        field_type=bool,
+        field_default=False,
+        field_constraints={},
+        impact="immediate",
+    ),
     # ── v1.10 (OP-8 / OP-9) — language preferences ────────────
     # Backs the foreign-audio dashboard tile and any operator-
     # authored rule that consults preferred languages. Stored

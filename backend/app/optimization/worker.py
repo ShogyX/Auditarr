@@ -137,7 +137,17 @@ class OptimizationWorker:
         """Pop and run the oldest queued item. Returns a report.
 
         Returns ``status='idle'`` if there's nothing to do.
+
+        Stage 35 — when the operator has flipped the worker-pause
+        runtime flag, short-circuit before claiming anything so
+        the queue stays put. In-flight encodes are NOT cancelled
+        (they're scheduled via ``run_item``, which doesn't check
+        the flag).
         """
+        if self._worker_paused():
+            return WorkerReport(
+                item_id=None, status="idle", detail="worker paused"
+            )
         item = await self._claim_next()
         if item is None:
             return WorkerReport(item_id=None, status="idle")
@@ -546,6 +556,20 @@ class OptimizationWorker:
             "optimization.swap_complete",
             final=str(final_path),
         )
+
+    # ── Stage 35 helpers ───────────────────────────────────────
+    def _worker_paused(self) -> bool:
+        """Read the ``optimization_worker_paused`` runtime flag.
+
+        Same pattern as :meth:`_in_process_runner_enabled` — read
+        via ``get_settings()`` so override values land here
+        transparently. Defaults to False on any error so the
+        worker errs on the side of running.
+        """
+        try:
+            return bool(get_settings().optimization_worker_paused)
+        except Exception:  # noqa: BLE001
+            return False
 
     # ── Stage 07 (v1.7) helpers ────────────────────────────────
     def _in_process_runner_enabled(self) -> bool:

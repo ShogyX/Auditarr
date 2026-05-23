@@ -351,6 +351,14 @@ class Settings(BaseSettings):
     # (banner shows). The dashboard reads this; the startup probe
     # writes nothing to it.
     optimization_hwaccel_warning_acknowledged: bool = False
+    # Stage 35 (v1.10): operator-controlled global pause for the
+    # optimization worker. When True, ``OptimizationWorker.run_one``
+    # returns ``idle`` without claiming an item, so queued work
+    # stays queued and any scheduled run-next job becomes a noop.
+    # Toggleable from the Optimization page header — the "Pause
+    # worker" / "Resume worker" button writes this flag via the
+    # runtime-settings API. Default False (worker runs normally).
+    optimization_worker_paused: bool = False
 
     # ── Stage 9.5.7 (OP-8 / OP-9) — Language preferences ───────
     # Operator-configurable list of ISO language codes (3-letter

@@ -239,7 +239,7 @@ Stage 33 — Notifications redesign (commit 10aa15a)
   screenshots at /tmp/auditarr-shots/stage33-notifications-1600
   and stage33-notifications-popover confirm the new layout.
 
-Stage 34 — Automation lives inside Rules (commit pending push)
+Stage 34 — Automation lives inside Rules (commit 046d995)
 --------------------------------------------------------------
 - /automation route already redirected to /rules?tab=automation
   (Stage 10 audit). Stage 34 removes the sidebar entry too, so
@@ -262,21 +262,46 @@ Stage 34 — Automation lives inside Rules (commit pending push)
     * /automation still redirects to /rules?tab=automation
     * sidebar nav no longer has an Automation top-level entry
 
+Stage 35 — Optimization page redesign (commit pending push)
+-----------------------------------------------------------
+- OptimizationPage retitled "Optimization queue"; sub rewritten
+  to "ffmpeg-driven re-encodes for files flagged by your rules.
+  Originals are kept as .bak unless you say otherwise." per the
+  attached picture.
+- Header gains a Pause worker / Resume worker toggle alongside
+  Run next + New profile. Backed by a new runtime setting
+  ``optimization_worker_paused`` (impact=immediate). The worker
+  short-circuits ``run_one`` to status=idle when the flag is on,
+  so queued items wait; in-flight encodes finish.
+- New ``SuggestedCandidatesCard`` between the pulse strip and
+  Playback-insights. 6-column table (TITLE / TRANSCODED 7D /
+  CURRENT / COULD SAVE / SUGGESTED PROFILE / + Queue) that
+  surfaces the top transcode offenders from the playback log and
+  offers a one-click enqueue against the first enabled HEVC
+  profile (or the first enabled profile if no HEVC).
+- Run-next disabled when worker is paused.
+- OptimizationProfileRow text bumped 13→14px / 500→600 with a
+  taller row padding so the recipe summary chips read at the
+  same baseline as the rest of Stage 24.
+- Backend: settings.py + runtime_settings_schema.py both grew
+  ``optimization_worker_paused``; worker.py's run_one checks
+  ``_worker_paused()`` before claiming. Live install patched +
+  auditarr-api + auditarr-worker restarted.
+- Typecheck/lint clean, 560 unit tests pass, 71 backend
+  optimization tests pass.
+- Playwright e2e/stage35-optimization.spec.ts confirms the new
+  title, the Pause-worker button, and Suggested candidates card
+  render. Screenshot at /tmp/auditarr-shots/stage35-optimization.png.
+
 ==============================================================================
 ACTIVE STAGE
 ==============================================================================
 
-Stage 35 — Optimization redesign
+Stage 36 — Rules improvements (suggestions cards + priority explainer)
 
 ==============================================================================
 PENDING STAGES (do in this order)
 ==============================================================================
-
-Stage 35 — Optimization redesign
-  * match the 2 attached pictures (suggested candidates + jobs +
-    profiles)
-  * playback insights inside Optimization pick up Stage 30's
-    improvements
 
 Stage 36 — Rules improvements
   * bigger / brighter text

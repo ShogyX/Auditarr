@@ -122,11 +122,16 @@ describe("Stage 20 — PlaybackStatsCard on OptimizationPage", () => {
 
     // Playback card must precede the queue card in DOM order so
     // operators planning the next optimization see usage context
-    // before the queue itself.
+    // before the queue itself. Stage 35 added an "Optimization
+    // queue" page title that also matches /Queue/, so we anchor
+    // on the inner Card head text by selecting the heading-style
+    // element (which the queue card's CardHead always renders).
     const playbackHead = screen.getByText(/Playback insights/i);
-    const queueHead = screen.getByText("Queue");
+    const queueHeads = screen.getAllByText("Queue");
+    const queueHead = queueHeads[queueHeads.length - 1];
+    expect(queueHead).toBeDefined();
     expect(
-      playbackHead.compareDocumentPosition(queueHead) &
+      playbackHead.compareDocumentPosition(queueHead!) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
   });
