@@ -23,7 +23,6 @@
  */
 
 import { useMemo, useState, type FormEvent } from "react";
-import { useNavigate } from "react-router-dom";
 
 import { PageHeader } from "@/components/shell/PageHeader";
 import { Button } from "@/components/ui/Button";
@@ -42,10 +41,10 @@ import {
 import { fmtAgo, fmtNum } from "@/lib/format";
 
 import { LibraryEditDialog } from "@/features/settings/LibraryEditDialog";
+import { RuntimeSettingsPanel } from "@/features/settings/RuntimeSettingsPanel";
 
 export function LibrariesPage() {
   useHelpKey("libraries.overview");
-  const navigate = useNavigate();
 
   const libraries = useLibraries();
   const dashLibs = useDashboardLibraries();
@@ -143,7 +142,7 @@ export function LibrariesPage() {
                           </td>
                           <td className="tnum">{fmtNum(count)}</td>
                           <td className="tnum text-muted-2">—</td>
-                          <td className="text-[11.5px] text-muted">
+                          <td className="text-[13px] text-muted">
                             <div className="flex items-center justify-between gap-2">
                               <span>
                                 {lib.last_scan_at ? (
@@ -215,10 +214,10 @@ export function LibrariesPage() {
                   return (
                     <div key={lib.id} className="flex flex-col gap-1">
                       <div className="flex items-baseline justify-between gap-2">
-                        <span className="text-[12.5px] font-medium truncate">
+                        <span className="text-[14px] font-medium truncate">
                           {lib.name}
                         </span>
-                        <span className="text-[11.5px] text-muted font-mono tabular-nums whitespace-nowrap">
+                        <span className="text-[12.5px] text-muted font-mono tabular-nums whitespace-nowrap">
                           {fmtNum(count)} · {pct.toFixed(0)}%
                         </span>
                       </div>
@@ -271,18 +270,20 @@ export function LibrariesPage() {
           if (!open) setEditing(null);
         }}
       />
-      {/* Quick jump back to Settings for the related panels operators
-          may want next (path mappings, runtime config). */}
-      <div className="px-6 pb-6 -mt-3 text-[11.5px] text-muted">
-        Looking for path mappings or scan scheduling?{" "}
-        <button
-          type="button"
-          className="underline hover:text-text"
-          onClick={() => navigate("/settings?section=runtime")}
-        >
-          Open Settings → Runtime
-        </button>
-        .
+      {/* Stage 31 — scanner runtime settings (ffprobe timeout,
+          worker concurrency, max file size) live HERE now, not
+          inside Settings → Runtime. Library operators get every
+          knob they need on the same page. */}
+      <div className="px-6 pb-6">
+        <Card>
+          <CardHead
+            title="Scanner settings"
+            subtitle="Per-host knobs for the library scanner — applied across every library."
+          />
+          <CardBody style={{ padding: 0 }}>
+            <RuntimeSettingsPanel categoryFilter="scanner" />
+          </CardBody>
+        </Card>
       </div>
     </>
   );

@@ -237,7 +237,11 @@ export function SettingsPage() {
             ) : null}
             {section === "runtime" ? (
               <RuntimeSettingsPanel
-                hideCategories={["integrations", "dashboard"]}
+                // Stage 31 — ``scanner`` is library-relevant and now
+                // lives on /libraries. Stage 25 already filtered out
+                // ``integrations`` (per-tile) and ``dashboard``
+                // (Workspace section).
+                hideCategories={["integrations", "dashboard", "scanner"]}
               />
             ) : null}
             {section === "system-info" ? <SystemConfigCards /> : null}

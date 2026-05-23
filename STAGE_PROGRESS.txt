@@ -127,7 +127,7 @@ Stage 29 — Plugins page  (commit pending push)
 - Playwright verified at /plugins — only Hello shown; Installed
   counter reads 1.
 
-Stage 30 — Playback improvements  (commit pending push)
+Stage 30 — Playback improvements  (commit ba87455)
 -------------------------------------------------------
 - Backend: TopTranscodedRow + TopTranscodedFile schema now carry
   container, audio_codec, width, height, has_subtitles. The
@@ -146,14 +146,42 @@ Stage 30 — Playback improvements  (commit pending push)
 - ESLint config grew a ``CustomEvent`` global.
 - Backend playback tests: 90 passed. Playwright verified.
 
+Stage 31 — Libraries page absorbs library settings  (commit pending push)
+-------------------------------------------------------------------------
+- Per-library settings (every existing Settings → Libraries
+  affordance) were already accessible on /libraries via the table
+  row → LibraryEditDialog (name / root / kind / enabled / auto-scan
+  / scan-interval) + the page-header Add library dialog + the
+  inline Scan button. Spec confirmed satisfied.
+- Stage 31 adds the "Scanner settings" card at the bottom of
+  /libraries mounting <RuntimeSettingsPanel categoryFilter="scanner" />
+  (ffprobe timeout, worker concurrency, max file size).
+- Settings → Runtime now hides the ``scanner`` category alongside
+  the ``integrations`` and ``dashboard`` categories (extended
+  hideCategories array). Operators get scanner settings on the
+  same page as the libraries they affect.
+- LibrariesPage table text bumped: library name 12.5→14px, last-
+  scan column 11.5→13px, storage chart percent 11.5→12.5px.
+- Removed the trailing "Open Settings → Runtime" helper link
+  (Stage 25 retired the destination it pointed at; the on-page
+  Scanner settings card replaces it).
+- Playwright verified at /libraries — Scanner settings card
+  renders below the table+chart with the runtime fields inline.
+
 ==============================================================================
 ACTIVE STAGE
 ==============================================================================
 
-Stage 31 — Libraries page absorbs library settings
-  * move every per-library setting into /libraries (no Settings →
-    Libraries sub-tab — Stage 25 already removed that rail item)
-  * bigger info text
+Stage 32 — Integrations 5-up grid + SVG icons + VT inline + queue sidebar
+  * grid 5 per row at wide viewport (with breakpoints)
+  * drop the chevron — settings auto-displayed under each tile
+  * wider tiles, bigger text
+  * VT quota+queue auto-displayed inside the VT tile
+  * clicking Quota/Queue opens a Drawer listing files awaiting
+    lookup vs already looked up
+  * replace 2-letter avatars with real provider SVG icons
+    (plex, jellyfin, sonarr, radarr, bazarr, tdarr, virustotal,
+     prowlarr, qbittorrent, emby, ai-provider)
 
 ==============================================================================
 PENDING STAGES (do in this order)
