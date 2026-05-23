@@ -1,35 +1,21 @@
-import type { FormEvent } from "react";
 import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
 import { PageHeader } from "@/components/shell/PageHeader";
 import { ErrorBoundary } from "@/components/shell/ErrorBoundary";
-import { Button } from "@/components/ui/Button";
-import { Card, CardBody, CardBodyFlush, CardHead } from "@/components/ui/Card";
+import { Card, CardBody, CardHead } from "@/components/ui/Card";
 import { Icon, type IconName } from "@/components/ui/Icon";
-import { Pill } from "@/components/ui/Pill";
-import { EmptyState, LoadingState } from "@/components/ui/States";
+import { LoadingState } from "@/components/ui/States";
 import { useHelpKey } from "@/hooks/useHelpKey";
-import {
-  useCreateLibrary,
-  useDeleteLibrary,
-  useLibraries,
-  useTriggerScan,
-  useUpdateLibrary,
-  type Library,
-} from "@/hooks/useMedia";
 import { useSystemConfig, type SystemConfig } from "@/hooks/useSystem";
 import { cn } from "@/lib/cn";
-import { fmtNum } from "@/lib/format";
 
 import { HousekeepingActionsCard } from "./HousekeepingActionsCard";
-import { LibraryEditDialog } from "./LibraryEditDialog";
-import { PathMappingsPanel } from "./PathMappingsPanel";
 import { RuntimeSettingsPanel } from "./RuntimeSettingsPanel";
-import { SecretsPanel } from "./SecretsPanel";
 import { SystemMaintenanceCard } from "./SystemMaintenanceCard";
 import { ProactivePanel } from "./ProactivePanel";
 import { TagsPanel } from "./TagsPanel";
+import { UpdaterPanel } from "@/features/help/UpdaterPanel";
 
 /**
  * v1.9 UI/UX Sprint 1 (3a) — flat settings IA.
@@ -50,18 +36,22 @@ import { TagsPanel } from "./TagsPanel";
  * the same divider style as the sidebar nav groups, so the rail feels
  * familiar.
  */
+// Stage 25 — sections trimmed:
+//   * libraries → moved to /libraries (own top-level route)
+//   * path-mappings → lives inside Integrations tiles only
+//   * secrets, virustotal → removed (per-tile now / legacy)
+//   * dashboard → promoted out of Runtime as its own Workspace section
+//   * updates → added (the standalone Changelog page is being retired)
 type SettingsSectionKey =
-  | "libraries"
-  | "path-mappings"
+  | "dashboard"
+  | "proactive"
+  | "tags"
   | "runtime"
-  | "secrets"
   | "system-info"
   | "housekeeping"
-  | "tags"
+  | "updates"
   | "account-security"
-  | "audit-log"
-  | "virustotal"
-  | "proactive";
+  | "audit-log";
 
 interface SettingsSection {
   key: SettingsSectionKey;
@@ -81,16 +71,13 @@ const SETTINGS_GROUP_LABELS: Record<SettingsSection["group"], string> = {
 };
 
 const SETTINGS_SECTIONS: readonly SettingsSection[] = [
-  { key: "libraries", label: "Libraries", group: "workspace", icon: "folder" },
-  { key: "path-mappings", label: "Path mappings", group: "workspace", icon: "files" },
-  // v1.10 — operator-supplied context for the proactive engine
-  // (uplink, transcoder hw, AI prompt, auto-approval policy).
+  { key: "dashboard", label: "Dashboard", group: "workspace", icon: "dashboard" },
   { key: "proactive", label: "Proactive engine", group: "workspace", icon: "rules" },
+  { key: "tags", label: "Tags", group: "workspace", icon: "rules" },
   { key: "runtime", label: "Runtime", group: "server", icon: "settings" },
-  { key: "secrets", label: "Secrets", group: "server", icon: "lock" },
   { key: "system-info", label: "System info", group: "server", icon: "server" },
   { key: "housekeeping", label: "Housekeeping", group: "server", icon: "trash" },
-  { key: "tags", label: "Tags", group: "server", icon: "rules" },
+  { key: "updates", label: "Updates", group: "server", icon: "download" },
   { key: "account-security", label: "Account & sessions", group: "security", icon: "user" },
   {
     key: "audit-log",
@@ -99,10 +86,9 @@ const SETTINGS_SECTIONS: readonly SettingsSection[] = [
     icon: "clock",
     href: "/settings/audit",
   },
-  { key: "virustotal", label: "VirusTotal", group: "security", icon: "alert" },
 ];
 
-const DEFAULT_SECTION: SettingsSectionKey = "libraries";
+const DEFAULT_SECTION: SettingsSectionKey = "dashboard";
 
 export function SettingsPage() {
   useHelpKey("settings.admin");
@@ -246,27 +232,31 @@ export function SettingsPage() {
             aria-label={activeSection?.label ?? "Settings section"}
             className="settings-content"
           >
-            {section === "libraries" ? (
-              <ErrorBoundary>
-                <LibrariesCard />
-              </ErrorBoundary>
+            {section === "dashboard" ? (
+              <RuntimeSettingsPanel categoryFilter="dashboard" />
             ) : null}
-            {section === "path-mappings" ? <PathMappingsPanel /> : null}
-            {section === "runtime" ? <RuntimeSettingsPanel /> : null}
-            {section === "secrets" ? <SecretsPanel /> : null}
+            {section === "runtime" ? (
+              <RuntimeSettingsPanel
+                hideCategories={["integrations", "dashboard"]}
+              />
+            ) : null}
             {section === "system-info" ? <SystemConfigCards /> : null}
             {section === "housekeeping" ? (
-              <div className="flex flex-col gap-6">
+              <div className="settings-housekeeping flex flex-col gap-4">
                 <HousekeepingActionsCard />
                 <SystemMaintenanceCard />
                 <RuntimeSettingsPanel categoryFilter="housekeeping" />
               </div>
             ) : null}
             {section === "tags" ? <TagsPanel /> : null}
+            {section === "updates" ? (
+              <ErrorBoundary>
+                <UpdaterPanel />
+              </ErrorBoundary>
+            ) : null}
             {section === "account-security" ? (
               <AccountSecurityCard />
             ) : null}
-            {section === "virustotal" ? <VirusTotalCard /> : null}
             {section === "proactive" ? <ProactivePanel /> : null}
           </div>
         </div>
@@ -274,213 +264,6 @@ export function SettingsPage() {
     </>
   );
 }
-
-// v1.9 UI/UX Sprint 1 (3b): Field / ChoiceRow / Choice helpers
-// only powered the Appearance card. The card moved to AvatarMenu;
-// these local primitives go with it.
-
-// ── Libraries ────────────────────────────────────────────────
-function LibrariesCard() {
-  const libraries = useLibraries();
-  const create = useCreateLibrary();
-  const remove = useDeleteLibrary();
-  const update = useUpdateLibrary();
-  const scan = useTriggerScan();
-
-  const [name, setName] = useState("");
-  const [rootPath, setRootPath] = useState("");
-  const [kind, setKind] = useState<"movies" | "tv" | "music" | "mixed">("movies");
-  const [error, setError] = useState<string | null>(null);
-  // Tracks which library row is currently being deleted, so the
-  // delete button on every row disables while a delete is in flight.
-  // Previously a rapid click on two delete buttons fired both DELETEs
-  // in parallel via ``remove.mutate()``. The backend handled each one
-  // fine on its own, but the API process serves scans synchronously
-  // by default and any in-flight scan held the session — the second
-  // DELETE could time out or interleave with the scan's transaction
-  // in unexpected ways. Serializing on the client side makes the UX
-  // predictable: each delete completes (including its broad query
-  // invalidation) before the next can start.
-  const [deletingId, setDeletingId] = useState<string | null>(null);
-  // Stage 5 (audit follow-up): the row that's currently being
-  // edited via LibraryEditDialog. ``null`` means "no dialog open".
-  const [editing, setEditing] = useState<Library | null>(null);
-
-  async function handleDelete(libId: string, libName: string) {
-    if (deletingId !== null) return;
-    if (!confirm(`Delete library "${libName}"?`)) return;
-    setDeletingId(libId);
-    setError(null);
-    try {
-      await remove.mutateAsync(libId);
-    } catch (err) {
-      setError(
-        `Could not delete "${libName}": ${(err as Error).message}`,
-      );
-    } finally {
-      setDeletingId(null);
-    }
-  }
-
-  async function onAdd(e: FormEvent) {
-    e.preventDefault();
-    setError(null);
-    try {
-      await create.mutateAsync({ name, root_path: rootPath, kind });
-      setName("");
-      setRootPath("");
-    } catch (err) {
-      setError((err as Error).message);
-    }
-  }
-
-  return (
-    <Card>
-      <CardHead title="Libraries" subtitle="Roots that Auditarr scans" />
-      <CardBodyFlush>
-        {libraries.isLoading ? (
-          <div className="px-4 py-6">
-            <LoadingState label="Loading libraries…" />
-          </div>
-        ) : libraries.data && libraries.data.length > 0 ? (
-          <div>
-            {libraries.data.map((lib) => (
-              <div
-                key={lib.id}
-                className="px-4 py-3 border-b border-border last:border-b-0 flex items-center gap-3"
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <span className="text-[13px] font-medium truncate">{lib.name}</span>
-                    <Pill>{lib.kind}</Pill>
-                    {!lib.enabled ? <Pill>disabled</Pill> : null}
-                  </div>
-                  <div className="text-[11.5px] text-muted font-mono truncate">{lib.root_path}</div>
-                  {lib.last_scan_at ? (
-                    <div className="text-[11px] text-muted-2 mt-0.5">
-                      Last scan {fmtNum(lib.last_scan_file_count ?? 0)} files ·{" "}
-                      {lib.last_scan_status}
-                    </div>
-                  ) : null}
-                </div>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => update.mutate({ id: lib.id, patch: { enabled: !lib.enabled } })}
-                  title={lib.enabled ? "Disable" : "Enable"}
-                >
-                  <Icon name={lib.enabled ? "check" : "x"} size={12} />
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={scan.isPending || !lib.enabled}
-                  onClick={() => scan.mutate({ libraryId: lib.id })}
-                  title="Run scan"
-                >
-                  <Icon name="play" size={12} />
-                </Button>
-                {/* Stage 5 (audit follow-up): Edit button opens
-                    LibraryEditDialog. Pre-Stage-5 the only way to
-                    change name/root_path/kind/interval was via the
-                    API directly. */}
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => setEditing(lib)}
-                  title="Edit library"
-                  aria-label={`Edit library ${lib.name}`}
-                >
-                  <Icon name="edit" size={12} />
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={deletingId !== null}
-                  onClick={() => handleDelete(lib.id, lib.name)}
-                  title={
-                    deletingId !== null && deletingId !== lib.id
-                      ? "Wait for current delete to finish"
-                      : "Delete"
-                  }
-                >
-                  <Icon name="trash" size={12} />
-                </Button>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div className="px-4 py-6">
-            <EmptyState
-              icon="folder"
-              title="No libraries yet"
-              description="Add a library below. Auditarr will index it on the next scan."
-            />
-          </div>
-        )}
-
-        <form
-          onSubmit={onAdd}
-          className="px-4 py-3 border-t border-border flex flex-wrap items-end gap-3 bg-surface-sunk"
-        >
-          <label className="flex flex-col gap-1.5 flex-1 min-w-[160px]">
-            <span className="text-[10.5px] uppercase tracking-[0.06em] text-muted-2 font-semibold">
-              Name
-            </span>
-            <input
-              required
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              className="h-8 px-2 text-[13px] bg-surface border border-border rounded-md focus:outline-none focus:border-border-strong focus:ring-2 focus:ring-accent"
-              placeholder="Movies"
-            />
-          </label>
-          <label className="flex flex-col gap-1.5 flex-[2] min-w-[260px]">
-            <span className="text-[10.5px] uppercase tracking-[0.06em] text-muted-2 font-semibold">
-              Root path
-            </span>
-            <input
-              required
-              value={rootPath}
-              onChange={(e) => setRootPath(e.target.value)}
-              className="h-8 px-2 text-[13px] bg-surface border border-border rounded-md focus:outline-none focus:border-border-strong focus:ring-2 focus:ring-accent font-mono"
-              placeholder="/data/media/movies"
-            />
-          </label>
-          <label className="flex flex-col gap-1.5">
-            <span className="text-[10.5px] uppercase tracking-[0.06em] text-muted-2 font-semibold">
-              Kind
-            </span>
-            <select
-              value={kind}
-              onChange={(e) => setKind(e.target.value as "movies" | "tv" | "music" | "mixed")}
-              className="h-8 px-2 text-[13px] bg-surface border border-border rounded-md focus:outline-none focus:border-border-strong focus:ring-2 focus:ring-accent"
-            >
-              <option value="movies">Movies</option>
-              <option value="tv">TV</option>
-              <option value="music">Music</option>
-              <option value="mixed">Mixed</option>
-            </select>
-          </label>
-          <Button type="submit" variant="primary" size="md" disabled={create.isPending}>
-            <Icon name="plus" size={12} />
-            <span className="ml-1">Add library</span>
-          </Button>
-          {error ? <div className="basis-full text-[12px] text-sev-error">{error}</div> : null}
-        </form>
-      </CardBodyFlush>
-      {/* Stage 5 (audit follow-up): mounted unconditionally;
-          renders nothing when ``editing`` is null. */}
-      <LibraryEditDialog
-        library={editing}
-        onOpenChange={(open) => {
-          if (!open) setEditing(null);
-        }}
-      />
-    </Card>
-  );
-}
-
 // ── Stage 20: read-only system config sections ──────────────
 // Renders the structured response from GET /system/config as a
 // stack of cards. Admin-only — non-admin users get 403, which we
@@ -797,52 +580,6 @@ function HousekeepingCard({ config }: { config: SystemConfig["housekeeping"] }) 
     </Card>
   );
 }
-
-// ── VirusTotal integration discovery card ───────────────────
-// Doesn't ship a fully-wired VirusTotal scanner — that's a backend
-// integration with quota management, scan caching, and rescan
-// scheduling that deserves its own multi-stage build. What we ship
-// here is the discovery surface: the operator sees that VirusTotal
-// is available, knows where to configure it once we ship the
-// plugin, and gets pointed at the docs in the meantime.
-//
-// When the VirusTotal plugin lands, this card will be replaced
-// with a real plugin_settings-backed editor.
-function VirusTotalCard() {
-  return (
-    <Card>
-      <CardHead
-        title="VirusTotal"
-        subtitle="Hash-based threat lookups for downloaded media"
-        actions={<Pill>preview</Pill>}
-      />
-      <CardBody>
-        <div className="text-[12.5px] text-text-2 leading-relaxed">
-          VirusTotal integration is in preview. When enabled, the scanner submits SHA256 hashes of
-          new media files to VirusTotal's public API and surfaces non-clean verdicts as
-          severity-error issues on the Files page.
-        </div>
-        <div className="text-[11.5px] text-muted-2 mt-3 leading-relaxed">
-          Configuration will live under the <strong>Plugins</strong> card above once the{" "}
-          <code className="font-mono">virustotal</code> plugin ships. Until then, hash submission is
-          disabled and no data leaves your network.
-        </div>
-        <div className="mt-3 flex flex-wrap gap-2 text-[11.5px]">
-          <Pill className="text-muted-2 border-border">
-            <Icon name="alert" size={11} className="mr-1" /> Disabled
-          </Pill>
-          <Pill className="text-muted-2 border-border">
-            <Icon name="settings" size={11} className="mr-1" /> API key not configured
-          </Pill>
-          <Pill className="text-muted-2 border-border">
-            <Icon name="clock" size={11} className="mr-1" /> 0 hashes submitted
-          </Pill>
-        </div>
-      </CardBody>
-    </Card>
-  );
-}
-
 // ── Stage 7: account security entry-point ──────────────────────
 //
 // A thin discoverability card. Pre-Stage-7 the only path to the

@@ -129,30 +129,31 @@ describe("v1.9 UI/UX Sprint 1 (3a) — Settings flat rail", () => {
   });
 
   it("rail surfaces canonical workspace + server sections", () => {
+    // Stage 25 — Libraries moved to /libraries, Path mappings lives
+    // inside Integrations tiles, Secrets removed. The new canonical
+    // set surfaces Dashboard / Runtime / Housekeeping / Updates.
     render(wrap(<SettingsPage />));
     const rail = screen.getByRole("tablist", { name: /settings sections/i });
     expect(
-      within(rail).getByRole("tab", { name: /^libraries$/i }),
-    ).toBeInTheDocument();
-    expect(
-      within(rail).getByRole("tab", { name: /^path mappings$/i }),
+      within(rail).getByRole("tab", { name: /^dashboard$/i }),
     ).toBeInTheDocument();
     expect(
       within(rail).getByRole("tab", { name: /^runtime$/i }),
     ).toBeInTheDocument();
     expect(
-      within(rail).getByRole("tab", { name: /^secrets$/i }),
+      within(rail).getByRole("tab", { name: /^housekeeping$/i }),
     ).toBeInTheDocument();
     expect(
-      within(rail).getByRole("tab", { name: /^housekeeping$/i }),
+      within(rail).getByRole("tab", { name: /^updates$/i }),
     ).toBeInTheDocument();
   });
 
-  it("defaults to the Libraries section (aria-selected=true)", () => {
+  it("defaults to the Dashboard section (aria-selected=true)", () => {
+    // Stage 25 — default section is now Dashboard.
     render(wrap(<SettingsPage />));
     const rail = screen.getByRole("tablist", { name: /settings sections/i });
-    const libsTab = within(rail).getByRole("tab", { name: /^libraries$/i });
-    expect(libsTab.getAttribute("aria-selected")).toBe("true");
+    const dashTab = within(rail).getByRole("tab", { name: /^dashboard$/i });
+    expect(dashTab.getAttribute("aria-selected")).toBe("true");
   });
 
   it("clicking a rail item flips aria-selected", () => {
@@ -168,7 +169,7 @@ describe("v1.9 UI/UX Sprint 1 (3a) — Settings flat rail", () => {
     ).toBe("true");
     expect(
       within(rail)
-        .getByRole("tab", { name: /^libraries$/i })
+        .getByRole("tab", { name: /^dashboard$/i })
         .getAttribute("aria-selected"),
     ).toBe("false");
   });
@@ -205,7 +206,7 @@ describe("v1.9 UI/UX Sprint 1 (3a) — Settings flat rail", () => {
       within(rail).getByRole("tab", { name: /^runtime$/i }),
     ).toBeInTheDocument();
     expect(
-      within(rail).queryByRole("tab", { name: /^libraries$/i }),
+      within(rail).queryByRole("tab", { name: /^dashboard$/i }),
     ).toBeNull();
   });
 });
