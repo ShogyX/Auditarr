@@ -92,14 +92,28 @@ Stage 27 — Changelog removal + Updates relocation  (commit pending push)
 - UpdaterPanel itself unchanged; still mounted by Settings → Updates
   (Stage 25). No functionality lost from the old route.
 
+Stage 28 — Logs uniform width  (commit pending push)
+----------------------------------------------------
+- LogsPage table now uses table-layout: fixed + colgroup with
+  pinned widths (Time 90, Level 84, Service 140, Event 32%,
+  Context = remaining). The Event and Context cells use
+  overflow-wrap: anywhere so long values wrap inside their cell
+  instead of stretching the column.
+- font size bumped 12.5 → 13 to align with the Stage 24 baseline.
+- minWidth: 880 on the table + overflow-x: auto so very narrow
+  viewports still get the same column rhythm via horizontal scroll.
+- Playwright verified at /system/logs — every row sits on the same
+  grid; long request_id / path values now wrap rather than pushing
+  other columns.
+
 ==============================================================================
 ACTIVE STAGE
 ==============================================================================
 
-Stage 28 — Logs uniform width
-  * every log row renders with the SAME column widths regardless
-    of message length
-  * playwright verify at /system/logs
+Stage 29 — Plugins page
+  * no integrations show up under Plugins
+  * Hello example plugin must be uninstall-able
+  * Installed counter = 1 when Hello present, 0 after removal
 
 ==============================================================================
 PENDING STAGES (do in this order)

@@ -241,19 +241,32 @@ export function LogsPage() {
         </div>
       ) : null}
 
-      {/* Table. */}
-      <div className="rounded border border-border overflow-hidden">
+      {/* Table.
+          Stage 28 — table-layout: fixed + colgroup pinned widths so
+          every row sits on the same grid; a long event string can
+          no longer push the time / level columns around. The Event
+          and Context cells word-break inside their own widths so
+          the row height grows instead of the column. */}
+      <div className="rounded border border-border overflow-x-auto">
         <table
-          className="w-full text-[12.5px] font-mono"
+          className="w-full text-[13px] font-mono"
+          style={{ tableLayout: "fixed", minWidth: 880 }}
           data-testid="logs-table"
         >
-          <thead className="bg-surface-2 text-[11.5px]">
+          <colgroup>
+            <col style={{ width: 90 }} />
+            <col style={{ width: 84 }} />
+            <col style={{ width: 140 }} />
+            <col style={{ width: "32%" }} />
+            <col />
+          </colgroup>
+          <thead className="bg-surface-2 text-[12px]">
             <tr>
-              <th className="px-2 py-1 text-left">Time</th>
-              <th className="px-2 py-1 text-left">Level</th>
-              <th className="px-2 py-1 text-left">Service</th>
-              <th className="px-2 py-1 text-left">Event</th>
-              <th className="px-2 py-1 text-left">Context</th>
+              <th className="px-2 py-1.5 text-left">Time</th>
+              <th className="px-2 py-1.5 text-left">Level</th>
+              <th className="px-2 py-1.5 text-left">Service</th>
+              <th className="px-2 py-1.5 text-left">Event</th>
+              <th className="px-2 py-1.5 text-left">Context</th>
             </tr>
           </thead>
           <tbody>
@@ -315,17 +328,35 @@ export function LogsPage() {
                   className="border-t border-border align-top"
                   data-testid="logs-row"
                 >
-                  <td className="px-2 py-1 whitespace-nowrap text-muted-2">
+                  <td className="px-2 py-1.5 whitespace-nowrap text-muted-2">
                     {fmtTime(r.timestamp)}
                   </td>
-                  <td className="px-2 py-1">
+                  <td className="px-2 py-1.5">
                     <LevelPill level={r.level} />
                   </td>
-                  <td className="px-2 py-1 text-muted-2">
+                  <td
+                    className="px-2 py-1.5 text-muted-2 truncate"
+                    title={r.category ?? undefined}
+                  >
                     {r.category ?? "—"}
                   </td>
-                  <td className="px-2 py-1">{r.event}</td>
-                  <td className="px-2 py-1 text-muted-2 break-all">
+                  <td
+                    className="px-2 py-1.5"
+                    style={{
+                      overflowWrap: "anywhere",
+                      wordBreak: "break-word",
+                    }}
+                    title={r.event}
+                  >
+                    {r.event}
+                  </td>
+                  <td
+                    className="px-2 py-1.5 text-muted-2"
+                    style={{
+                      overflowWrap: "anywhere",
+                      wordBreak: "break-word",
+                    }}
+                  >
                     {fmtContext(r.context)}
                   </td>
                 </tr>
