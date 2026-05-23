@@ -168,7 +168,7 @@ Stage 31 — Libraries page absorbs library settings  (commit pending push)
 - Playwright verified at /libraries — Scanner settings card
   renders below the table+chart with the runtime fields inline.
 
-Stage 32 — Integrations 5-up + SVG icons + VT inline + queue sidebar (commit pending push)
+Stage 32 — Integrations 5-up + SVG icons + VT inline + queue sidebar (commit 5899b40)
 ---------------------------------------------------------------------------
 - New module ``integrationIcons.tsx`` ships 24×24 brand SVG icons
   for plex, jellyfin, emby, sonarr, radarr, bazarr, tdarr,
@@ -205,19 +205,49 @@ Stage 32 — Integrations 5-up + SVG icons + VT inline + queue sidebar (commit p
   /tmp/auditarr-shots/stage32-integrations-1280.png. SVG icons,
   bigger tiles, auto-displayed drill-ins all confirmed.
 
+Stage 33 — Notifications redesign (commit pending push)
+-----------------------------------------------------------
+- New file ``notificationIcons.tsx`` mirrors integrationIcons:
+  brand SVGs for email, webhook, discord, slack, apprise + a
+  generic fallback. ``iconForNotificationKind`` + ``tileForKind``
+  drive each tile's swatch.
+- ``NotificationKindPopover`` replaces the old Stage-6
+  ``NotificationKindsCard``. Now lives in the page header (same
+  ergonomics as ConnectorDirectoryPopover on Integrations).
+- ``NotificationChannelTile`` replaces the flat-list row design.
+  48×48 brand swatch with SVG glyph, channel name 16/600,
+  threshold + last-delivery subtitle, action bar with Send test /
+  Toggle / Delete.
+- ``ConfiguredChannelsCard`` switches the list to the shared
+  ``.integrations-grid`` class so the 5→4→3→2→1 breakpoints
+  match Integrations.
+- 4-tile pulse strip on the page header: Configured / Enabled /
+  Last OK / Recent deliveries. The fourth tile is a clickable
+  button — opens ``NotificationDeliveriesDrawer`` showing the
+  full delivery log in a side panel (replaces the old Stage-6
+  ``NotificationDeliveriesCard`` at the bottom of the page).
+- Deliveries query is now gated on ``open`` so the page no
+  longer pre-fetches a 50-row log every visit.
+- Deleted dead code: NotificationChannelsCard.tsx,
+  NotificationKindsCard.tsx, NotificationDeliveriesCard.tsx,
+  NotificationChannelRow.tsx, NotificationDeliveryRow.tsx.
+- BugHunt1 tests updated: the dialog-a11y test drives the new
+  popover; the deliveries-error test now opens the Drawer
+  before asserting (since the fetch is gated).
+- Typecheck/lint clean, 560 unit tests pass.
+- Playwright e2e/stage33-notifications.spec.ts passes —
+  screenshots at /tmp/auditarr-shots/stage33-notifications-1600
+  and stage33-notifications-popover confirm the new layout.
+
 ==============================================================================
 ACTIVE STAGE
 ==============================================================================
 
-Stage 33 — Notifications redesign (mirror Stage 32 design)
+Stage 34 — Automation verify (already lives inside Rules)
 
 ==============================================================================
 PENDING STAGES (do in this order)
 ==============================================================================
-
-Stage 33 — Notifications redesign (mirror Stage 32 design)
-  * tile grid like Integrations
-  * Recent deliveries in one of 4 top stat tiles, clickable
 
 Stage 34 — Automation verify (already lives inside Rules)
   * confirm /automation route is gone, content lives at
