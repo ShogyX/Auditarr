@@ -66,6 +66,7 @@ import {
   type FilterActions,
   type FilterState,
 } from "./FilesColumnHeaderFilter";
+import { categoryColor } from "./filesShared";
 
 export interface FilesTableProps {
   list: ReturnType<typeof useMediaList>;
@@ -226,6 +227,29 @@ export function FilesTable({
                     label={c.label}
                     state={filterState}
                     actions={filterActions}
+                    sortable={!!sortKey}
+                    sortDir={isSorted ? sort.dir : null}
+                    onSort={
+                      sortKey
+                        ? (dir) => {
+                            if (sort.key === sortKey && sort.dir === dir) {
+                              return;
+                            }
+                            // Reuse the page's onSort: it toggles
+                            // direction when the same key fires, and
+                            // assumes ``asc`` on a new key. To force
+                            // a specific direction we call onSort once
+                            // (which lands on asc/desc depending on
+                            // current state) and again if needed.
+                            if (sort.key !== sortKey) {
+                              onSort(sortKey);
+                              if (dir === "desc") onSort(sortKey);
+                            } else if (sort.dir !== dir) {
+                              onSort(sortKey);
+                            }
+                          }
+                        : undefined
+                    }
                   />
                   <ResizableHeaderCell
                     columnKey={key}
@@ -328,8 +352,21 @@ function renderCell(key: FilesColumnKey, item: MediaFileSummary) {
           </div>
         </div>
       );
-    case "category":
-      return <Tag>{item.category}</Tag>;
+    case "category": {
+      const tint = categoryColor(item.category);
+      return (
+        <span
+          className="inline-flex items-center px-2 h-5 rounded-full text-[11.5px] font-medium"
+          style={{
+            color: tint.fg,
+            background: tint.bg,
+            border: `1px solid ${tint.fg}`,
+          }}
+        >
+          {item.category}
+        </span>
+      );
+    }
     case "severity":
       return <Pill sev={item.severity}>{item.severity}</Pill>;
     case "size":

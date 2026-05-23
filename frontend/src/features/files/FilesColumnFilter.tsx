@@ -168,21 +168,31 @@ export function FilesColumnFilter(props: FilesColumnFilterProps) {
 
   // Click-outside + Escape close. The popover is portaled out so
   // both the trigger and the popover have to be checked.
+  // Stage 37 — switch to a ``pointerdown`` listener with a slight
+  // RAF delay so React has time to commit the popover refs before
+  // we evaluate ``contains``. The previous ``mousedown`` listener
+  // raced the React commit on the very first interaction and
+  // could observe ``popoverRef.current === null`` mid-render.
   useEffect(() => {
     if (!open) return;
-    const onDoc = (e: MouseEvent) => {
+    const onDoc = (e: PointerEvent) => {
       const target = e.target as Node;
-      if (rootRef.current?.contains(target)) return;
-      if (popoverRef.current?.contains(target)) return;
-      setOpen(false);
+      // Defer one task so any pending React commit (caused by
+      // the same gesture, e.g. a cycleSeverity state update)
+      // finishes before we evaluate refs. Then re-check.
+      requestAnimationFrame(() => {
+        if (rootRef.current?.contains(target)) return;
+        if (popoverRef.current?.contains(target)) return;
+        setOpen(false);
+      });
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setOpen(false);
     };
-    document.addEventListener("mousedown", onDoc);
+    document.addEventListener("pointerdown", onDoc);
     document.addEventListener("keydown", onKey);
     return () => {
-      document.removeEventListener("mousedown", onDoc);
+      document.removeEventListener("pointerdown", onDoc);
       document.removeEventListener("keydown", onKey);
     };
   }, [open]);
@@ -223,6 +233,13 @@ export function FilesColumnFilter(props: FilesColumnFilterProps) {
             <div
               ref={popoverRef}
               onClick={(e) => e.stopPropagation()}
+              // Stage 37 — the document-level click-outside listener
+              // fires on ``mousedown``, which bubbles before our
+              // ``onClick`` runs. Block it at the source so a row
+              // click never reaches the document handler — the
+              // popover only closes on outside clicks or the Apply /
+              // Clear / Escape paths now.
+              onMouseDown={(e) => e.stopPropagation()}
               style={{
                 position: "fixed",
                 top: coords.top,

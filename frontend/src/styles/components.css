@@ -1117,9 +1117,10 @@ select.settings-input {
 }
 .files-table {
   width: 100%;
-  /* Stage 14 — bump from 12.5px to 13px to match the design's
-     .tbl body text. Pairs with the mono header restyle above. */
-  font-size: 13px;
+  /* Stage 37 — bump body text from 13px → 14px per the design
+     spec's readability ask. Header stays mono but bumps from
+     10.5px → 11.5px to keep the visual hierarchy intact. */
+  font-size: 14px;
   /* Stage 14 — switch from border-collapse to border-spacing 0
      so the sticky header's bottom border doesn't double up with
      the first row's top border under the new design baseline. */
@@ -1144,7 +1145,7 @@ select.settings-input {
      vocabulary without giving up the resize/sort affordances. */
   background: var(--surface-2);
   text-align: left;
-  font-size: 10.5px;
+  font-size: 11.5px;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   font-weight: 500;

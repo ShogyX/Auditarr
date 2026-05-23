@@ -293,7 +293,7 @@ Stage 35 — Optimization page redesign (commit 96bf629)
   title, the Pause-worker button, and Suggested candidates card
   render. Screenshot at /tmp/auditarr-shots/stage35-optimization.png.
 
-Stage 36 — Rules improvements (commit pending push)
+Stage 36 — Rules improvements (commit b455ca8)
 ---------------------------------------------------
 - New ``SuggestionsGrid`` component renders the Rules →
   Suggestions tab as a responsive card grid (~3 across at
@@ -319,23 +319,43 @@ Stage 36 — Rules improvements (commit pending push)
   explainer render. Screenshot at
   /tmp/auditarr-shots/stage36-rules-suggestions.png.
 
+Stage 37 — Files page polish (commit pending push)
+--------------------------------------------------
+- Files table body text bumped 13 → 14px; header from 10.5px →
+  11.5px (kept mono + uppercase) so the table reads at the
+  same baseline as the rest of Stage 24's typography pass.
+- New ``CATEGORY_COLORS`` map in filesShared.ts + ``categoryColor``
+  helper. The Category column renders a coloured pill instead of
+  the neutral Tag — accent for media, info for subtitle, warn for
+  image, purple #c084fc for metadata, error red for junk, muted
+  grey for unknown. Foreground + 15% background tint give each
+  category a distinct visual identity per the spec.
+- Wired ``sortable``, ``sortDir``, ``onSort`` props all the way
+  through FilesColumnHeaderFilter → FilesColumnFilter so every
+  sortable column header popover now renders the SORT
+  (Ascending / Descending) section above the FILTER section,
+  matching the attached design picture.
+- The popover already kept open across inside clicks via the
+  ``e.stopPropagation()`` guard. Stage 37 hardens that path:
+  added ``onMouseDown`` stop-prop on the popover root and
+  switched the document-level close listener from ``mousedown``
+  to ``pointerdown`` with a requestAnimationFrame guard so refs
+  are committed before the contains() check runs.
+- Typecheck/lint clean, 560 unit tests pass.
+- Playwright e2e/stage37-files.spec.ts confirms the popover
+  renders both SORT + FILTER sections + the Apply footer.
+  Screenshots at /tmp/auditarr-shots/stage37-files.png and
+  /tmp/auditarr-shots/stage37-files-popover.png.
+
 ==============================================================================
 ACTIVE STAGE
 ==============================================================================
 
-Stage 37 — Files page (text size, category colors, popover behavior)
+Stage 38 — Dashboard overhaul (BIG)
 
 ==============================================================================
 PENDING STAGES (do in this order)
 ==============================================================================
-
-Stage 37 — Files page polish
-  * bigger text
-  * per-category color differentiation
-    (media / subtitle / image / metadata / junk distinct tints)
-  * column-sort popover matches the attached picture
-  * popover does NOT close when an item inside is clicked
-    (only on Apply or outside-click)
 
 Stage 38 — Dashboard overhaul (BIG)
   * full-screen layout (no scroll for primary info @ 1440x900)
