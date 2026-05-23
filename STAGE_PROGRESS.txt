@@ -205,7 +205,7 @@ Stage 32 — Integrations 5-up + SVG icons + VT inline + queue sidebar (commit 5
   /tmp/auditarr-shots/stage32-integrations-1280.png. SVG icons,
   bigger tiles, auto-displayed drill-ins all confirmed.
 
-Stage 33 — Notifications redesign (commit pending push)
+Stage 33 — Notifications redesign (commit 10aa15a)
 -----------------------------------------------------------
 - New file ``notificationIcons.tsx`` mirrors integrationIcons:
   brand SVGs for email, webhook, discord, slack, apprise + a
@@ -239,22 +239,38 @@ Stage 33 — Notifications redesign (commit pending push)
   screenshots at /tmp/auditarr-shots/stage33-notifications-1600
   and stage33-notifications-popover confirm the new layout.
 
+Stage 34 — Automation lives inside Rules (commit pending push)
+--------------------------------------------------------------
+- /automation route already redirected to /rules?tab=automation
+  (Stage 10 audit). Stage 34 removes the sidebar entry too, so
+  Automation is discovered as a tab under Rules; the redirect
+  still preserves bookmarks.
+- AutomationSchedulesCard rewrote its data branch as a proper
+  cron table: JOB | CRON | LAST RUN | NEXT RUN | STATUS |
+  (Run now + actions). Six columns matching the spec picture.
+  Old single-row layout (AutomationScheduleRow) is deleted as
+  dead code.
+- Table uses table-layout: fixed + colgroup with explicit widths
+  + min-width 880 + horizontal scroll on narrow viewports
+  (mirrors the Stage 28 Logs table convention).
+- Status column hosts BOTH the Active/Paused pill and the
+  per-status pill (ok/error/etc) so an operator sees enablement
+  and most-recent outcome at a glance.
+- Typecheck/lint clean, 560 unit tests pass.
+- Playwright e2e/stage34-automation.spec.ts confirms:
+    * /rules?tab=automation renders the new cron table
+    * /automation still redirects to /rules?tab=automation
+    * sidebar nav no longer has an Automation top-level entry
+
 ==============================================================================
 ACTIVE STAGE
 ==============================================================================
 
-Stage 34 — Automation verify (already lives inside Rules)
+Stage 35 — Optimization redesign
 
 ==============================================================================
 PENDING STAGES (do in this order)
 ==============================================================================
-
-Stage 34 — Automation verify (already lives inside Rules)
-  * confirm /automation route is gone, content lives at
-    /rules?tab=automation
-  * Automation tab body matches the attached cron-table picture:
-    JOB / CRON / LAST RUN / NEXT RUN / STATUS / Run now per row
-  * playwright verify
 
 Stage 35 — Optimization redesign
   * match the 2 attached pictures (suggested candidates + jobs +

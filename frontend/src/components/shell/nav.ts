@@ -51,11 +51,10 @@ export const CORE_NAV: readonly CoreNavItem[] = [
     badgeKey: "activeOptimizations",
     group: "pipeline",
   },
-  // Automation merged into the Rules page as a tab (Stage 10
-  // audit). The route still exists and AppRoutes redirects it
-  // to ``/rules?tab=automation``; we keep the nav entry so
-  // operators reach it via the design's expected grouping.
-  { key: "automation", label: "Automation", icon: "audit", path: "/automation", group: "pipeline" },
+  // Stage 34 — Automation no longer has its own sidebar entry.
+  // The standalone /automation route still redirects to
+  // /rules?tab=automation so existing bookmarks keep working,
+  // but operators discover automation from inside Rules now.
   { key: "notifications", label: "Notifications", icon: "bell", path: "/notifications", group: "pipeline" },
 
   // ── Stack ──
