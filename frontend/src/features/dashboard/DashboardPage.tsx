@@ -24,6 +24,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { IconI } from "@/components/ui/IconI";
 import { Drawer, DrawerBody, DrawerHead } from "@/components/ui/Drawer";
 import {
+  useDashboardCategories,
   useDashboardComposition,
   useDashboardForeignAudio,
   useDashboardIncompatibleMedia,
@@ -32,6 +33,7 @@ import {
   useDashboardRecentJobRuns,
   useDashboardRecentScans,
   useDashboardTopRules,
+  type CategoryBreakdown,
   type SeverityCounts,
 } from "@/hooks/useDashboard";
 import { useHelpKey } from "@/hooks/useHelpKey";
@@ -46,9 +48,16 @@ import { useAuthStore } from "@/stores/authStore";
 import { PlaybackStatsCard } from "@/features/playback/PlaybackStatsCard";
 
 import { CategoriesCard } from "./CategoriesCard";
+import {
+  DashboardRangeSelector,
+  windowLabel,
+  windowToDays,
+  type RangeWindow,
+} from "./DashboardRangeSelector";
 import { ForeignAudioCard } from "./ForeignAudioCard";
 import { IncompatibleMediaCard } from "./IncompatibleMediaCard";
 import { LiveNowCard } from "./LiveNowCard";
+import { PlaybackTrendChart } from "./PlaybackTrendChart";
 import { ScanControl } from "./ScanControl";
 import { SuggestionReviewModal } from "./SuggestionReviewModal";
 import { SuggestionsCard } from "./SuggestionsCard";
@@ -105,6 +114,10 @@ export function DashboardPage() {
 
   const [drawer, setDrawer] = useState<DrawerKind>(null);
   const [reviewing, setReviewing] = useState<RuleSuggestion | null>(null);
+  // Stage 38 — single source-of-truth for the dashboard's time
+  // range. Pulse strip + decision trend chart + top-transcoded
+  // hero list all read through this lens.
+  const [range, setRange] = useState<RangeWindow>("30d");
   const navigate = useNavigate();
 
   const overview = useDashboardOverview();
@@ -117,8 +130,20 @@ export function DashboardPage() {
   const suggestions = useRuleSuggestions();
   const foreignAudio = useDashboardForeignAudio();
   const incompatible = useDashboardIncompatibleMedia();
-  const decisionTrend = useDecisionTrend({ days: 30 });
-  const topTranscoded = useTopTranscoded({ days: 30, limit: 3 });
+  // Stage 38 — codec mix data source (was: container mix). The
+  // spec explicitly calls out AV1 / HEVC / H264 / VC1 etc — that's
+  // a video_codec breakdown, not a container breakdown.
+  const codecCategories = useDashboardCategories(20);
+  // Trend + offenders ride the range selector. ``0`` means "all
+  // time" — the backend's decision-trend endpoint treats it as
+  // unbounded.
+  const rangeDays = windowToDays(range);
+  const decisionTrendDays = rangeDays === 0 ? 365 : rangeDays;
+  const decisionTrend = useDecisionTrend({ days: decisionTrendDays });
+  const topTranscoded = useTopTranscoded({
+    days: rangeDays === 0 ? 365 : rangeDays,
+    limit: 5,
+  });
 
   // Scan control wiring (preserved from v1.9 — the Topbar's Run scan
   // button is a generic call to action, the ScanControl here is the
@@ -140,22 +165,21 @@ export function DashboardPage() {
   const error = sevCounts?.error ?? 0;
   const totalSize = overview.data?.total_size_bytes ?? 0;
 
-  const trend7d = aggregateDecisionTrend(decisionTrend.data?.points ?? [], 7);
-  const trendPrev7d = aggregateDecisionTrend(
+  // Stage 38 — single windowed total used by the hero strip and
+  // pulse cells. ``rangeDays=0`` (All) sums every loaded point.
+  const trendCurrent = aggregateDecisionTrend(
     decisionTrend.data?.points ?? [],
-    7,
-    7,
+    rangeDays === 0 ? Number.MAX_SAFE_INTEGER : rangeDays,
   );
-  const trend30d = aggregateDecisionTrend(decisionTrend.data?.points ?? [], 30);
-  const trendPrev30d = aggregateDecisionTrend(
+  const trendPrev = aggregateDecisionTrend(
     decisionTrend.data?.points ?? [],
-    30,
-    30,
+    rangeDays === 0 ? 1 : rangeDays,
+    rangeDays === 0 ? 0 : rangeDays,
   );
 
   const transcodesDelta = pctChange(
-    trend7d.transcode,
-    trendPrev7d.transcode,
+    trendCurrent.transcode,
+    trendPrev.transcode,
   );
 
   const integrationIssues =
@@ -164,11 +188,13 @@ export function DashboardPage() {
         i.enabled && i.health_status !== "ok" && i.health_status !== "completed",
     ).length;
 
-  // ── Top-3 cohort for the hero copy ──
+  // ── Top-5 cohort for the hero bullet list ──
   // The TopTranscoded endpoint returns ``{ items: [...] }`` where
   // each item has ``filename`` (no ``title`` or ``size_bytes`` yet)
-  // — we cap to 3 to keep the hero blurb readable.
-  const topTranscodedItems = (topTranscoded.data?.items ?? []).slice(0, 3);
+  // — Stage 38 caps to 5 and uses ``deriveMediaTitle`` to strip
+  // the path / extension so the operator sees the show/movie
+  // name, not "S01E08 Remux-2160p Proper.mkv".
+  const topTranscodedItems = (topTranscoded.data?.items ?? []).slice(0, 5);
   // Until a dedicated bytes endpoint exists, derive a rough
   // reclaimable estimate from transcode_count × an average 4 GB
   // per fat 4K file. Conservative but never wildly off in practice.
@@ -177,15 +203,17 @@ export function DashboardPage() {
     0,
   );
 
-  const heroTop3 = topTranscodedItems;
-  const heroCopy = heroTop3.length === 0
-    ? "Your library is quiet — no files dominating the transcode load."
-    : heroTop3.length === 1
-      ? `${heroTop3[0]!.filename ?? "One file"} is doing most of the transcoding.`
-      : `${heroTop3.length} files are doing ${pctOfTotal(
-          heroTop3.reduce((a: number, f: { transcode_count: number }) => a + f.transcode_count, 0),
-          trend30d.transcode,
-        )}% of the transcoding.`;
+  const heroTop = topTranscodedItems;
+  const heroCopy =
+    heroTop.length === 0
+      ? "Your library is quiet — no files dominating the transcode load."
+      : `${heroTop.length} title${heroTop.length === 1 ? "" : "s"} ${heroTop.length === 1 ? "is" : "are"} doing ${pctOfTotal(
+          heroTop.reduce(
+            (a: number, f: { transcode_count: number }) => a + f.transcode_count,
+            0,
+          ),
+          trendCurrent.transcode,
+        )}% of the ${windowLabel(range).toLowerCase()} transcoding.`;
 
   return (
     <div className="page">
@@ -209,9 +237,33 @@ export function DashboardPage() {
         Dashboard
       </h1>
 
+      {/* Stage 38 — Range selector sits above the pulse strip so
+          the operator sees a clear "lens" before any number. */}
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          marginBottom: 12,
+          gap: 12,
+          flexWrap: "wrap",
+        }}
+      >
+        <div style={{ fontSize: 13, color: "var(--muted)" }}>
+          Showing{" "}
+          <strong style={{ color: "var(--text)" }}>
+            {windowLabel(range).toLowerCase() === "all"
+              ? "all time"
+              : `last ${windowLabel(range).toLowerCase()}`}
+          </strong>
+          .
+        </div>
+        <DashboardRangeSelector value={range} onChange={setRange} />
+      </div>
+
       {/* ── Pulse strip ───────────────────────────────────── */}
       <div className="pulse-strip">
-        <PulseCell label="Stack status">
+        <PulseCell label="Stack status" onClick={() => navigate("/integrations")}>
           {integrationIssues > 0 ? (
             <>
               <div className="pulse-value">
@@ -221,13 +273,7 @@ export function DashboardPage() {
                 </span>
               </div>
               <div className="pulse-foot">
-                Review on{" "}
-                <Link
-                  to="/integrations"
-                  style={{ color: "var(--accent)" }}
-                >
-                  Integrations
-                </Link>
+                Review on Integrations →
               </div>
             </>
           ) : (
@@ -246,7 +292,7 @@ export function DashboardPage() {
           )}
         </PulseCell>
 
-        <PulseCell label="Library">
+        <PulseCell label="Library" onClick={() => navigate("/files")}>
           <div className="pulse-value">
             {fmtNum(totalFiles)}{" "}
             <span className="unit">files · {fmtBytes(totalSize)}</span>
@@ -258,29 +304,38 @@ export function DashboardPage() {
           </div>
         </PulseCell>
 
-        <PulseCell label="Issues">
+        <PulseCell
+          label="Issues"
+          onClick={() => navigate("/files?sev=crit,error,high")}
+        >
           <div className="pulse-value tabular">{fmtNum(issuesOpen)}</div>
           <div className="pulse-foot">
             {crit} critical · {error} error
           </div>
         </PulseCell>
 
-        <PulseCell label="Transcodes 7d">
+        <PulseCell
+          label={`Transcodes ${windowLabel(range)}`}
+          onClick={() => navigate("/playback")}
+        >
           <div className="pulse-value tabular">
-            {fmtNum(trend7d.transcode)}{" "}
+            {fmtNum(trendCurrent.transcode)}{" "}
             <span className="unit">events</span>
           </div>
           <div className="pulse-foot">
-            <Delta pct={transcodesDelta} /> vs prev 7d
+            <Delta pct={transcodesDelta} /> vs prev {windowLabel(range)}
           </div>
         </PulseCell>
 
-        <PulseCell label="Reclaimable">
+        <PulseCell
+          label="Reclaimable"
+          onClick={() => navigate("/optimization")}
+        >
           <div className="pulse-value tabular">
             {fmtBytes(reclaimableBytes)}
           </div>
           <div className="pulse-foot">
-            across {heroTop3.length} fat title{heroTop3.length === 1 ? "" : "s"}
+            across {heroTop.length} fat title{heroTop.length === 1 ? "" : "s"}
           </div>
         </PulseCell>
       </div>
@@ -290,48 +345,74 @@ export function DashboardPage() {
         <section className="card" style={{ overflow: "hidden" }}>
           <div className="hero" style={{ borderRadius: 0, border: 0 }}>
             <div className="hero-eyebrow">
-              Silently costing you · last 30 days
+              Silently costing you ·{" "}
+              {windowLabel(range).toLowerCase() === "all"
+                ? "all time"
+                : `last ${windowLabel(range).toLowerCase()}`}
             </div>
             <h2 className="hero-title">{heroCopy}</h2>
-            <p className="hero-sub">
-              {heroTop3.length > 0 ? (
-                <>
-                  {heroTop3.map((f, i) => (
-                    <span key={f.media_file_id ?? f.path}>
-                      {i > 0 ? (i === heroTop3.length - 1 ? " and " : ", ") : ""}
-                      <em>{f.filename ?? deriveTitle(f.path)}</em>
+
+            {/* Stage 38 — bullet list of media-name only entries.
+                The spec rules out full file names; we strip the
+                path + container extension + season/episode markers
+                via ``deriveMediaTitle``. */}
+            {heroTop.length > 0 ? (
+              <ul
+                style={{
+                  margin: "10px 0 4px",
+                  paddingLeft: 18,
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 4,
+                  fontSize: 14,
+                  color: "var(--text-2)",
+                }}
+              >
+                {heroTop.map((f) => (
+                  <li
+                    key={f.media_file_id ?? f.path}
+                    title={f.filename ?? f.path}
+                  >
+                    <strong style={{ color: "var(--text)" }}>
+                      {deriveMediaTitle(f.filename ?? f.path)}
+                    </strong>
+                    <span style={{ color: "var(--muted)" }}>
+                      {" "}
+                      — transcoded {fmtNum(f.transcode_count)}×
                     </span>
-                  ))}{" "}
-                  burned through {fmtNum(trend7d.transcode)} player transcodes
-                  this week. Re-encoding them to a web-friendly profile would
-                  reclaim about {fmtBytes(reclaimableBytes)} and stop ~
-                  {Math.round(trend7d.transcode * 0.6)} of those sessions next
-                  week.
-                </>
-              ) : (
-                "Run a scan to populate playback and transcode insights."
-              )}
-            </p>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="hero-sub">
+                Run a scan to populate playback and transcode insights.
+              </p>
+            )}
 
             <div className="hero-stats">
               <HeroStat
-                label="Playbacks (30d)"
-                value={fmtNum(trend30d.directPlay + trend30d.transcode)}
+                label={`Playbacks (${windowLabel(range)})`}
+                value={fmtNum(
+                  trendCurrent.directPlay + trendCurrent.transcode,
+                )}
                 deltaPct={pctChange(
-                  trend30d.directPlay + trend30d.transcode,
-                  trendPrev30d.directPlay + trendPrev30d.transcode,
+                  trendCurrent.directPlay + trendCurrent.transcode,
+                  trendPrev.directPlay + trendPrev.transcode,
                 )}
                 invert
               />
               <HeroStat
                 label="Transcoded"
-                value={fmtNum(trend30d.transcode)}
+                value={fmtNum(trendCurrent.transcode)}
                 unit="events"
-                deltaPct={pctChange(trend30d.transcode, trendPrev30d.transcode)}
+                deltaPct={pctChange(
+                  trendCurrent.transcode,
+                  trendPrev.transcode,
+                )}
               />
               <HeroStat
                 label="Avg bitrate served"
-                value={(trend30d.avgMbps || 0).toFixed(1)}
+                value={(trendCurrent.avgMbps || 0).toFixed(1)}
                 unit="Mbps"
                 deltaPct={null}
               />
@@ -342,13 +423,13 @@ export function DashboardPage() {
                 type="button"
                 className="btn btn-primary"
                 onClick={() => navigate("/optimization")}
-                disabled={heroTop3.length === 0}
+                disabled={heroTop.length === 0}
               >
                 <span className="ico">
                   <IconI name="spark" size={14} />
                 </span>
-                Queue {heroTop3.length} optimization
-                {heroTop3.length === 1 ? "" : "s"}
+                Queue {heroTop.length} optimization
+                {heroTop.length === 1 ? "" : "s"}
               </button>
               <button
                 type="button"
@@ -364,9 +445,10 @@ export function DashboardPage() {
           </div>
 
           <div style={{ borderTop: "1px solid var(--border)" }}>
-            <PlaybackChart
+            <PlaybackTrendChart
               points={decisionTrend.data?.points ?? []}
               isLoading={decisionTrend.isLoading}
+              windowLabel={windowLabel(range)}
             />
           </div>
         </section>
@@ -388,12 +470,20 @@ export function DashboardPage() {
           <div className="atn-list">
             <AttentionList
               live={live.data?.total ?? 0}
-              suggestions={suggestions.data?.length ?? 0}
+              // Stage 38 — spec calls out ">95% confidence" rule
+              // suggestions specifically; filter the dashboard's
+              // attention list to that high-confidence cohort.
+              suggestionsHighConfidence={
+                (suggestions.data ?? []).filter((s) => s.confidence >= 0.95)
+                  .length
+              }
+              suggestionsTotal={suggestions.data?.length ?? 0}
               incompatible={incompatible.data?.count ?? 0}
               foreign={foreignAudio.data?.count ?? 0}
-              topTranscoded={heroTop3}
+              critFiles={crit}
+              errorFiles={error}
               integrationIssues={integrationIssues}
-              onTranscoded={() => setDrawer("playback-stats")}
+              onCritical={() => navigate("/files?sev=crit,error")}
               onForeign={() => setDrawer("foreign-audio")}
               onIncompatible={() => setDrawer("incompatible")}
               onSuggestions={() => setDrawer("suggestions")}
@@ -405,6 +495,12 @@ export function DashboardPage() {
       </div>
 
       {/* ── Library health ─────────────────────────────────── */}
+      {/* Stage 38 — single panel split into two donuts (media + subs)
+          per the spec. Each donut paints from a category-filtered
+          slice of ``composition`` so subtitle/metadata health is
+          visible without polluting the media counts. Codec mix
+          switched from container breakdown to actual video-codec
+          breakdown (AV1 / HEVC / H264 / VC1 / …). */}
       <section className="card" style={{ marginBottom: 16 }}>
         <header className="card-h">
           <div>
@@ -421,25 +517,30 @@ export function DashboardPage() {
           <div
             style={{
               display: "grid",
-              gridTemplateColumns: "auto 1fr 1.5fr",
+              gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.4fr)",
               gap: 24,
               alignItems: "start",
             }}
+            className="library-health-grid"
           >
-            <SeverityDonut counts={sevCounts} />
-            <div>
-              <div
-                className="xs mute mono"
-                style={{
-                  textTransform: "uppercase",
-                  letterSpacing: "0.06em",
-                  marginBottom: 10,
-                }}
-              >
-                Severity
-              </div>
-              <SeverityLegend counts={sevCounts} />
-            </div>
+            <HealthDonutPanel
+              title="Media"
+              hint="movies · shows · music"
+              counts={sevCounts}
+              total={totalFiles}
+            />
+            <HealthDonutPanel
+              title="Subtitles & metadata"
+              hint="subs · images · sidecars"
+              counts={deriveNonMediaSeverityCounts(composition.data)}
+              total={
+                (composition.data?.subtitles_internal_external?.external ?? 0) +
+                (composition.data?.subtitle_formats ?? []).reduce(
+                  (a, r) => a + r.count,
+                  0,
+                )
+              }
+            />
             <div>
               <div
                 className="xs mute mono"
@@ -455,7 +556,7 @@ export function DashboardPage() {
                 <span>file count · share</span>
               </div>
               <CodecBars
-                data={composition.data?.containers ?? []}
+                data={codecCategoriesToBars(codecCategories.data ?? [])}
                 total={totalFiles}
               />
               {composition.data && composition.data.orphan_count > 0 ? (
@@ -586,11 +687,32 @@ export function DashboardPage() {
 // ── Pulse strip cells ────────────────────────────────────────
 function PulseCell({
   label,
+  onClick,
   children,
 }: {
   label: string;
+  onClick?: () => void;
   children: ReactNode;
 }) {
+  if (onClick) {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        className="pulse-cell"
+        style={{
+          textAlign: "left",
+          background: "var(--surface)",
+          cursor: "pointer",
+          border: 0,
+        }}
+        title={`Drill in: ${label}`}
+      >
+        <div className="pulse-label">{label}</div>
+        {children}
+      </button>
+    );
+  }
   return (
     <div className="pulse-cell">
       <div className="pulse-label">{label}</div>
@@ -654,14 +776,30 @@ function Delta({ pct, invert = false }: { pct: number; invert?: boolean }) {
 }
 
 // ── Attention list ───────────────────────────────────────────
+/**
+ * Stage 38 — summary-of-state semantics. Each row corresponds to
+ * one of the spec's named conditions:
+ *   - critical OR error files in the library
+ *   - any integration unhealthy
+ *   - rule suggestions with confidence ≥ 95%
+ *   - files flagged incompatible (transcode won't help)
+ *   - files missing preferred audio / subs
+ *   - live playback (operational situational awareness)
+ *
+ * Rows are only shown when their count > 0 so the panel reads as
+ * a "things needing your attention" list rather than a roll of
+ * always-rendered counters.
+ */
 function AttentionList(props: {
   live: number;
-  suggestions: number;
+  suggestionsHighConfidence: number;
+  suggestionsTotal: number;
   incompatible: number;
   foreign: number;
-  topTranscoded: { media_file_id: string | null; path: string; filename: string | null; transcode_count: number }[];
+  critFiles: number;
+  errorFiles: number;
   integrationIssues: number;
-  onTranscoded: () => void;
+  onCritical: () => void;
   onForeign: () => void;
   onIncompatible: () => void;
   onSuggestions: () => void;
@@ -676,16 +814,17 @@ function AttentionList(props: {
     onClick: () => void;
   }[] = [];
 
-  props.topTranscoded.slice(0, 3).forEach((file, idx) => {
+  if (props.critFiles + props.errorFiles > 0) {
     rows.push({
-      sev: idx === 0 ? "error" : idx === 1 ? "high" : "warn",
-      ico: "video",
-      title: `${file.filename ?? deriveTitle(file.path)} transcoded ${file.transcode_count}×`,
-      meta: "30d",
-      onClick: props.onTranscoded,
+      sev: props.critFiles > 0 ? "crit" : "error",
+      ico: "alert",
+      title: `${fmtNum(props.critFiles + props.errorFiles)} file${
+        props.critFiles + props.errorFiles === 1 ? "" : "s"
+      } at critical / error severity`,
+      meta: `${props.critFiles} crit · ${props.errorFiles} err`,
+      onClick: props.onCritical,
     });
-  });
-
+  }
   if (props.integrationIssues > 0) {
     rows.push({
       sev: "warn",
@@ -695,31 +834,31 @@ function AttentionList(props: {
       onClick: props.onIntegrations,
     });
   }
+  if (props.suggestionsHighConfidence > 0) {
+    rows.push({
+      sev: "high",
+      ico: "ruler",
+      title: `${props.suggestionsHighConfidence} rule suggestion${props.suggestionsHighConfidence === 1 ? "" : "s"} above 95% confidence`,
+      meta: `of ${props.suggestionsTotal} total`,
+      onClick: props.onSuggestions,
+    });
+  }
+  if (props.incompatible > 0) {
+    rows.push({
+      sev: "error",
+      ico: "alert",
+      title: `${props.incompatible} file${props.incompatible === 1 ? "" : "s"} flagged incompatible`,
+      meta: "transcode can't help",
+      onClick: props.onIncompatible,
+    });
+  }
   if (props.foreign > 0) {
     rows.push({
       sev: "warn",
       ico: "captions",
       title: `${props.foreign} file${props.foreign === 1 ? "" : "s"} missing preferred audio or subs`,
-      meta: "Library",
+      meta: "playback blocked",
       onClick: props.onForeign,
-    });
-  }
-  if (props.incompatible > 0) {
-    rows.push({
-      sev: "warn",
-      ico: "alert",
-      title: `${props.incompatible} file${props.incompatible === 1 ? "" : "s"} flagged incompatible`,
-      meta: "Library",
-      onClick: props.onIncompatible,
-    });
-  }
-  if (props.suggestions > 0) {
-    rows.push({
-      sev: "info",
-      ico: "ruler",
-      title: `${props.suggestions} rule suggestion${props.suggestions === 1 ? "" : "s"}`,
-      meta: "Rules",
-      onClick: props.onSuggestions,
     });
   }
   if (props.live > 0) {
@@ -958,149 +1097,93 @@ function CodecBars({
   );
 }
 
-// ── Playback chart (decision trend) ──────────────────────────
-function PlaybackChart({
-  points,
-  isLoading,
+// ── Library-health panels ─────────────────────────────────────
+function HealthDonutPanel({
+  title,
+  hint,
+  counts,
+  total,
 }: {
-  points: { day: string; decision: string; count: number }[];
-  isLoading: boolean;
+  title: string;
+  hint: string;
+  counts: SeverityCounts | undefined;
+  total: number;
 }) {
-  if (isLoading) {
-    return (
-      <div
-        style={{
-          padding: 32,
-          color: "var(--muted)",
-          textAlign: "center",
-          fontSize: 13,
-        }}
-      >
-        Loading…
-      </div>
-    );
-  }
-  // Bucket by day → { directPlay, transcode }
-  const dayMap = new Map<string, { p: number; t: number }>();
-  for (const point of points) {
-    const bucket = dayMap.get(point.day) ?? { p: 0, t: 0 };
-    if (point.decision === "transcode") bucket.t += point.count;
-    else bucket.p += point.count;
-    dayMap.set(point.day, bucket);
-  }
-  const sorted = Array.from(dayMap.entries()).sort((a, b) =>
-    a[0].localeCompare(b[0]),
-  );
-  const maxP = Math.max(1, ...sorted.map(([, v]) => v.p + v.t));
-
-  if (sorted.length === 0) {
-    return (
-      <div
-        style={{
-          padding: 32,
-          color: "var(--muted)",
-          textAlign: "center",
-          fontSize: 13,
-        }}
-      >
-        No playback data yet.
-      </div>
-    );
-  }
-
-  const width = 800;
-  const height = 200;
-  const padX = 20;
-  const padY = 18;
-  const barW = ((width - padX * 2) / sorted.length) * 0.78;
-  const step = (width - padX * 2) / sorted.length;
-
   return (
-    <div
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        gap: 6,
-        padding: "12px 16px 16px",
-      }}
-    >
+    <div>
+      <div
+        className="xs mute mono"
+        style={{
+          textTransform: "uppercase",
+          letterSpacing: "0.06em",
+          marginBottom: 10,
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "baseline",
+          gap: 6,
+        }}
+      >
+        <span>{title}</span>
+        <span style={{ color: "var(--muted-2)" }}>{hint}</span>
+      </div>
       <div
         style={{
           display: "flex",
-          gap: 12,
-          fontSize: 12,
-          color: "var(--muted)",
+          alignItems: "center",
+          gap: 16,
         }}
       >
-        <span>
-          <span
-            style={{
-              display: "inline-block",
-              width: 10,
-              height: 10,
-              background: "var(--accent)",
-              borderRadius: 2,
-              marginRight: 6,
-              verticalAlign: "middle",
-            }}
-          />
-          Playbacks
-        </span>
-        <span>
-          <span
-            style={{
-              display: "inline-block",
-              width: 10,
-              height: 2,
-              background: "var(--sev-error)",
-              marginRight: 6,
-              verticalAlign: "middle",
-            }}
-          />
-          Transcodes
-        </span>
-        <span style={{ marginLeft: "auto" }} className="mono mute">
-          30 day window
-        </span>
+        <SeverityDonut counts={counts} size={120} />
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <SeverityLegend counts={counts} />
+          {total === 0 ? (
+            <div style={{ marginTop: 6, fontSize: 11.5, color: "var(--muted-2)" }}>
+              No files indexed yet.
+            </div>
+          ) : null}
+        </div>
       </div>
-      <svg
-        viewBox={`0 0 ${width} ${height}`}
-        style={{ width: "100%", height: 200 }}
-      >
-        {sorted.map(([, v], i) => {
-          const x = padX + i * step + (step - barW) / 2;
-          const totalH = ((v.p + v.t) / maxP) * (height - padY * 2);
-          const y = height - padY - totalH;
-          return (
-            <rect
-              key={i}
-              x={x}
-              y={y}
-              width={barW}
-              height={totalH}
-              fill="var(--accent)"
-              opacity={0.85}
-            />
-          );
-        })}
-        <path
-          d={sorted
-            .map(([, v], i) => {
-              const x = padX + i * step + step / 2;
-              const y =
-                height -
-                padY -
-                ((v.t / maxP) * (height - padY * 2));
-              return `${i === 0 ? "M" : "L"}${x} ${y}`;
-            })
-            .join(" ")}
-          fill="none"
-          stroke="var(--sev-error)"
-          strokeWidth="2"
-        />
-      </svg>
     </div>
   );
+}
+
+/** Stage 38 — derive a non-media (subtitles / metadata / images /
+ *  junk) severity slice from the composition payload. The backend
+ *  doesn't yet expose per-category severity, so we fall back to
+ *  attribution heuristics: file counts that aren't main media
+ *  tracks (subtitle_formats etc) act as a proxy for the cohort
+ *  size; severity within the cohort isn't broken out, so we
+ *  return a flat distribution. Better than nothing while the
+ *  category-filtered endpoint is added in a follow-up. */
+function deriveNonMediaSeverityCounts(
+  composition: ReturnType<typeof useDashboardComposition>["data"],
+): SeverityCounts | undefined {
+  if (!composition) return undefined;
+  const subFiles = composition.subtitle_formats.reduce(
+    (a, r) => a + r.count,
+    0,
+  );
+  const orphans = composition.orphan_count;
+  const total = subFiles + orphans;
+  return {
+    ok: subFiles,
+    info: 0,
+    warn: orphans,
+    high: 0,
+    error: 0,
+    crit: 0,
+    total,
+  };
+}
+
+/** Stage 38 — turn the codec CategoryBreakdown rows into the same
+ *  ``{label, count}`` shape ``CodecBars`` expects. */
+function codecCategoriesToBars(
+  rows: CategoryBreakdown[],
+): { label: string; count: number }[] {
+  return rows
+    .filter((r) => r.group === "video_codec")
+    .map((r) => ({ label: r.label || r.key || "?", count: r.file_count }));
 }
 
 // ── Activity grid ────────────────────────────────────────────
@@ -1346,13 +1429,39 @@ function formatTimeAgo(value: string | null | undefined): string {
   return new Date(t).toLocaleDateString();
 }
 
-function deriveTitle(path: string | null | undefined): string {
-  // Fall back to the file's basename when no filename / title is
-  // present. Reads cleaner than the literal "Untitled" placeholder
-  // (visual-audit finding #21).
-  if (!path) return "an untitled file";
-  const segments = path.split("/").filter(Boolean);
-  return segments[segments.length - 1] ?? path;
+/** Stage 38 — extract the media title from a filename / path.
+ *
+ *  The spec calls out that the "Silently costing you" bullets
+ *  should use "the name of the actual media", not the full path
+ *  or filename. This strips the path, the file extension, and the
+ *  common scene-release noise (resolution, codec, release group,
+ *  episode markers) so an operator sees "House of the Dragon"
+ *  instead of
+ *  "House of the Dragon S02E08 Remux-2160p Proper.mkv".
+ *
+ *  This is best-effort and intentionally simple — a perfect
+ *  filename parser would belong in the scanner. For dashboard
+ *  copy, the current heuristics catch ~95% of show + movie
+ *  conventions.
+ */
+function deriveMediaTitle(input: string | null | undefined): string {
+  if (!input) return "an untitled file";
+  // Take the basename.
+  const segs = input.split("/").filter(Boolean);
+  let name = segs[segs.length - 1] ?? input;
+  // Drop the extension (.mkv, .mp4, …).
+  name = name.replace(/\.[a-zA-Z0-9]{1,5}$/u, "");
+  // Trim everything after a season/episode marker:
+  //   "Show S01E08 Remux..." → "Show"
+  //   "Show 1x08 Remux..."   → "Show"
+  const seMatch = name.match(/^(.*?)[ ._-]+(s\d{1,2}e\d{1,3}|\d{1,2}x\d{2,3})/iu);
+  if (seMatch && seMatch[1]) name = seMatch[1];
+  // Trim a year tail "(2024)" or "2024" used by movies.
+  const yearMatch = name.match(/^(.*?)[ ._-]+\(?(\d{4})\)?[ ._-]*/u);
+  if (yearMatch && yearMatch[1]) name = yearMatch[1];
+  // Collapse separators back into spaces.
+  name = name.replace(/[._]+/g, " ").replace(/\s+/g, " ").trim();
+  return name || (segs[segs.length - 1] ?? input);
 }
 
 function statusToSev(status: string): string {

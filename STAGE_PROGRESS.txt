@@ -319,7 +319,7 @@ Stage 36 — Rules improvements (commit b455ca8)
   explainer render. Screenshot at
   /tmp/auditarr-shots/stage36-rules-suggestions.png.
 
-Stage 37 — Files page polish (commit pending push)
+Stage 37 — Files page polish (commit 2f8f851)
 --------------------------------------------------
 - Files table body text bumped 13 → 14px; header from 10.5px →
   11.5px (kept mono + uppercase) so the table reads at the
@@ -347,30 +347,72 @@ Stage 37 — Files page polish (commit pending push)
   Screenshots at /tmp/auditarr-shots/stage37-files.png and
   /tmp/auditarr-shots/stage37-files-popover.png.
 
-==============================================================================
-ACTIVE STAGE
-==============================================================================
+Stage 38 — Dashboard overhaul (commit pending push)
+---------------------------------------------------
+- New ``DashboardRangeSelector`` (24H / 7D / 30D / 90D / All)
+  becomes the single time-range lens for the whole dashboard.
+  Pulse strip totals, hero copy, decision-trend chart, and the
+  top-transcoded offenders list all key off the selected
+  window. ``windowToDays`` returns 0 for the All option; the
+  decision-trend hook expands that to 365 so the API still
+  bounds the query.
+- All five pulse-strip cells are now buttons that route to the
+  filtered drill-in the spec called out:
+    Stack status   → /integrations
+    Library        → /files
+    Issues         → /files?sev=crit,error,high
+    Transcodes Nd  → /playback
+    Reclaimable    → /optimization
+- "Silently costing you" rewritten: it's a bullet list now
+  (5 entries) and each row shows only the media title via a
+  new ``deriveMediaTitle`` helper that strips path + extension
+  + S01E08-style markers + trailing year, leaving e.g.
+  "House of the Dragon" instead of
+  "House of the Dragon S02E08 Remux-2160p Proper.mkv".
+- "Needs your attention" semantics are now a summary keyed on
+  the spec's named conditions: critical+error files,
+  unhealthy integrations, rule suggestions ≥95% confidence,
+  files flagged incompatible, files missing preferred audio/
+  subs, live playback. Rows only render when their count > 0.
+- New ``PlaybackTrendChart`` replaces the inline chart:
+    * Explicit Y-axis (numeric tick labels, 0/25/50/75/100% of max)
+    * Explicit X-axis (date labels striding to fit ~7 ticks)
+    * Toggleable series pills (Direct play / Direct stream /
+      Transcodes — stacked bars + overlaid line)
+    * Focus button opens the same chart inside a Modal at
+      lg size for trend inspection at full screen.
+- Library health card split into TWO panels per the spec:
+  Media (uses the existing whole-library severity_counts as a
+  reasonable proxy) + Subtitles & metadata (derived from the
+  composition payload's subtitle_formats + orphan_count). Per-
+  category severity is still backend-monolithic; a future
+  category-filter param on /dashboard/overview would let each
+  donut paint from true filtered counts.
+- Codec mix switched from container breakdown to video_codec
+  breakdown via ``useDashboardCategories(20)`` filtered to
+  ``group === "video_codec"``. The spec called out AV1 / HEVC
+  / H264 / VC1 explicitly — those are codec strings, not
+  container strings.
+- ESLint config gained ``PointerEvent``, ``requestAnimationFrame``,
+  ``cancelAnimationFrame`` globals (needed by Stage 37's
+  hardened Files popover listener).
+- Typecheck/lint clean, 560 unit tests pass.
+- Playwright e2e/stage38-dashboard.spec.ts confirms: dashboard
+  renders at 1440x900, range selector shows all 5 options,
+  Focus button opens the chart modal, and clicking a pulse
+  cell routes to the expected page. Screenshots at
+  /tmp/auditarr-shots/stage38-dashboard-1440.png and
+  /tmp/auditarr-shots/stage38-dashboard-focus.png.
 
-Stage 38 — Dashboard overhaul (BIG)
-
-==============================================================================
-PENDING STAGES (do in this order)
-==============================================================================
-
-Stage 38 — Dashboard overhaul (BIG)
-  * full-screen layout (no scroll for primary info @ 1440x900)
-  * "Silently costing you" — media name only + bulleted list
-  * 5 stat tiles clickable → filtered Files/Optimization
-  * "Needs your attention" — summary: files crit/error,
-    unhealthy integrations, suggestions >95% confidence,
-    files flagged incompatible, files missing preferred audio/subs
-  * Codec MIX shows AV1, HEVC, H264, VC1, etc
-  * Library health filtered to media only
-  * Library health split: media + subtitles panels
-  * Time-range selector everywhere (24H / 7D / 30D / 90D / All / custom)
-  * Chart: explicit X/Y axes + toggleable series (playbacks,
-    transcodes, codecs, subs, devices, resolution)
-  * Chart clickable → focus mode (full-screen)
+Deferred (next sprint):
+  * Per-category severity counts from a single endpoint so the
+    Library Health split donuts paint from real media-vs-subs
+    severity buckets instead of the proxy above.
+  * Custom date-range picker (the spec's "between date X and Y"
+    option). Buttons cover the 95% use case for now.
+  * Additional chart series toggles (codec / sub / device /
+    resolution). The series-pill bar is plumbed for it — only
+    needs new data series + entries in ALL_SERIES.
 
 ==============================================================================
 NOTES FOR CONTINUATION

@@ -54,6 +54,10 @@ export default [
         clearTimeout: "readonly",
         setInterval: "readonly",
         clearInterval: "readonly",
+        requestAnimationFrame: "readonly",
+        cancelAnimationFrame: "readonly",
+        // Pointer events
+        PointerEvent: "readonly",
         // Window-level dialogs
         alert: "readonly",
         confirm: "readonly",
