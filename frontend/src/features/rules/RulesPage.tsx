@@ -32,7 +32,6 @@ import { Icon } from "@/components/ui/Icon";
 import { fmtNum } from "@/lib/format";
 import { AutomationTabContent } from "@/features/automation/AutomationTabContent";
 import { SuggestionReviewModal } from "@/features/dashboard/SuggestionReviewModal";
-import { SuggestionsCard } from "@/features/dashboard/SuggestionsCard";
 import { useHelpKey } from "@/hooks/useHelpKey";
 import { useRuleTemplates } from "@/hooks/useRules";
 
@@ -43,6 +42,7 @@ import { RulesEvaluateBar } from "./RulesEvaluateBar";
 import { RulesTabBar } from "./RulesTabBar";
 import { RulesTable } from "./RulesTable";
 import { RulesToolbar } from "./RulesToolbar";
+import { SuggestionsGrid } from "./SuggestionsGrid";
 import { useRulesPageState } from "./useRulesPageState";
 
 export function RulesPage() {
@@ -88,16 +88,17 @@ export function RulesPage() {
           <h1
             style={{
               margin: 0,
-              fontSize: 24,
-              fontWeight: 500,
+              fontSize: 26,
+              fontWeight: 600,
               letterSpacing: "-0.02em",
+              color: "var(--text)",
             }}
           >
             Rules
           </h1>
           <div
             className="mute"
-            style={{ marginTop: 6, fontSize: 13.5, color: "var(--muted)" }}
+            style={{ marginTop: 6, fontSize: 14, color: "var(--text-2)" }}
           >
             {fmtNum(totalRules)} rule{totalRules === 1 ? "" : "s"} ·{" "}
             {fmtNum(s.pendingSuggestionsCount ?? 0)} suggestion
@@ -232,9 +233,7 @@ export function RulesPage() {
           {s.tab === "templates" ? <RuleTemplatesTab /> : null}
 
           {s.tab === "suggestions" ? (
-            <div className="p-4">
-              <SuggestionsCard onReview={(sug) => s.setReviewing(sug)} />
-            </div>
+            <SuggestionsGrid onReview={(sug) => s.setReviewing(sug)} />
           ) : null}
 
           {/* Stage 10 audit fix (Issue 15): Automation tab body.

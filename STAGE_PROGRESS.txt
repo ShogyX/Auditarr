@@ -262,7 +262,7 @@ Stage 34 — Automation lives inside Rules (commit 046d995)
     * /automation still redirects to /rules?tab=automation
     * sidebar nav no longer has an Automation top-level entry
 
-Stage 35 — Optimization page redesign (commit pending push)
+Stage 35 — Optimization page redesign (commit 96bf629)
 -----------------------------------------------------------
 - OptimizationPage retitled "Optimization queue"; sub rewritten
   to "ffmpeg-driven re-encodes for files flagged by your rules.
@@ -293,21 +293,41 @@ Stage 35 — Optimization page redesign (commit pending push)
   title, the Pause-worker button, and Suggested candidates card
   render. Screenshot at /tmp/auditarr-shots/stage35-optimization.png.
 
+Stage 36 — Rules improvements (commit pending push)
+---------------------------------------------------
+- New ``SuggestionsGrid`` component renders the Rules →
+  Suggestions tab as a responsive card grid (~3 across at
+  wide viewport, auto-fill at minmax(340px, 1fr)). Matches the
+  Rules.png reference; replaces the dashboard SuggestionsCard
+  list view that was previously embedded here.
+- Each card surfaces: heuristic pill + AI badge, confidence
+  pct in mono, suggestion name, derived rationale (built from
+  the suggestion's heuristic + evidence), files-affected +
+  est-runtime stats, and Apply / Review / Dismiss actions
+  matching the design picture.
+- Priority explainer banner at the top of the tab spells out
+  the triage+tag-filter use case per the spec: "low-priority
+  rules tag broadly; higher-priority rules filter on those
+  tags to act targeted."
+- RulesPage page heading bumped 24→26px, weight 500→600, color
+  promoted from default → var(--text); subtitle 13.5→14px and
+  promoted from --muted → --text-2. Brighter, more readable.
+- Dropped the unused SuggestionsCard import from RulesPage —
+  the dashboard variant still owns the dashboard's slot.
+- Typecheck/lint clean, 560 unit tests pass.
+- Playwright e2e/stage36-rules.spec.ts confirms the grid +
+  explainer render. Screenshot at
+  /tmp/auditarr-shots/stage36-rules-suggestions.png.
+
 ==============================================================================
 ACTIVE STAGE
 ==============================================================================
 
-Stage 36 — Rules improvements (suggestions cards + priority explainer)
+Stage 37 — Files page (text size, category colors, popover behavior)
 
 ==============================================================================
 PENDING STAGES (do in this order)
 ==============================================================================
-
-Stage 36 — Rules improvements
-  * bigger / brighter text
-  * Suggestions tab → card-based grid (not list)
-  * priority explainer: multi-rule triage + tag filtering for
-    later targeted rules
 
 Stage 37 — Files page polish
   * bigger text
