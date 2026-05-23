@@ -422,22 +422,32 @@ function ValuesInner({
   const stateOf = (key: string): TriState =>
     valueState?.get(key) ?? "off";
 
-  // Stage 20 — Select-all bulk action. When at least one row is
-  // off, "Select all" includes every visible row. When everything is
-  // included already, "Select all" wipes the column's filter.
+  // Stage 20 — Select-all bulk action. The Cycle helper rotates
+  // off→include→exclude→off; calling it the right number of times
+  // forces a row to a specific target state without surprises.
+  // (Calling once on an "exclude" row would land on "off"; calling
+  // twice lands on "include", and so on.)
   const allIncluded =
     rows.length > 0 && rows.every((r) => stateOf(r.key) === "include");
+
+  function cycleTo(target: TriState, current: TriState) {
+    // Number of cycle clicks to reach ``target`` from ``current``.
+    const order: TriState[] = ["off", "include", "exclude"];
+    const from = order.indexOf(current);
+    const to = order.indexOf(target);
+    return (to - from + 3) % 3;
+  }
+
   function onSelectAll() {
-    if (allIncluded) {
-      for (const r of rows) {
-        if (stateOf(r.key) !== "off") onCycleValue?.(r.key);
-      }
-      return;
-    }
+    // Click semantics: ON → all included; OFF (when allIncluded) →
+    // every row to "off" regardless of whether it was include or
+    // exclude. This avoids the old destructive bug where mixed
+    // state could end up "all excluded".
+    const target: TriState = allIncluded ? "off" : "include";
     for (const r of rows) {
-      // Cycle each off row to include. Skip rows already included or
-      // explicitly excluded.
-      if (stateOf(r.key) === "off") onCycleValue?.(r.key);
+      const current = stateOf(r.key);
+      const ticks = cycleTo(target, current);
+      for (let i = 0; i < ticks; i++) onCycleValue?.(r.key);
     }
   }
 

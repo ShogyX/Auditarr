@@ -96,7 +96,10 @@ export function TopPlayersPanel() {
         } as PlayerRow);
       r.total += cell.count;
       if (cell.decision === "transcode") r.transcode += cell.count;
-      else if (cell.decision === "direct" || cell.decision === "direct_play") {
+      else if (
+        cell.decision === "direct_play" ||
+        cell.decision === "direct_stream"
+      ) {
         r.direct += cell.count;
       }
       byKind.set(cell.device_kind, r);

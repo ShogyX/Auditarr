@@ -67,6 +67,8 @@ export function ConnectorDirectoryPopover({
         aria-expanded={open}
         aria-haspopup="menu"
         aria-controls={menuId}
+        aria-label="Add integration"
+        data-connector-trigger
         className={cn(
           "inline-flex items-center gap-1.5 px-3 h-8 rounded-[5px] text-[12.5px]",
           "border border-border bg-accent text-accent-fg hover:opacity-90 transition-opacity",

@@ -59,6 +59,20 @@ export function HousekeepingActionsCard() {
             variant="primary"
             disabled={runHousekeeping.isPending}
             onClick={() => {
+              // Housekeeping deletes audit/playback/notification
+              // rows older than each retention window. The action
+              // is irreversible — gate it behind a confirm so a
+              // misclick doesn't wipe history.
+              if (
+                !window.confirm(
+                  "Run housekeeping now? This deletes audit-log, " +
+                    "playback-event, and notification-delivery rows " +
+                    "older than each retention window. The deleted " +
+                    "rows cannot be recovered.",
+                )
+              ) {
+                return;
+              }
               runHousekeeping.mutate(undefined, {
                 onSuccess: (report) => {
                   toast(

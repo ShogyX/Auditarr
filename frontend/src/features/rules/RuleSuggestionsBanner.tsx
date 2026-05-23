@@ -50,16 +50,20 @@ export function RuleSuggestionsBanner({
   if (top3.length === 0) return null;
 
   function severityFor(s: RuleSuggestion): string {
-    // Each suggestion's definition.actions array carries an
-    // optional set_severity payload; surface the first one as
-    // the banner's severity pill. Fallback: "info".
-    const actions = (s.definition?.actions ?? []) as Array<{
-      type?: string;
-      params?: Record<string, unknown>;
-    }>;
-    for (const a of actions) {
-      const sev = a?.params?.severity;
-      if (typeof sev === "string" && sev.length > 0) return sev;
+    // Each suggestion's actions array carries an optional
+    // set_severity action; surface its severity as the banner's
+    // pill. The Action union has ``severity`` flat at the top
+    // (``{type:"set_severity", severity:"warn"}``), not nested
+    // under ``params``. Fallback: "info".
+    for (const a of s.definition?.actions ?? []) {
+      if (
+        a &&
+        typeof a === "object" &&
+        (a as { type?: string }).type === "set_severity"
+      ) {
+        const sev = (a as { severity?: string }).severity;
+        if (typeof sev === "string" && sev.length > 0) return sev;
+      }
     }
     return "info";
   }

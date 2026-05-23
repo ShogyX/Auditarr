@@ -341,8 +341,31 @@ class RulesService:
                         await self._session.delete(row)
 
             # Apply severity + tags to the media row.
-            media_file.severity = aggregate.severity or "ok"
-            media_file.severity_rank = aggregate.severity_rank
+            #
+            # Stage 22 (audit fix) — when this pass evaluated a SUBSET
+            # of rules (e.g. ``evaluate_rule`` firing one rule against
+            # every file), the aggregate only carries that subset's
+            # severity contribution. Naïvely writing it would clobber
+            # severity contributed by OTHER still-matching rules,
+            # silently demoting them to "ok". We compute the file's
+            # true severity from the union of (this pass's matches)
+            # plus the surviving RuleEvaluation rows for rules NOT in
+            # this pass.
+            file_severity = aggregate.severity or "ok"
+            file_severity_rank = aggregate.severity_rank
+            other_evals = await self._session.execute(
+                select(RuleEvaluation).where(
+                    RuleEvaluation.media_file_id == media_file.id,
+                    ~RuleEvaluation.rule_id.in_(evaluated_rule_ids),
+                )
+            )
+            for other in other_evals.scalars().all():
+                rank = SEVERITY_LEVELS.get(other.severity or "ok", 0)
+                if rank > file_severity_rank:
+                    file_severity = other.severity or "ok"
+                    file_severity_rank = rank
+            media_file.severity = file_severity
+            media_file.severity_rank = file_severity_rank
 
             for tag in aggregate.add_tags:
                 await self._upsert_tag(media_file.id, tag)

@@ -113,6 +113,12 @@ export function useScanProgressWs(): void {
             recentlyCompleted: false,
             percent: null,
             filesTotalEstimate: null,
+            // Clear the runId too so the Topbar's "Scanning…"
+            // state derived from ``runId !== null`` returns to
+            // idle. Without this the Run-scan button stays stuck
+            // and only navigates to the stale scan page.
+            runId: null,
+            libraryId: null,
           }));
         }, 5000);
         return;

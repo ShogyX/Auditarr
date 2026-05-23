@@ -80,7 +80,20 @@ class ApiClient {
     const response = await fetch(url, { ...init, headers, credentials: "include" });
     const isJson = response.headers.get("content-type")?.includes("application/json");
 
-    if (response.status === 401 && retry && tokens?.refreshToken && !path.startsWith("/auth/")) {
+    // Allow refresh on every /auth/* endpoint *except* the ones
+    // that themselves participate in the refresh cycle. The
+    // original ``!path.startsWith("/auth/")`` was too broad — it
+    // also blocked /auth/me, which is the first call the app
+    // makes on hydration; an expired access token but valid
+    // refresh token would silently 401 and the user would land
+    // back on /login.
+    const isRefreshIneligible =
+      path === "/auth/login" ||
+      path === "/auth/refresh" ||
+      path === "/auth/register" ||
+      path === "/auth/forgot" ||
+      path === "/auth/reset-password";
+    if (response.status === 401 && retry && tokens?.refreshToken && !isRefreshIneligible) {
       const refreshed = await this.refreshTokens();
       if (refreshed) {
         return this.request<T>(path, init, false);
