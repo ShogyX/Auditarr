@@ -423,6 +423,14 @@ export function useMediaList(
       return apiClient.get<MediaPage>(`/media${qs ? `?${qs}` : ""}`);
     },
     staleTime: 10_000,
+    // Stage 37 review fix — keep the previous page's data visible
+    // while a new filter combination fetches. Without this, every
+    // filter change drops ``data`` to undefined → FilesTable's
+    // ``isLoading`` branch fires → the entire <thead> is unmounted →
+    // the column-header popover loses its open state. Holding on to
+    // the previous result keeps the table (and its popovers)
+    // mounted across filter changes.
+    placeholderData: (prev) => prev,
     ...options,
   });
 }

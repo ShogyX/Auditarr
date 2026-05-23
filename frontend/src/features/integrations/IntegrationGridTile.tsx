@@ -17,7 +17,7 @@
  * The bottom action bar holds Sync now / Edit / Pause / Delete.
  */
 
-import { useState } from "react";
+import { Fragment, useState } from "react";
 
 import { Icon } from "@/components/ui/Icon";
 import { Pill, Tag } from "@/components/ui/Pill";
@@ -271,7 +271,89 @@ function DrillIn({ integration }: { integration: Integration }) {
   if (integration.kind === "virustotal") {
     return <VirusTotalDrillIn />;
   }
-  return null;
+  // Stage 32 review fix — every other kind (tdarr / prowlarr /
+  // qbittorrent / webhook / ai-provider) now also surfaces a
+  // generic config summary so the spec's "configured settings
+  // for the integrations should be auto displayed under the
+  // integration" applies to every tile, not just the well-known
+  // ones.
+  return <GenericConfigDrillIn integration={integration} />;
+}
+
+/** Stage 32 review fix — fallback drill-in that lists the non-
+ *  secret entries from ``integration.config`` so the operator can
+ *  see at a glance what's configured (host, port, base path,
+ *  custom endpoints, etc.) without opening the edit dialog.
+ *  Hides empty / null values + anything that looks like a secret. */
+function GenericConfigDrillIn({ integration }: { integration: Integration }) {
+  const cfg = integration.config ?? {};
+  const entries = Object.entries(cfg).filter(([k, v]) => {
+    if (v === null || v === undefined || v === "") return false;
+    if (/secret|token|api[_-]?key|password|webhook[_-]?secret/i.test(k)) {
+      return false;
+    }
+    return true;
+  });
+  if (entries.length === 0) {
+    return (
+      <div
+        style={{
+          borderTop: "1px solid var(--border)",
+          background: "var(--surface-sunk)",
+          padding: "12px 16px",
+          fontSize: 12,
+          color: "var(--muted)",
+        }}
+      >
+        No additional configuration. Edit to add settings.
+      </div>
+    );
+  }
+  return (
+    <div
+      style={{
+        borderTop: "1px solid var(--border)",
+        background: "var(--surface-sunk)",
+        padding: "12px 16px",
+        display: "grid",
+        gridTemplateColumns: "minmax(0, 1fr) minmax(0, 2fr)",
+        gap: "6px 12px",
+        fontSize: 12,
+      }}
+    >
+      {entries.map(([k, v]) => (
+        <Fragment key={k}>
+          <span
+            style={{
+              color: "var(--muted-2)",
+              fontFamily: "var(--font-mono)",
+              textTransform: "lowercase",
+            }}
+          >
+            {k}
+          </span>
+          <span
+            className="truncate"
+            style={{
+              color: "var(--text-2)",
+              fontFamily: "var(--font-mono)",
+            }}
+            title={String(v)}
+          >
+            {formatConfigValue(v)}
+          </span>
+        </Fragment>
+      ))}
+    </div>
+  );
+}
+
+function formatConfigValue(v: unknown): string {
+  if (v === null || v === undefined) return "—";
+  if (typeof v === "boolean") return v ? "true" : "false";
+  if (Array.isArray(v)) return v.length === 0 ? "[]" : v.join(", ");
+  if (typeof v === "object") return JSON.stringify(v);
+  return String(v);
 }
 
 /** Stage 21 — per-integration path mapping editor wrapped in the
@@ -299,7 +381,7 @@ function InlinePathMappings({ integrationId }: { integrationId: string }) {
 }
 
 /** Stage 21 — inline VT quota + queue display, lifted from the
- *  page-level VirusTotalCard so its information lives inside the
+ *  page-level VT card so its information lives inside the
  *  VirusTotal tile rather than in a separate card below the grid.
  *
  *  Stage 32 — the quota rows and the "Files awaiting lookup"
@@ -365,21 +447,20 @@ function VirusTotalDrillIn() {
           gap: 12,
         }}
       >
+        {/* Stage 32 review fix — per-window quota rows are now
+            informational only. Clicking "Per-minute" to see a
+            file list never made sense; the dedicated "Files
+            looked up" link at the bottom opens the done feed. */}
         {rows.map((r) => {
           const pct = r.cap > 0 ? Math.min(100, Math.round((r.used / r.cap) * 100)) : 0;
           const sev = pct >= 90 ? "var(--sev-error)" : pct >= 60 ? "var(--sev-warn)" : "var(--accent)";
           return (
-            <button
+            <div
               key={r.label}
-              type="button"
-              onClick={() => openDrawer("done")}
-              title="View files VirusTotal has already looked up"
               style={{
-                all: "unset",
                 display: "flex",
                 flexDirection: "column",
                 gap: 4,
-                cursor: "pointer",
               }}
             >
               <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 8 }}>
@@ -409,7 +490,7 @@ function VirusTotalDrillIn() {
                   aria-valuemax={r.cap}
                 />
               </div>
-            </button>
+            </div>
           );
         })}
         <button
@@ -443,11 +524,30 @@ function VirusTotalDrillIn() {
             {fmtNum(data.queue_size)}
           </div>
         </button>
-        {data.last_check_at ? (
-          <div style={{ fontSize: 11.5, color: "var(--muted-2)" }}>
-            Last lookup: {new Date(data.last_check_at).toLocaleString()}
-          </div>
-        ) : null}
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 8,
+            fontSize: 11.5,
+            color: "var(--muted-2)",
+          }}
+        >
+          <span>
+            {data.last_check_at
+              ? `Last lookup: ${new Date(data.last_check_at).toLocaleString()}`
+              : "No lookups yet"}
+          </span>
+          <button
+            type="button"
+            onClick={() => openDrawer("done")}
+            className="btn btn-ghost btn-sm"
+            title="View files VirusTotal has already looked up"
+          >
+            View looked-up files →
+          </button>
+        </div>
       </div>
       <VirustotalQueueDrawer
         open={drawerOpen}

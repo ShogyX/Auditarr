@@ -2,9 +2,10 @@
  * Stage 12 audit fix (Issue 17) — Updater panel.
  *
  * Extracted from ``HelpPage`` (where it had been a nested helper).
- * Now consumed by ``ChangelogPage`` — the natural home for "what
- * version am I running, what's available, what changed". Behavior
- * is unchanged from the original; only the file location moved.
+ * Mounted by Settings → Updates (Stage 27) — the natural home for
+ * "what version am I running, what's available, what changed".
+ * Behavior is unchanged from the original; only the file location
+ * moved.
  */
 
 import { Button } from "@/components/ui/Button";

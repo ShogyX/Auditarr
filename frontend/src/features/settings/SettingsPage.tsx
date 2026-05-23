@@ -590,8 +590,8 @@ function HousekeepingCard({ config }: { config: SystemConfig["housekeeping"] }) 
 // account page was the avatar button in TopNav — operators who
 // don't think to click their initials never found the password
 // and sessions surfaces. This card lives in Settings → Security
-// next to the VirusTotal stub so account security is grouped
-// with the rest of the security surface.
+// so account security is grouped with the rest of the security
+// surface.
 //
 // We deliberately don't duplicate the forms — they live in
 // ``AccountPage`` and any change there benefits both surfaces.

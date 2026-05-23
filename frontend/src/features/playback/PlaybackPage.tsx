@@ -81,10 +81,16 @@ export function PlaybackPage() {
           className="pulse-strip"
           style={{ marginBottom: 0, gridTemplateColumns: "repeat(4, 1fr)" }}
         >
+          {/* Stage 30 review fix — each tile now drills into a
+              DIFFERENT underlying reason. Playbacks → daily decision
+              trend; Transcoded → top-transcoded files; Transcode
+              rate → decision trend (the rate is the trend's
+              transcode share); Top offenders → device matrix
+              (which devices are causing the bulk of transcodes). */}
           <ClickableStat
             label="Playbacks (30d)"
             value={fmtNum(totals.plays)}
-            title="Open the Decision-trend tab — every day, every decision."
+            title="Open the Decision-trend chart — every day, every decision."
             onClick={() => focusStats("trend")}
           />
           <ClickableStat
@@ -108,8 +114,8 @@ export function PlaybackPage() {
           <ClickableStat
             label="Top offenders"
             value={fmtNum(offenderCount)}
-            title="Open the Top-transcoded list."
-            onClick={() => focusStats("transcoded")}
+            title="Open the Device matrix — which devices drive the transcode load."
+            onClick={() => focusStats("devices")}
           />
         </div>
         {/* Stage 20 — main row: PlaybackStatsCard (chart + tabs) on

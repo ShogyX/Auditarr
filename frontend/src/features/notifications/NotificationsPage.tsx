@@ -88,45 +88,47 @@ export function NotificationsPage() {
         }
       />
       <div className="p-6 flex flex-col gap-6">
-        {(channels.data?.length ?? 0) > 0 ? (
-          <div
-            className="pulse-strip"
-            style={{ marginBottom: 0, gridTemplateColumns: "repeat(4, 1fr)" }}
-          >
-            <div className="pulse-cell">
-              <div className="pulse-label">Configured</div>
-              <div className="pulse-value">{fmtNum(stats.configured)}</div>
-            </div>
-            <div className="pulse-cell">
-              <div className="pulse-label">Enabled</div>
-              <div className="pulse-value">{fmtNum(stats.enabled)}</div>
-            </div>
-            <div className="pulse-cell">
-              <div className="pulse-label">Last OK</div>
-              <div
-                className="pulse-value"
-                style={{ color: stats.ok > 0 ? "var(--sev-ok)" : undefined }}
-              >
-                {fmtNum(stats.ok)}
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => setDeliveriesOpen(true)}
-              className="pulse-cell"
-              title="View the full delivery log"
-              style={{
-                textAlign: "left",
-                background: "var(--surface)",
-                cursor: "pointer",
-                border: 0,
-              }}
-            >
-              <div className="pulse-label">Recent deliveries</div>
-              <div className="pulse-value">{fmtAgo(stats.lastDelivery)}</div>
-            </button>
+        {/* Stage 33 review fix — the pulse strip now renders even on
+            a fresh install (0 channels) so the operator can still
+            click the Recent-deliveries tile to inspect why nothing
+            has fired yet. The zeros are honest, not noise. */}
+        <div
+          className="pulse-strip"
+          style={{ marginBottom: 0, gridTemplateColumns: "repeat(4, 1fr)" }}
+        >
+          <div className="pulse-cell">
+            <div className="pulse-label">Configured</div>
+            <div className="pulse-value">{fmtNum(stats.configured)}</div>
           </div>
-        ) : null}
+          <div className="pulse-cell">
+            <div className="pulse-label">Enabled</div>
+            <div className="pulse-value">{fmtNum(stats.enabled)}</div>
+          </div>
+          <div className="pulse-cell">
+            <div className="pulse-label">Last OK</div>
+            <div
+              className="pulse-value"
+              style={{ color: stats.ok > 0 ? "var(--sev-ok)" : undefined }}
+            >
+              {fmtNum(stats.ok)}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setDeliveriesOpen(true)}
+            className="pulse-cell"
+            title="View the full delivery log"
+            style={{
+              textAlign: "left",
+              background: "var(--surface)",
+              cursor: "pointer",
+              border: 0,
+            }}
+          >
+            <div className="pulse-label">Recent deliveries</div>
+            <div className="pulse-value">{fmtAgo(stats.lastDelivery)}</div>
+          </button>
+        </div>
 
         <ConfiguredChannelsCard
           channels={channels}

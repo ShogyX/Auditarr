@@ -74,7 +74,7 @@ export function ConfiguredChannelsCard({
   }
 
   return (
-    <div className="integrations-grid" style={{ display: "grid", gap: 16 }}>
+    <div className="integrations-grid">
       {channels.data.map((c) => (
         <NotificationChannelTile
           key={c.id}

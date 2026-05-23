@@ -19,7 +19,6 @@ import { AvatarMenu } from "@/components/shell/AvatarMenu";
 import { Mascot } from "@/components/shell/Mascot";
 import { IconI, type IconName as IconIName } from "@/components/ui/IconI";
 import { useSystemVersion } from "@/hooks/useSystem";
-import { useUpdaterStatus } from "@/hooks/useUpdater";
 import { useCommandPaletteStore } from "@/stores/commandPaletteStore";
 import { cn } from "@/lib/cn";
 
@@ -46,8 +45,6 @@ export function Sidebar({ stats }: SidebarProps) {
   // Selecting the action (``setOpen``) rather than the ``open`` flag —
   // we want the function the button invokes, not the boolean state.
   const openCommandPalette = useCommandPaletteStore((state) => state.setOpen);
-  const updaterStatus = useUpdaterStatus();
-  const updateAvailable = updaterStatus.data?.has_update ?? false;
   const systemVersion = useSystemVersion();
   const liveVersion =
     systemVersion.data?.app_version ?? systemVersion.data?.sdk_version;
@@ -86,7 +83,6 @@ export function Sidebar({ stats }: SidebarProps) {
                   countSev={severityForBadge(
                     item.badgeKey ? (stats?.[item.badgeKey] ?? 0) : 0,
                   )}
-                  dot={item.key === "changelog" && updateAvailable}
                   end={item.path === "/"}
                 />
               ))}

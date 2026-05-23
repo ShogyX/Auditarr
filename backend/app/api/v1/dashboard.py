@@ -83,6 +83,34 @@ async def libraries(
 
 
 @router.get(
+    "/severity-by-category",
+    summary="Per-category severity counts (media / subtitle / image / metadata / junk)",
+)
+async def severity_by_category(
+    _user: CurrentUser, session: SessionDep
+) -> dict[str, dict]:
+    """Stage 38 review fix — severity counts split per category.
+
+    Drives the Library Health card's Media vs Subtitles donuts so
+    each panel paints from a real category-filtered slice instead
+    of the whole-library proxy the dashboard ran on initially.
+    """
+    rows = await DashboardStats(session).severity_by_category()
+    return {
+        category: {
+            "ok": counts.ok,
+            "info": counts.info,
+            "warn": counts.warn,
+            "high": counts.high,
+            "error": counts.error,
+            "crit": counts.crit,
+            "total": counts.total,
+        }
+        for category, counts in rows.items()
+    }
+
+
+@router.get(
     "/integrations",
     response_model=list[IntegrationHealthRead],
     summary="Integration health snapshot",

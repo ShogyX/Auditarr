@@ -32,6 +32,7 @@ import {
   useDashboardOverview,
   useDashboardRecentJobRuns,
   useDashboardRecentScans,
+  useDashboardSeverityByCategory,
   useDashboardTopRules,
   type CategoryBreakdown,
   type SeverityCounts,
@@ -118,10 +119,17 @@ export function DashboardPage() {
   // range. Pulse strip + decision trend chart + top-transcoded
   // hero list all read through this lens.
   const [range, setRange] = useState<RangeWindow>("30d");
+  // Stage 38 review fix — custom date-range picker. When non-null
+  // it overrides the preset; clicking a preset clears it.
+  const [customRange, setCustomRange] = useState<{
+    start: string;
+    end: string;
+  } | null>(null);
   const navigate = useNavigate();
 
   const overview = useDashboardOverview();
   const composition = useDashboardComposition(null);
+  const severityByCategory = useDashboardSeverityByCategory();
   const topRules = useDashboardTopRules(5);
   const recentScans = useDashboardRecentScans(4);
   const recentJobs = useDashboardRecentJobRuns(4);
@@ -136,8 +144,18 @@ export function DashboardPage() {
   const codecCategories = useDashboardCategories(20);
   // Trend + offenders ride the range selector. ``0`` means "all
   // time" — the backend's decision-trend endpoint treats it as
-  // unbounded.
-  const rangeDays = windowToDays(range);
+  // unbounded. A custom range overrides the preset and computes
+  // a day-span from the picker dates.
+  const rangeDays = customRange
+    ? Math.max(
+        1,
+        Math.ceil(
+          (new Date(customRange.end).getTime() -
+            new Date(customRange.start).getTime()) /
+            (24 * 3600 * 1000),
+        ),
+      )
+    : windowToDays(range);
   const decisionTrendDays = rangeDays === 0 ? 365 : rangeDays;
   const decisionTrend = useDecisionTrend({ days: decisionTrendDays });
   const topTranscoded = useTopTranscoded({
@@ -166,21 +184,25 @@ export function DashboardPage() {
   const totalSize = overview.data?.total_size_bytes ?? 0;
 
   // Stage 38 — single windowed total used by the hero strip and
-  // pulse cells. ``rangeDays=0`` (All) sums every loaded point.
+  // pulse cells. ``rangeDays=0`` (All) sums every loaded point and
+  // intentionally skips the delta — comparing all-time to nothing
+  // isn't a meaningful number.
+  const isAllTime = rangeDays === 0;
   const trendCurrent = aggregateDecisionTrend(
     decisionTrend.data?.points ?? [],
-    rangeDays === 0 ? Number.MAX_SAFE_INTEGER : rangeDays,
+    isAllTime ? Number.MAX_SAFE_INTEGER : rangeDays,
   );
-  const trendPrev = aggregateDecisionTrend(
-    decisionTrend.data?.points ?? [],
-    rangeDays === 0 ? 1 : rangeDays,
-    rangeDays === 0 ? 0 : rangeDays,
-  );
+  const trendPrev = isAllTime
+    ? null
+    : aggregateDecisionTrend(
+        decisionTrend.data?.points ?? [],
+        rangeDays,
+        rangeDays,
+      );
 
-  const transcodesDelta = pctChange(
-    trendCurrent.transcode,
-    trendPrev.transcode,
-  );
+  const transcodesDelta = trendPrev
+    ? pctChange(trendCurrent.transcode, trendPrev.transcode)
+    : null;
 
   const integrationIssues =
     (integrations.data ?? []).filter(
@@ -252,13 +274,23 @@ export function DashboardPage() {
         <div style={{ fontSize: 13, color: "var(--muted)" }}>
           Showing{" "}
           <strong style={{ color: "var(--text)" }}>
-            {windowLabel(range).toLowerCase() === "all"
-              ? "all time"
-              : `last ${windowLabel(range).toLowerCase()}`}
+            {customRange
+              ? `${customRange.start} → ${customRange.end}`
+              : windowLabel(range).toLowerCase() === "all"
+                ? "all time"
+                : `last ${windowLabel(range).toLowerCase()}`}
           </strong>
           .
         </div>
-        <DashboardRangeSelector value={range} onChange={setRange} />
+        <DashboardRangeSelector
+          value={range}
+          onChange={(v) => {
+            setRange(v);
+            setCustomRange(null);
+          }}
+          customRange={customRange}
+          onCustomRangeChange={(r) => setCustomRange(r)}
+        />
       </div>
 
       {/* ── Pulse strip ───────────────────────────────────── */}
@@ -323,19 +355,26 @@ export function DashboardPage() {
             <span className="unit">events</span>
           </div>
           <div className="pulse-foot">
-            <Delta pct={transcodesDelta} /> vs prev {windowLabel(range)}
+            {transcodesDelta !== null ? (
+              <>
+                <Delta pct={transcodesDelta} /> vs prev {windowLabel(range)}
+              </>
+            ) : (
+              <span style={{ color: "var(--muted-2)" }}>all time</span>
+            )}
           </div>
         </PulseCell>
 
         <PulseCell
-          label="Reclaimable"
+          label="Reclaimable (est.)"
           onClick={() => navigate("/optimization")}
         >
           <div className="pulse-value tabular">
             {fmtBytes(reclaimableBytes)}
           </div>
           <div className="pulse-foot">
-            across {heroTop.length} fat title{heroTop.length === 1 ? "" : "s"}
+            estimated across {heroTop.length} fat title
+            {heroTop.length === 1 ? "" : "s"}
           </div>
         </PulseCell>
       </div>
@@ -395,20 +434,30 @@ export function DashboardPage() {
                 value={fmtNum(
                   trendCurrent.directPlay + trendCurrent.transcode,
                 )}
-                deltaPct={pctChange(
-                  trendCurrent.directPlay + trendCurrent.transcode,
-                  trendPrev.directPlay + trendPrev.transcode,
-                )}
+                deltaPct={
+                  trendPrev
+                    ? pctChange(
+                        trendCurrent.directPlay + trendCurrent.transcode,
+                        trendPrev.directPlay + trendPrev.transcode,
+                      )
+                    : null
+                }
+                deltaLabel={`vs prev ${windowLabel(range)}`}
                 invert
               />
               <HeroStat
                 label="Transcoded"
                 value={fmtNum(trendCurrent.transcode)}
                 unit="events"
-                deltaPct={pctChange(
-                  trendCurrent.transcode,
-                  trendPrev.transcode,
-                )}
+                deltaPct={
+                  trendPrev
+                    ? pctChange(
+                        trendCurrent.transcode,
+                        trendPrev.transcode,
+                      )
+                    : null
+                }
+                deltaLabel={`vs prev ${windowLabel(range)}`}
               />
               <HeroStat
                 label="Avg bitrate served"
@@ -523,22 +572,24 @@ export function DashboardPage() {
             }}
             className="library-health-grid"
           >
+            {/* Stage 38 review fix — real per-category severity from
+                the new ``/dashboard/severity-by-category`` endpoint.
+                Falls back to the whole-library proxy only when the
+                endpoint is missing (older backends). */}
             <HealthDonutPanel
               title="Media"
               hint="movies · shows · music"
-              counts={sevCounts}
-              total={totalFiles}
+              counts={
+                severityByCategory.data?.media ?? sevCounts
+              }
+              total={(severityByCategory.data?.media?.total ?? totalFiles)}
             />
             <HealthDonutPanel
               title="Subtitles & metadata"
               hint="subs · images · sidecars"
-              counts={deriveNonMediaSeverityCounts(composition.data)}
+              counts={combineNonMediaCounts(severityByCategory.data)}
               total={
-                (composition.data?.subtitles_internal_external?.external ?? 0) +
-                (composition.data?.subtitle_formats ?? []).reduce(
-                  (a, r) => a + r.count,
-                  0,
-                )
+                combineNonMediaCounts(severityByCategory.data)?.total ?? 0
               }
             />
             <div>
@@ -727,12 +778,19 @@ function HeroStat({
   value,
   unit,
   deltaPct,
+  deltaLabel = "vs prev",
   invert,
 }: {
   label: string;
   value: string;
   unit?: string;
   deltaPct: number | null;
+  /** Stage 38 review fix — hero stat captions used to hardcode
+   *  "vs prev 30d" regardless of the selected range; the caller
+   *  now passes the correct label (e.g. "vs prev 7D" / "vs prev
+   *  All"). Defaults to the generic phrasing for legacy
+   *  callers. */
+  deltaLabel?: string;
   invert?: boolean;
 }) {
   return (
@@ -744,7 +802,7 @@ function HeroStat({
       </div>
       {deltaPct !== null ? (
         <div className="hero-stat-d">
-          <Delta pct={deltaPct} invert={invert} /> vs prev 30d
+          <Delta pct={deltaPct} invert={invert} /> {deltaLabel}
         </div>
       ) : (
         <div className="hero-stat-d">—</div>
@@ -1147,33 +1205,40 @@ function HealthDonutPanel({
   );
 }
 
-/** Stage 38 — derive a non-media (subtitles / metadata / images /
- *  junk) severity slice from the composition payload. The backend
- *  doesn't yet expose per-category severity, so we fall back to
- *  attribution heuristics: file counts that aren't main media
- *  tracks (subtitle_formats etc) act as a proxy for the cohort
- *  size; severity within the cohort isn't broken out, so we
- *  return a flat distribution. Better than nothing while the
- *  category-filtered endpoint is added in a follow-up. */
-function deriveNonMediaSeverityCounts(
-  composition: ReturnType<typeof useDashboardComposition>["data"],
+/** Stage 38 review fix — sum the non-media category buckets
+ *  (subtitle + image + metadata + junk + unknown) returned by the
+ *  new ``/dashboard/severity-by-category`` endpoint into a single
+ *  SeverityCounts for the right-hand donut. Returns undefined when
+ *  the endpoint hasn't loaded yet so the donut renders empty
+ *  instead of pretending to have data. */
+function combineNonMediaCounts(
+  rows: Record<string, SeverityCounts> | undefined,
 ): SeverityCounts | undefined {
-  if (!composition) return undefined;
-  const subFiles = composition.subtitle_formats.reduce(
-    (a, r) => a + r.count,
-    0,
-  );
-  const orphans = composition.orphan_count;
-  const total = subFiles + orphans;
-  return {
-    ok: subFiles,
+  if (!rows) return undefined;
+  const out: SeverityCounts = {
+    ok: 0,
     info: 0,
-    warn: orphans,
+    warn: 0,
     high: 0,
     error: 0,
     crit: 0,
-    total,
+    total: 0,
   };
+  const NON_MEDIA = ["subtitle", "image", "metadata", "junk", "unknown"];
+  let seenAny = false;
+  for (const key of NON_MEDIA) {
+    const c = rows[key];
+    if (!c) continue;
+    seenAny = true;
+    out.ok += c.ok;
+    out.info += c.info;
+    out.warn += c.warn;
+    out.high += c.high;
+    out.error += c.error;
+    out.crit += c.crit;
+    out.total += c.total;
+  }
+  return seenAny ? out : undefined;
 }
 
 /** Stage 38 — turn the codec CategoryBreakdown rows into the same

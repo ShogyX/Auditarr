@@ -111,7 +111,13 @@ export function FilesTable({
     visibleColumns.includes(c.key as FilesColumnKey),
   );
 
-  if (list.isLoading) {
+  // Stage 37 review fix — only show the full-replacement Loading
+  // state on the FIRST load (no data ever). On subsequent refetches
+  // (e.g. operator changes a filter), keep the previous data
+  // visible so the <thead> + column-header popovers stay mounted.
+  // ``useMediaList`` pairs with ``placeholderData: (prev) => prev``
+  // to make this branch true only on cold start.
+  if (list.isLoading && !list.data) {
     return (
       <CardBodyFlush>
         <div className="px-4 py-12">

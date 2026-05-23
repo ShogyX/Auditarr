@@ -168,31 +168,41 @@ export function FilesColumnFilter(props: FilesColumnFilterProps) {
 
   // Click-outside + Escape close. The popover is portaled out so
   // both the trigger and the popover have to be checked.
-  // Stage 37 — switch to a ``pointerdown`` listener with a slight
-  // RAF delay so React has time to commit the popover refs before
-  // we evaluate ``contains``. The previous ``mousedown`` listener
-  // raced the React commit on the very first interaction and
-  // could observe ``popoverRef.current === null`` mid-render.
+  //
+  // Stage 37 review fix — the previous implementation deferred the
+  // close decision via requestAnimationFrame. That introduced a
+  // race: clicking a value row triggers a parent state update +
+  // re-render, and by the time the RAF callback runs, the target
+  // DOM node has been detached and remounted. ``popoverRef.current
+  // .contains(detachedTarget)`` is then ``false`` even though the
+  // click was conceptually inside the popover, so the popover
+  // closes.
+  //
+  // The fix is to make the decision SYNCHRONOUSLY at pointerdown,
+  // before React processes the click and re-renders. At that
+  // moment the DOM is stable and ``contains()`` reflects the
+  // gesture's actual origin. We also short-circuit immediately
+  // on the click target being either the trigger or anywhere
+  // under the portaled popover wrapper.
   useEffect(() => {
     if (!open) return;
-    const onDoc = (e: PointerEvent) => {
-      const target = e.target as Node;
-      // Defer one task so any pending React commit (caused by
-      // the same gesture, e.g. a cycleSeverity state update)
-      // finishes before we evaluate refs. Then re-check.
-      requestAnimationFrame(() => {
-        if (rootRef.current?.contains(target)) return;
-        if (popoverRef.current?.contains(target)) return;
-        setOpen(false);
-      });
+    const onDoc = (e: Event) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (rootRef.current?.contains(target)) return;
+      if (popoverRef.current?.contains(target)) return;
+      setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setOpen(false);
     };
-    document.addEventListener("pointerdown", onDoc);
+    // ``pointerdown`` fires before ``mousedown`` and before
+    // React's synthetic ``onClick`` chain — the perfect place to
+    // observe the gesture's origin while the DOM is still stable.
+    document.addEventListener("pointerdown", onDoc, true);
     document.addEventListener("keydown", onKey);
     return () => {
-      document.removeEventListener("pointerdown", onDoc);
+      document.removeEventListener("pointerdown", onDoc, true);
       document.removeEventListener("keydown", onKey);
     };
   }, [open]);

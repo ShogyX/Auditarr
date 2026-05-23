@@ -347,7 +347,7 @@ Stage 37 — Files page polish (commit 2f8f851)
   Screenshots at /tmp/auditarr-shots/stage37-files.png and
   /tmp/auditarr-shots/stage37-files-popover.png.
 
-Stage 38 — Dashboard overhaul (commit pending push)
+Stage 38 — Dashboard overhaul (commit 53d7840)
 ---------------------------------------------------
 - New ``DashboardRangeSelector`` (24H / 7D / 30D / 90D / All)
   becomes the single time-range lens for the whole dashboard.
@@ -407,12 +407,102 @@ Stage 38 — Dashboard overhaul (commit pending push)
 Deferred (next sprint):
   * Per-category severity counts from a single endpoint so the
     Library Health split donuts paint from real media-vs-subs
-    severity buckets instead of the proxy above.
+    severity buckets instead of the proxy above.    [DONE in review]
   * Custom date-range picker (the spec's "between date X and Y"
-    option). Buttons cover the 95% use case for now.
+    option). Buttons cover the 95% use case for now.    [DONE in review]
   * Additional chart series toggles (codec / sub / device /
     resolution). The series-pill bar is plumbed for it — only
-    needs new data series + entries in ALL_SERIES.
+    needs new data series + entries in ALL_SERIES.    [BACKEND DATA GAP]
+
+==============================================================================
+REVIEW FIXES (post-audit pass — commit pending push)
+==============================================================================
+
+After Stage 38 a multi-agent audit caught a long list of bugs +
+deviations. This pass closes them all (frontend + backend +
+dead-code).
+
+Critical fixes:
+  * Files column-header popover stayed closing on inside click.
+    Root cause: useMediaList didn't preserve previous data, so a
+    filter change dropped data to undefined → FilesTable's
+    isLoading branch returned → the <thead> with all column
+    filters unmounted → popover state lost. Fix: add
+    placeholderData:(prev)=>prev to useMediaList + gate the
+    LoadingState on !list.data so background refetches keep the
+    table mounted. Also switched the click-outside listener from
+    mousedown+RAF to pointerdown capture-phase so the contains()
+    check runs synchronously before any React re-render. New
+    regression spec e2e/files-popover-stay-open.spec.ts asserts
+    the popover stays open across inside clicks and closes on
+    outside click.
+  * Integrations 5-up grid at 1440px: the breakpoint was
+    @media (max-width: 1440px) — inclusive, so a 1440 viewport
+    landed on 4 cols. Switched to max-width:1439px (and chain
+    accordingly) so a 1440 viewport keeps 5 cols, matching the
+    spec. ``display: grid`` + ``gap: 16`` lifted into the CSS
+    class itself; ConfiguredIntegrationsCard +
+    ConfiguredChannelsCard no longer inline them.
+  * Library Health "filtered for media only" was actually using
+    whole-library counts as a proxy. New backend endpoint
+    ``GET /dashboard/severity-by-category`` returns SeverityCounts
+    keyed by category. ``useDashboardSeverityByCategory`` hook
+    wires it in. The Media donut now reads .media; Subs &
+    metadata donut sums subtitle + image + metadata + junk +
+    unknown buckets. Live install patched + auditarr-api +
+    auditarr-worker restarted.
+  * Hero / pulse delta labels hardcoded "vs prev 30d" regardless
+    of range. New ``deltaLabel`` prop on ``HeroStat``; range
+    label flows through. "All time" delta is now suppressed
+    entirely (was nonsensical: current vs 1-day-prior).
+  * Reclaimable label gained "(est.)" suffix + "estimated" in
+    the foot so the operator knows it's a heuristic, not real
+    bytes.
+
+Wave-4 design corrections:
+  * Stage 32: tdarr / prowlarr / qbittorrent / webhook /
+    ai-provider tiles no longer have a null drill-in — a generic
+    ``GenericConfigDrillIn`` lists the non-secret config entries
+    (host / port / endpoint / etc) so every tile satisfies
+    "configured settings auto-displayed under the integration."
+  * Stage 32: VT per-window quota rows are now informational
+    only. A dedicated "View looked-up files →" button at the
+    bottom of the drill-in opens the done feed; clicking the
+    queue size opens the pending feed. (Previously every quota
+    row opened "done", which made no semantic sense.)
+  * Stage 33: Notifications pulse strip renders even with 0
+    channels so a fresh install can still click into Recent
+    Deliveries.
+  * Stage 30: Playback page top 4 cards now drill into four
+    DISTINCT underlying reasons (Playbacks → trend, Transcoded
+    → top-transcoded, Transcode rate → trend, Top offenders →
+    Device matrix). Previously two cards both opened the
+    transcoded tab.
+
+Dead-code cleanup:
+  * Deleted ``hooks/useChangelog.ts`` (Stage 27 removed Changelog
+    page; only the import-smoke test referenced it).
+  * Deleted ``features/integrations/VirusTotalCard.tsx`` +
+    ``.test.tsx`` (Stage 32 inlined VT into the integration
+    tile via VirusTotalDrillIn).
+  * Deleted ``features/integrations/IntegrationRow.tsx`` +
+    ``IntegrationRow.stage13.test.tsx`` (Stage 20+ replaced
+    with IntegrationGridTile).
+  * Sidebar.tsx + TopNav.tsx pruned ``item.key === "changelog"``
+    update-dot branches + their unused useUpdaterStatus calls.
+  * UpdaterPanel.tsx + ConfiguredIntegrationsCard.tsx +
+    IntegrationGridTile.tsx + SettingsPage.tsx doc-comments
+    updated to drop stale references to removed surfaces.
+
+Result:
+  * Typecheck clean; lint clean (zero warnings); 548 unit tests
+    pass (down from 560 because the deleted IntegrationRow test
+    + VirusTotalCard test removed 12 tests).
+  * 12/12 Playwright specs pass (files-popover-stay-open,
+    stage32-integrations, stage33-notifications,
+    stage38-dashboard).
+  * 45/45 backend dashboard tests pass with the new endpoint
+    method on DashboardStats.
 
 ==============================================================================
 NOTES FOR CONTINUATION
