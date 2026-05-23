@@ -566,6 +566,8 @@ export function DashboardPage() {
               <IncompatibleMediaCard />
             ) : drawer === "playback-stats" ? (
               <PlaybackStatsCard />
+            ) : drawer === "recent-jobs" ? (
+              <RecentJobsList />
             ) : null}
           </DrawerBody>
         </Drawer>
@@ -1369,4 +1371,105 @@ function statusToSev(status: string): string {
     default:
       return "info";
   }
+}
+
+/** Stage 23 (audit fix) — recent automation runs panel for the
+ *  dashboard drawer. The drawer body's switch previously fell
+ *  through to ``null`` for ``drawer === "recent-jobs"``, so the
+ *  Automation Runs "View all" CTA opened an empty drawer. */
+function RecentJobsList() {
+  const q = useDashboardRecentJobRuns(50);
+  if (q.isLoading) {
+    return <div className="px-4 py-6 text-[12px] text-muted">Loading…</div>;
+  }
+  if (q.isError) {
+    return (
+      <div className="px-4 py-6 text-[12px] text-sev-error">
+        Failed to load: {(q.error as Error).message}
+      </div>
+    );
+  }
+  const rows = q.data ?? [];
+  if (rows.length === 0) {
+    return (
+      <div className="px-4 py-6 text-[12px] text-muted">
+        No automation runs in the recent history.
+      </div>
+    );
+  }
+  return (
+    <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
+      {rows.map((r) => (
+        <li
+          key={r.id}
+          style={{
+            display: "flex",
+            alignItems: "flex-start",
+            gap: 12,
+            padding: "10px 16px",
+            borderBottom: "1px solid var(--border)",
+          }}
+        >
+          <span
+            aria-hidden
+            style={{
+              width: 8,
+              height: 8,
+              borderRadius: "50%",
+              marginTop: 6,
+              background: `var(--sev-${statusToSev(r.status)})`,
+              flexShrink: 0,
+            }}
+          />
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div style={{ display: "flex", gap: 8, alignItems: "baseline" }}>
+              <span style={{ fontSize: 13, fontWeight: 500 }}>{r.job_kind}</span>
+              <span
+                style={{
+                  fontSize: 10.5,
+                  textTransform: "uppercase",
+                  color: "var(--muted-2)",
+                  letterSpacing: "0.06em",
+                }}
+              >
+                {r.trigger}
+              </span>
+            </div>
+            <div
+              style={{
+                fontSize: 11.5,
+                color: "var(--muted)",
+                fontFamily: "var(--font-mono)",
+                marginTop: 2,
+              }}
+            >
+              {new Date(r.started_at).toLocaleString()}
+              {r.duration_ms != null ? ` · ${(r.duration_ms / 1000).toFixed(1)}s` : ""}
+              {" · "}
+              <span
+                style={{
+                  color: `var(--sev-${statusToSev(r.status)})`,
+                }}
+              >
+                {r.status}
+              </span>
+            </div>
+            {r.error ? (
+              <div
+                style={{
+                  marginTop: 4,
+                  fontSize: 11.5,
+                  color: "var(--sev-error)",
+                  fontFamily: "var(--font-mono)",
+                  whiteSpace: "pre-wrap",
+                }}
+              >
+                {r.error}
+              </div>
+            ) : null}
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
 }

@@ -24,6 +24,21 @@ export interface IntegrationDiscoverPanelProps {
   integration: Integration;
 }
 
+/** Map an upstream library section type to the backend's
+ *  LibraryCreate.kind enum (``movies | tv | music | mixed``).
+ *  Plex emits ``movie``/``show``/``artist``; Jellyfin emits
+ *  ``movies``/``tvshows``/``music``. Anything we don't recognise
+ *  falls back to ``mixed``. */
+function normalizeLibraryKind(
+  kind: string,
+): "movies" | "tv" | "music" | "mixed" {
+  const k = kind.toLowerCase();
+  if (k === "movie" || k === "movies") return "movies";
+  if (k === "show" || k === "tvshows" || k === "tv") return "tv";
+  if (k === "artist" || k === "music" || k === "audio") return "music";
+  return "mixed";
+}
+
 export function IntegrationDiscoverPanel({
   integration,
 }: IntegrationDiscoverPanelProps) {
@@ -38,7 +53,15 @@ export function IntegrationDiscoverPanel({
       const result = await discover.mutateAsync(integration.id);
       setLibs(result);
     } catch (err) {
-      setError((err as Error).message);
+      // Stage 23 (audit fix) — surface the ApiError's
+      // ``details.detail`` (the actual upstream failure reason)
+      // when available, falling back to the generic message.
+      const ae = err as { details?: { detail?: string }; message?: string };
+      setError(
+        (ae.details && typeof ae.details.detail === "string"
+          ? ae.details.detail
+          : ae.message) || "Discovery failed",
+      );
     }
   }
 
@@ -95,7 +118,14 @@ export function IntegrationDiscoverPanel({
                   createLibrary.mutate({
                     name: lib.name,
                     root_path: lib.root_path!,
-                    kind: lib.kind,
+                    // Stage 23 (audit fix) — upstream library kinds
+                    // ("movie"/"show"/"artist" from Plex; "movies"/
+                    // "tvshows"/"music" from Jellyfin) don't match the
+                    // backend's LibraryCreate.kind enum
+                    // (movies/tv/music/mixed). Map before posting or
+                    // the promote 422s with no operator-visible
+                    // diagnostic.
+                    kind: normalizeLibraryKind(lib.kind),
                   })
                 }
                 title={

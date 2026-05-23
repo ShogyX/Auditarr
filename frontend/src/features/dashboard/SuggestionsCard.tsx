@@ -37,6 +37,7 @@ import {
 } from "@/hooks/useRules";
 import { cn } from "@/lib/cn";
 import { fmtNum } from "@/lib/format";
+import { toast } from "@/lib/toast";
 import { useUiStore } from "@/stores/uiStore";
 import { useDashboardCardDisabled } from "@/hooks/useDashboardCardDisabled";
 
@@ -281,7 +282,21 @@ function SuggestionRow({
           size="sm"
           variant="primary"
           disabled={isPending}
-          onClick={() => deploy.mutate({ id: suggestion.id, patch: {} })}
+          onClick={() =>
+            deploy.mutate(
+              { id: suggestion.id, patch: {} },
+              {
+                onSuccess: () =>
+                  toast(`Deployed rule "${suggestion.name}"`, "ok"),
+                onError: (err) =>
+                  toast(
+                    `Deploy failed: ${(err as Error).message}`,
+                    "error",
+                    5000,
+                  ),
+              },
+            )
+          }
           title="Deploy this suggestion as a rule, verbatim"
         >
           <Icon name="check" size={11} />
@@ -305,7 +320,19 @@ function SuggestionRow({
                 `Dismiss "${suggestion.name}"? Auditarr won't suggest this pattern again for 30 days.`,
               )
             ) {
-              dismiss.mutate({ id: suggestion.id });
+              dismiss.mutate(
+                { id: suggestion.id },
+                {
+                  onSuccess: () =>
+                    toast(`Dismissed "${suggestion.name}"`, "ok"),
+                  onError: (err) =>
+                    toast(
+                      `Dismiss failed: ${(err as Error).message}`,
+                      "error",
+                      5000,
+                    ),
+                },
+              );
             }
           }}
           title="Dismiss (sticky for 30 days)"

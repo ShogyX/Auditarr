@@ -292,13 +292,34 @@ async def update_integration(
     config_or_secrets_changed = body.config is not None or body.secrets is not None
 
     if config_or_secrets_changed:
+        # Stage 23 (audit fix) — refuse a secrets-only PATCH that
+        # tries to overwrite the stored ciphertext with the empty
+        # dict. ``encrypt_and_set_secrets({})`` clears the column;
+        # the dialog's UI gates this, but any other caller (or a
+        # hand-crafted PATCH) would silently nuke credentials.
+        if body.secrets is not None and not body.secrets:
+            raise ValidationError(
+                "Empty secrets payload would clear stored credentials. "
+                "Omit ``secrets`` to leave the current ones untouched, "
+                "or send non-empty values to rotate them."
+            )
+
         new_config = body.config if body.config is not None else integration.config
-        # When secrets aren't supplied for update, we can't easily round-trip
-        # the existing ones for validation. Only validate against the schema
-        # when the operator is providing new secrets.
-        if body.secrets is not None:
+        # Stage 23 (audit fix) — always validate the candidate config
+        # against the schema when ``config`` is supplied, even if the
+        # operator is reusing the stored secrets. The previous gate
+        # (``if body.secrets is not None``) let a config-only PATCH
+        # bypass schema validation entirely.
+        if body.config is not None or body.secrets is not None:
+            # Validate secrets-presence using whichever set we have.
+            # For a config-only patch we approximate with an empty
+            # dict for the secrets argument; ``required_secrets``
+            # checks happen at the schema level and are not in
+            # scope for a config-only mutation (the operator hasn't
+            # touched secrets, so the stored ones are still valid).
+            secrets_for_schema = body.secrets if body.secrets is not None else {}
             manager.validate_config_against_schema(
-                integration.kind, new_config or {}, body.secrets
+                integration.kind, new_config or {}, secrets_for_schema
             )
         # Preflight the candidate config against the upstream. We need a
         # full secrets dict, so when the operator is only changing config

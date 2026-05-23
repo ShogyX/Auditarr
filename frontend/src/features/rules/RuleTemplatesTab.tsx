@@ -20,6 +20,7 @@
 
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
@@ -83,6 +84,7 @@ export function RuleTemplatesTab() {
 }
 
 function ReseedButton() {
+  const queryClient = useQueryClient();
   const [status, setStatus] = useState<
     | { kind: "idle" }
     | { kind: "running" }
@@ -110,8 +112,11 @@ function ReseedButton() {
         refreshed: result.refreshed,
         total: result.total_after,
       });
-      // Re-trigger the templates query so the UI updates.
-      window.location.reload();
+      // Stage 23 (audit fix) — refresh via react-query instead of a
+      // hard page reload. The previous ``window.location.reload()``
+      // also threw away the just-set "N inserted" status banner and
+      // closed any open dialog/drawer.
+      await queryClient.invalidateQueries({ queryKey: ["rule-templates"] });
     } catch (err) {
       setStatus({
         kind: "error",

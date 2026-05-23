@@ -137,8 +137,11 @@ const GRAPH: Record<MutationKind, readonly string[]> = {
   // health.
   secret: ["runtime-settings", "integrations"],
 
-  // Path mappings affect scan results and the files page.
-  "path-mapping": ["runtime-settings", "scans", "files", "media"],
+  // Path mappings affect scan results and the files page. Stage 23
+  // (audit fix): also invalidate integrations since path mappings
+  // live inside Integration.config and the tile drill-ins render
+  // stale config without this.
+  "path-mapping": ["runtime-settings", "scans", "files", "media", "integrations"],
 
   // Updater actions impact the updater status and the system version.
   updater: ["updater", "system"],

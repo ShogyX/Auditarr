@@ -11,7 +11,7 @@
  * the 403.
  */
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { PageHeader } from "@/components/shell/PageHeader";
 import { Button } from "@/components/ui/Button";
@@ -58,11 +58,57 @@ export function LogsPage() {
   const [level, setLevel] = useState("");
   const [tail, setTail] = useState(false);
   const [search, setSearch] = useState("");
+  // Stage 23 (audit fix) — incremental tail. Track the last record's
+  // timestamp so each tail tick fetches only fresh rows via ``since=``,
+  // and append to a local buffer instead of re-pulling 500 rows every
+  // 2s. The buffer resets when service/level changes.
+  const [tailBuffer, setTailBuffer] = useState<LogRecord[]>([]);
+  const [tailCursor, setTailCursor] = useState<string | undefined>(undefined);
 
-  const query = useLogs({ service, level, tail, limit: 500 });
+  // Reset the buffer + cursor when filters change so a freshly-filtered
+  // view starts clean instead of mixing old rows from a different filter.
+  useEffect(() => {
+    setTailBuffer([]);
+    setTailCursor(undefined);
+  }, [service, level, tail]);
+
+  const query = useLogs({
+    service,
+    level,
+    tail,
+    limit: 500,
+    since: tail ? tailCursor : undefined,
+  });
+
+  // Append fresh tail records to the buffer (de-duped by timestamp+
+  // event+logger). When tail is off we fall back to the raw response.
+  useEffect(() => {
+    if (!tail) return;
+    const rows = query.data?.records ?? [];
+    if (rows.length === 0) return;
+    setTailBuffer((prev) => {
+      const seen = new Set(
+        prev.map((r) => `${r.timestamp}|${r.logger}|${r.event}`),
+      );
+      const next = [...prev];
+      let maxTs = tailCursor ?? "";
+      for (const r of rows) {
+        const key = `${r.timestamp}|${r.logger}|${r.event}`;
+        if (seen.has(key)) continue;
+        next.push(r);
+        if (r.timestamp > maxTs) maxTs = r.timestamp;
+      }
+      if (maxTs && maxTs !== tailCursor) setTailCursor(maxTs);
+      // Cap at 5000 rows so a chatty system doesn't grow the buffer
+      // forever — drop the oldest when over the cap.
+      return next.length > 5000 ? next.slice(next.length - 5000) : next;
+    });
+  }, [query.data?.records, tail, tailCursor]);
 
   const filtered = useMemo<LogRecord[]>(() => {
-    const all: LogRecord[] = query.data?.records ?? [];
+    const all: LogRecord[] = tail
+      ? tailBuffer
+      : query.data?.records ?? [];
     if (!search.trim()) return all;
     const needle = search.toLowerCase();
     return all.filter((r: LogRecord) => {
@@ -73,7 +119,7 @@ export function LogsPage() {
       }
       return false;
     });
-  }, [query.data?.records, search]);
+  }, [query.data?.records, search, tail, tailBuffer]);
 
   const [exportError, setExportError] = useState<string | null>(null);
 
