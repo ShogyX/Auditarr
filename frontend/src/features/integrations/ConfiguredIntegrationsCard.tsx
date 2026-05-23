@@ -78,9 +78,9 @@ export function ConfiguredIntegrationsCard({
 
   return (
     <div
+      className="integrations-grid"
       style={{
         display: "grid",
-        gridTemplateColumns: "repeat(auto-fill, minmax(360px, 1fr))",
         gap: 16,
       }}
     >

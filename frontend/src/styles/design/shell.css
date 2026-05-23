@@ -1071,3 +1071,23 @@
   .pulse-cell { padding: 12px 14px; }
 }
 
+/* ── Stage 32 — Integrations responsive grid ──────────────────
+   5 columns at ≥1440, stepping down 5→4→3→2→1 at the
+   breakpoints below. Drives both the Integrations page and the
+   Stage 33 Notifications page (same tile geometry). */
+.integrations-grid {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+@media (max-width: 1440px) {
+  .integrations-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (max-width: 1180px) {
+  .integrations-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 880px) {
+  .integrations-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+  .integrations-grid { grid-template-columns: 1fr; }
+}
+

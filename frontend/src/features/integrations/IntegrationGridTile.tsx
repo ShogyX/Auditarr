@@ -1,14 +1,18 @@
 /**
  * Stage 20–21 — Integration grid tile.
+ * Stage 32 — SVG provider icons, auto-shown drill-in, bigger text,
+ *            clickable VT queue rows that open a side drawer.
  *
  * The new design renders configured integrations as larger card
  * tiles in a responsive grid. Each tile is the single home for
- * one connector's settings — clicking the chevron reveals
- * kind-specific drill-in content:
+ * one connector's settings — kind-specific drill-in content is
+ * always visible (no more chevron toggle), so an operator can
+ * see at a glance what each connector exposes:
  *
  *   • Plex / Jellyfin / Emby  → library discovery + promote panel
  *   • Sonarr / Radarr / Bazarr → per-integration path mappings
  *   • VirusTotal              → quota windows + lookup queue size
+ *                                (clickable → VT queue drawer)
  *
  * The bottom action bar holds Sync now / Edit / Pause / Delete.
  */
@@ -25,6 +29,8 @@ import { fmtNum } from "@/lib/format";
 import { HealthPill } from "./HealthPill";
 import { IntegrationDiscoverPanel } from "./IntegrationDiscoverPanel";
 import { PathMappingsForIntegration } from "@/features/settings/PathMappingsPanel";
+import { iconForKind } from "./integrationIcons";
+import { VirustotalQueueDrawer } from "./VirustotalQueueDrawer";
 
 export interface IntegrationGridTileProps {
   integration: Integration;
@@ -34,20 +40,22 @@ export interface IntegrationGridTileProps {
   onDelete: () => void;
 }
 
-/** Per-kind avatar colour + 2-letter glyph. */
-const KIND_TILE: Record<string, { bg: string; fg: string; code: string }> = {
-  plex: { bg: "#e5a00d", fg: "#1a1a1a", code: "Pl" },
-  jellyfin: { bg: "#00a4dc", fg: "#fff", code: "Je" },
-  emby: { bg: "#52b54b", fg: "#fff", code: "Em" },
-  sonarr: { bg: "#3a98d8", fg: "#fff", code: "So" },
-  radarr: { bg: "#fdcb40", fg: "#1a1a1a", code: "Ra" },
-  bazarr: { bg: "#8d56a2", fg: "#fff", code: "Ba" },
-  tdarr: { bg: "#a64ce4", fg: "#fff", code: "Td" },
-  virustotal: { bg: "#394eff", fg: "#fff", code: "Vi" },
-  prowlarr: { bg: "#d63f3f", fg: "#fff", code: "Pr" },
-  qbittorrent: { bg: "#2c5fa3", fg: "#fff", code: "qB" },
-  webhook: { bg: "#737380", fg: "#fff", code: "Wh" },
-  "ai-provider": { bg: "#444866", fg: "#fff", code: "AI" },
+/** Per-kind avatar background + foreground colour. The glyph is
+ *  the brand SVG from ``integrationIcons.tsx`` (Stage 32 — was a
+ *  2-letter code in Stages 20–21). */
+const KIND_TILE: Record<string, { bg: string; fg: string }> = {
+  plex: { bg: "#e5a00d", fg: "#1a1a1a" },
+  jellyfin: { bg: "#00a4dc", fg: "#fff" },
+  emby: { bg: "#52b54b", fg: "#fff" },
+  sonarr: { bg: "#3a98d8", fg: "#fff" },
+  radarr: { bg: "#fdcb40", fg: "#1a1a1a" },
+  bazarr: { bg: "#8d56a2", fg: "#fff" },
+  tdarr: { bg: "#a64ce4", fg: "#fff" },
+  virustotal: { bg: "#394eff", fg: "#fff" },
+  prowlarr: { bg: "#d63f3f", fg: "#fff" },
+  qbittorrent: { bg: "#2c5fa3", fg: "#fff" },
+  webhook: { bg: "#737380", fg: "#fff" },
+  "ai-provider": { bg: "#444866", fg: "#fff" },
 };
 
 const MEDIA_SERVERS = new Set(["plex", "jellyfin", "emby"]);
@@ -82,14 +90,10 @@ export function IntegrationGridTile({
   onToggle,
   onDelete,
 }: IntegrationGridTileProps) {
-  const tile =
-    KIND_TILE[integration.kind] ??
-    { bg: "#3a3a3d", fg: "#fff", code: integration.kind.slice(0, 2).toUpperCase() };
+  const tile = KIND_TILE[integration.kind] ?? { bg: "#3a3a3d", fg: "#fff" };
   const url = urlFor(integration);
   const version = versionFor(integration);
-
-  const [expanded, setExpanded] = useState(false);
-  const drillInLabel = drillInLabelFor(integration.kind);
+  const BrandIcon = iconForKind(integration.kind);
 
   return (
     <div className="card" style={{ display: "flex", flexDirection: "column" }}>
@@ -98,26 +102,23 @@ export function IntegrationGridTile({
           display: "flex",
           alignItems: "flex-start",
           gap: 14,
-          padding: "18px 18px 10px",
+          padding: "20px 20px 12px",
         }}
       >
         <div
           aria-hidden
           style={{
-            width: 44,
-            height: 44,
-            borderRadius: 9,
+            width: 48,
+            height: 48,
+            borderRadius: 10,
             display: "grid",
             placeItems: "center",
-            fontWeight: 700,
-            fontSize: 15,
-            letterSpacing: "-0.01em",
             background: tile.bg,
             color: tile.fg,
             flexShrink: 0,
           }}
         >
-          {tile.code}
+          <BrandIcon size={28} color={tile.fg} />
         </div>
         <div style={{ minWidth: 0, flex: 1 }}>
           <div
@@ -130,7 +131,7 @@ export function IntegrationGridTile({
           >
             <span
               className="truncate"
-              style={{ fontSize: 15, fontWeight: 500 }}
+              style={{ fontSize: 16, fontWeight: 600 }}
               title={integration.name}
             >
               {integration.name}
@@ -144,7 +145,7 @@ export function IntegrationGridTile({
               className="truncate"
               style={{
                 fontFamily: "var(--font-mono)",
-                fontSize: 11.5,
+                fontSize: 12,
                 color: "var(--muted)",
                 marginTop: 4,
               }}
@@ -158,8 +159,8 @@ export function IntegrationGridTile({
 
       <div
         style={{
-          padding: "0 18px 14px",
-          fontSize: 13,
+          padding: "0 20px 16px",
+          fontSize: 13.5,
           color: "var(--text-2)",
           flex: 1,
           minHeight: 36,
@@ -168,33 +169,7 @@ export function IntegrationGridTile({
         {integration.health_detail ?? (integration.enabled ? "Healthy" : "Paused")}
       </div>
 
-      {drillInLabel ? (
-        <button
-          type="button"
-          onClick={() => setExpanded((v) => !v)}
-          aria-expanded={expanded}
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 8,
-            padding: "8px 18px",
-            borderTop: "1px solid var(--border)",
-            background: "transparent",
-            cursor: "pointer",
-            fontSize: 12,
-            color: "var(--muted)",
-            textAlign: "left",
-            transition: "color 120ms ease",
-          }}
-        >
-          <Icon name={expanded ? "chev_down" : "chev_right"} size={12} />
-          <span>{drillInLabel}</span>
-        </button>
-      ) : null}
-
-      {expanded ? (
-        <DrillIn integration={integration} />
-      ) : null}
+      <DrillIn integration={integration} />
 
       <div
         style={{
@@ -262,13 +237,6 @@ export function IntegrationGridTile({
   );
 }
 
-function drillInLabelFor(kind: string): string | null {
-  if (MEDIA_SERVERS.has(kind)) return "Libraries & path mappings";
-  if (ARR_STACK.has(kind)) return "Path mappings";
-  if (kind === "virustotal") return "Quota & queue";
-  return null;
-}
-
 function DrillIn({ integration }: { integration: Integration }) {
   if (MEDIA_SERVERS.has(integration.kind)) {
     return (
@@ -276,7 +244,7 @@ function DrillIn({ integration }: { integration: Integration }) {
         style={{
           borderTop: "1px solid var(--border)",
           background: "var(--surface-sunk)",
-          padding: "12px 14px",
+          padding: "14px 16px",
           display: "flex",
           flexDirection: "column",
           gap: 12,
@@ -293,7 +261,7 @@ function DrillIn({ integration }: { integration: Integration }) {
         style={{
           borderTop: "1px solid var(--border)",
           background: "var(--surface-sunk)",
-          padding: "12px 14px",
+          padding: "14px 16px",
         }}
       >
         <InlinePathMappings integrationId={integration.id} />
@@ -332,9 +300,21 @@ function InlinePathMappings({ integrationId }: { integrationId: string }) {
 
 /** Stage 21 — inline VT quota + queue display, lifted from the
  *  page-level VirusTotalCard so its information lives inside the
- *  VirusTotal tile rather than in a separate card below the grid. */
+ *  VirusTotal tile rather than in a separate card below the grid.
+ *
+ *  Stage 32 — the quota rows and the "Files awaiting lookup"
+ *  summary are now clickable; each opens a side drawer with the
+ *  full pending / looked-up file feed. */
 function VirusTotalDrillIn() {
   const status = useVirustotalStatus();
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerTab, setDrawerTab] = useState<"pending" | "done">("pending");
+
+  function openDrawer(tab: "pending" | "done") {
+    setDrawerTab(tab);
+    setDrawerOpen(true);
+  }
+
   if (status.isLoading) {
     return (
       <div
@@ -374,76 +354,107 @@ function VirusTotalDrillIn() {
     },
   ];
   return (
-    <div
-      style={{
-        borderTop: "1px solid var(--border)",
-        background: "var(--surface-sunk)",
-        padding: 14,
-        display: "flex",
-        flexDirection: "column",
-        gap: 12,
-      }}
-    >
-      {rows.map((r) => {
-        const pct = r.cap > 0 ? Math.min(100, Math.round((r.used / r.cap) * 100)) : 0;
-        const sev = pct >= 90 ? "var(--sev-error)" : pct >= 60 ? "var(--sev-warn)" : "var(--accent)";
-        return (
-          <div key={r.label} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-            <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 8 }}>
-              <div>
-                <div style={{ fontSize: 12, fontWeight: 500 }}>{r.label}</div>
-                <div style={{ fontSize: 11, color: "var(--muted-2)" }}>{r.help}</div>
-              </div>
-              <div style={{ fontSize: 12, fontVariantNumeric: "tabular-nums", color: "var(--muted)" }}>
-                {fmtNum(r.used)} / {fmtNum(r.cap)}
-              </div>
-            </div>
-            <div
-              style={{
-                height: 6,
-                width: "100%",
-                background: "var(--surface)",
-                border: "1px solid var(--border)",
-                borderRadius: 99,
-                overflow: "hidden",
-              }}
-            >
-              <div
-                style={{ width: `${pct}%`, height: "100%", background: sev }}
-                role="progressbar"
-                aria-valuenow={r.used}
-                aria-valuemin={0}
-                aria-valuemax={r.cap}
-              />
-            </div>
-          </div>
-        );
-      })}
+    <>
       <div
         style={{
-          display: "flex",
-          alignItems: "baseline",
-          justifyContent: "space-between",
           borderTop: "1px solid var(--border)",
-          paddingTop: 10,
+          background: "var(--surface-sunk)",
+          padding: 16,
+          display: "flex",
+          flexDirection: "column",
+          gap: 12,
         }}
       >
-        <div>
-          <div style={{ fontSize: 12, fontWeight: 500 }}>Files awaiting lookup</div>
-          <div style={{ fontSize: 11, color: "var(--muted-2)" }}>
-            Hashed files with no VT result yet
+        {rows.map((r) => {
+          const pct = r.cap > 0 ? Math.min(100, Math.round((r.used / r.cap) * 100)) : 0;
+          const sev = pct >= 90 ? "var(--sev-error)" : pct >= 60 ? "var(--sev-warn)" : "var(--accent)";
+          return (
+            <button
+              key={r.label}
+              type="button"
+              onClick={() => openDrawer("done")}
+              title="View files VirusTotal has already looked up"
+              style={{
+                all: "unset",
+                display: "flex",
+                flexDirection: "column",
+                gap: 4,
+                cursor: "pointer",
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 8 }}>
+                <div>
+                  <div style={{ fontSize: 12.5, fontWeight: 500 }}>{r.label}</div>
+                  <div style={{ fontSize: 11.5, color: "var(--muted-2)" }}>{r.help}</div>
+                </div>
+                <div style={{ fontSize: 12.5, fontVariantNumeric: "tabular-nums", color: "var(--muted)" }}>
+                  {fmtNum(r.used)} / {fmtNum(r.cap)}
+                </div>
+              </div>
+              <div
+                style={{
+                  height: 6,
+                  width: "100%",
+                  background: "var(--surface)",
+                  border: "1px solid var(--border)",
+                  borderRadius: 99,
+                  overflow: "hidden",
+                }}
+              >
+                <div
+                  style={{ width: `${pct}%`, height: "100%", background: sev }}
+                  role="progressbar"
+                  aria-valuenow={r.used}
+                  aria-valuemin={0}
+                  aria-valuemax={r.cap}
+                />
+              </div>
+            </button>
+          );
+        })}
+        <button
+          type="button"
+          onClick={() => openDrawer("pending")}
+          title="Open the VirusTotal lookup queue"
+          style={{
+            all: "unset",
+            display: "flex",
+            alignItems: "baseline",
+            justifyContent: "space-between",
+            borderTop: "1px solid var(--border)",
+            paddingTop: 10,
+            cursor: "pointer",
+          }}
+        >
+          <div>
+            <div style={{ fontSize: 13, fontWeight: 500 }}>Files awaiting lookup</div>
+            <div style={{ fontSize: 11.5, color: "var(--muted-2)" }}>
+              Click to inspect the pending queue
+            </div>
           </div>
-        </div>
-        <div style={{ fontSize: 18, fontWeight: 600, fontVariantNumeric: "tabular-nums" }}>
-          {fmtNum(data.queue_size)}
-        </div>
+          <div
+            style={{
+              fontSize: 20,
+              fontWeight: 600,
+              fontVariantNumeric: "tabular-nums",
+              color: data.queue_size > 0 ? "var(--sev-warn)" : "var(--text)",
+            }}
+          >
+            {fmtNum(data.queue_size)}
+          </div>
+        </button>
+        {data.last_check_at ? (
+          <div style={{ fontSize: 11.5, color: "var(--muted-2)" }}>
+            Last lookup: {new Date(data.last_check_at).toLocaleString()}
+          </div>
+        ) : null}
       </div>
-      {data.last_check_at ? (
-        <div style={{ fontSize: 11, color: "var(--muted-2)" }}>
-          Last lookup: {new Date(data.last_check_at).toLocaleString()}
-        </div>
-      ) : null}
-    </div>
+      <VirustotalQueueDrawer
+        open={drawerOpen}
+        onOpenChange={setDrawerOpen}
+        initialTab={drawerTab}
+      />
+    </>
   );
 }
 
@@ -479,20 +490,20 @@ export function IntegrationConnectTile({
       <span
         aria-hidden
         style={{
-          width: 44,
-          height: 44,
+          width: 48,
+          height: 48,
           borderRadius: "50%",
           border: "1px solid var(--border-strong)",
           display: "grid",
           placeItems: "center",
         }}
       >
-        <Icon name="plus" size={18} />
+        <Icon name="plus" size={20} />
       </span>
-      <div style={{ fontSize: 14, fontWeight: 500, color: "var(--text-2)" }}>
+      <div style={{ fontSize: 14.5, fontWeight: 500, color: "var(--text-2)" }}>
         Connect a new service
       </div>
-      <div style={{ fontSize: 11.5, color: "var(--muted-2)" }}>
+      <div style={{ fontSize: 12, color: "var(--muted-2)" }}>
         {hintKinds.join(" · ")}
       </div>
     </button>

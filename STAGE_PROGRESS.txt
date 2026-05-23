@@ -168,35 +168,52 @@ Stage 31 — Libraries page absorbs library settings  (commit pending push)
 - Playwright verified at /libraries — Scanner settings card
   renders below the table+chart with the runtime fields inline.
 
+Stage 32 — Integrations 5-up + SVG icons + VT inline + queue sidebar (commit pending push)
+---------------------------------------------------------------------------
+- New module ``integrationIcons.tsx`` ships 24×24 brand SVG icons
+  for plex, jellyfin, emby, sonarr, radarr, bazarr, tdarr,
+  virustotal, prowlarr, qbittorrent, webhook, ai-provider, plus a
+  generic fallback. ``iconForKind(kind)`` resolves the right one.
+- IntegrationGridTile now paints those SVGs at 28px inside the
+  48×48 coloured swatch — the 2-letter codes (Pl/Je/So/…) are
+  gone. Tile name 16px/600, body 13.5px, version chip 11px mono.
+- Dropped the chevron-based collapsible drill-in entirely;
+  per-kind body content (Plex/Jellyfin/Emby discover panel +
+  inline path mappings; Sonarr/Radarr/Bazarr inline path
+  mappings; VirusTotal quota + queue) renders automatically.
+- ConfiguredIntegrationsCard switched from
+  ``repeat(auto-fill, minmax(360px, 1fr))`` to a new
+  ``.integrations-grid`` class. CSS in shell.css steps
+  5→4→3→2→1 at 1440 / 1180 / 880 / 560 px so wide viewports
+  get five tiles per row, phone gets one.
+- New VirustotalQueueDrawer component opens from the inline VT
+  tile when an operator clicks either the per-window quota row
+  ("Looked up" tab) or the "Files awaiting lookup" summary
+  ("Pending" tab). Lists media_file_id/filename/path/size_bytes/
+  attempt_count/enqueued_at/verdict per row, paged at 100.
+- Backend: new ``GET /api/v1/integrations/virustotal/queue``
+  endpoint accepts ``status=pending|done`` and returns the
+  file-level feed for the drawer. Pending joins MediaFile with
+  VtQueueItem ordered by enqueued_at ASC; done selects
+  MediaFile WHERE vt_status IS NOT NULL ordered by mtime DESC.
+- Frontend hook ``useVirustotalQueue(status, enabled)`` only
+  fetches when the drawer is open. 30s refetch cadence.
+- ESLint clean, typecheck clean, 560 unit tests pass.
+- Playwright e2e/stage32-integrations.spec.ts verified at 1600
+  (5 columns) and 1280 (4 columns) viewports — screenshots at
+  /tmp/auditarr-shots/stage32-integrations-1600.png and
+  /tmp/auditarr-shots/stage32-integrations-1280.png. SVG icons,
+  bigger tiles, auto-displayed drill-ins all confirmed.
+
 ==============================================================================
 ACTIVE STAGE
 ==============================================================================
 
-Stage 32 — Integrations 5-up grid + SVG icons + VT inline + queue sidebar
-  * grid 5 per row at wide viewport (with breakpoints)
-  * drop the chevron — settings auto-displayed under each tile
-  * wider tiles, bigger text
-  * VT quota+queue auto-displayed inside the VT tile
-  * clicking Quota/Queue opens a Drawer listing files awaiting
-    lookup vs already looked up
-  * replace 2-letter avatars with real provider SVG icons
-    (plex, jellyfin, sonarr, radarr, bazarr, tdarr, virustotal,
-     prowlarr, qbittorrent, emby, ai-provider)
+Stage 33 — Notifications redesign (mirror Stage 32 design)
 
 ==============================================================================
 PENDING STAGES (do in this order)
 ==============================================================================
-
-Stage 32 — Integrations 5-up + SVG icons + VT inline + queue sidebar
-  * grid 5 per row at wide viewport (with breakpoints)
-  * drop the chevron — settings auto-displayed under each tile
-  * wider tiles, bigger text
-  * VT quota+queue auto-displayed inside the VT tile
-  * clicking Quota/Queue opens a Drawer listing files awaiting
-    lookup vs already looked up
-  * replace 2-letter avatars with real provider SVG icons
-    (plex, jellyfin, sonarr, radarr, bazarr, tdarr, virustotal,
-     prowlarr, qbittorrent, emby, ai-provider)
 
 Stage 33 — Notifications redesign (mirror Stage 32 design)
   * tile grid like Integrations

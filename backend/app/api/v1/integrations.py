@@ -724,6 +724,106 @@ async def virustotal_status(
     }
 
 
+# ── Stage 32 — VT queue listing for the inline drawer ─────────
+
+
+@router.get(
+    "/virustotal/queue",
+    summary="List files awaiting VirusTotal lookup or recently looked up",
+)
+async def virustotal_queue(
+    _user: CurrentUser,
+    session: SessionDep,
+    status: str = "pending",
+    limit: int = 50,
+) -> dict[str, Any]:
+    """Operator-facing list of files in the VT pipeline.
+
+    ``status=pending`` returns rows still in ``vt_queue`` (the
+    drain worker hasn't completed them); ``status=done`` returns
+    media files whose ``vt_status`` is non-null (looked up,
+    verdict recorded). Used by the Integrations page tile drawer
+    so an operator can see exactly which files are waiting.
+    """
+    limit = max(1, min(200, limit))
+    from app.models.media import MediaFile
+    from app.models.vt_queue import VtQueueItem
+
+    if status not in {"pending", "done"}:
+        raise ValidationError("status must be 'pending' or 'done'")
+
+    if status == "pending":
+        stmt = (
+            select(
+                MediaFile.id,
+                MediaFile.filename,
+                MediaFile.path,
+                MediaFile.size_bytes,
+                VtQueueItem.enqueued_at,
+                VtQueueItem.last_attempted_at,
+                VtQueueItem.attempt_count,
+            )
+            .join(MediaFile, MediaFile.id == VtQueueItem.media_file_id)
+            .order_by(VtQueueItem.enqueued_at.asc())
+            .limit(limit)
+        )
+        rows = (await session.execute(stmt)).all()
+        items = [
+            {
+                "media_file_id": r.id,
+                "filename": r.filename,
+                "path": r.path,
+                "size_bytes": r.size_bytes,
+                "enqueued_at": (
+                    r.enqueued_at.isoformat() if r.enqueued_at else None
+                ),
+                "last_attempted_at": (
+                    r.last_attempted_at.isoformat()
+                    if r.last_attempted_at
+                    else None
+                ),
+                "attempt_count": r.attempt_count,
+                "verdict": None,
+            }
+            for r in rows
+        ]
+    else:
+        # ``done`` = rows that have a vt_status. Order by mtime
+        # desc as a proxy for "most-recently looked up" since the
+        # MediaFile model doesn't track the lookup timestamp.
+        stmt = (
+            select(
+                MediaFile.id,
+                MediaFile.filename,
+                MediaFile.path,
+                MediaFile.size_bytes,
+                MediaFile.vt_status,
+                MediaFile.mtime,
+            )
+            .where(MediaFile.vt_status.is_not(None))
+            .order_by(MediaFile.mtime.desc())
+            .limit(limit)
+        )
+        rows = (await session.execute(stmt)).all()
+        items = [
+            {
+                "media_file_id": r.id,
+                "filename": r.filename,
+                "path": r.path,
+                "size_bytes": r.size_bytes,
+                "enqueued_at": None,
+                "last_attempted_at": (
+                    r.mtime.isoformat() if r.mtime else None
+                ),
+                "attempt_count": 0,
+                "verdict": r.vt_status,
+            }
+            for r in rows
+        ]
+
+    return {"status": status, "items": items, "count": len(items)}
+
+
 # ── v1.9 Stage 7.1 — path mapping + webhook whitelist discovery ──
 
 
