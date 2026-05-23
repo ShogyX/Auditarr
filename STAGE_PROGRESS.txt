@@ -79,15 +79,27 @@ Stage 26 — Help & Docs page  (commit pending push)
   (I think / I'd recommend / Here's how / etc) — no matches; docs
   are already in documentation voice. No rewrites needed.
 
+Stage 27 — Changelog removal + Updates relocation  (commit pending push)
+------------------------------------------------------------------------
+- /changelog now Navigate-redirects to /help (preserves bookmarks).
+- ChangelogPage.tsx deleted.
+- nav.ts: dropped "changelog" entry; Topbar ROUTE_CRUMBS dropped
+  /changelog mapping.
+- New docs/general/changelog.md: full CHANGELOG.md body, category=
+  general, order=100. Synced to /opt/auditarr/docs/changelog.md and
+  reloaded — live index now reports 47 pages.
+- aux-sweep / redesign-full e2e specs no longer iterate /changelog.
+- UpdaterPanel itself unchanged; still mounted by Settings → Updates
+  (Stage 25). No functionality lost from the old route.
+
 ==============================================================================
 ACTIVE STAGE
 ==============================================================================
 
-  * delete /changelog route + sidebar entry + Topbar breadcrumb
-  * delete frontend/src/features/help/ChangelogPage.tsx
-  * surface CHANGELOG.md inside docs corpus (Help & Docs)
-  * Stage 25 already mounted UpdaterPanel in Settings → Updates;
-    confirm parity (no functionality lost from the old route)
+Stage 28 — Logs uniform width
+  * every log row renders with the SAME column widths regardless
+    of message length
+  * playwright verify at /system/logs
 
 ==============================================================================
 PENDING STAGES (do in this order)

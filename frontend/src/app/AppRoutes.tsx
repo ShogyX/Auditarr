@@ -10,7 +10,6 @@ import { ForgotPasswordPage } from "@/features/auth/ForgotPasswordPage";
 import { LoginPage } from "@/features/auth/LoginPage";
 import { ResetPasswordPage } from "@/features/auth/ResetPasswordPage";
 import { FilesPage } from "@/features/files/FilesPage";
-import { ChangelogPage } from "@/features/help/ChangelogPage";
 import { HelpPage } from "@/features/help/HelpPage";
 import { IntegrationsPage } from "@/features/integrations/IntegrationsPage";
 import { LibrariesPage } from "@/features/libraries/LibrariesPage";
@@ -91,10 +90,14 @@ export function AppRoutes() {
         {/* Stage 5 (audit follow-up): self-service account page.
             Linked from the avatar button in TopNav. */}
         <Route path="account" element={<AccountPage />} />
-        {/* Stage 12 audit fix (Issue 17): Changelog moved out of
-            Help into its own route. Hosts the updater panel +
-            CHANGELOG.md content. */}
-        <Route path="changelog" element={<ChangelogPage />} />
+        {/* Stage 27 — Changelog route removed. The Updater lives
+            at /settings?section=updates (Stage 25) and CHANGELOG.md
+            is surfaced as a doc inside /help. /changelog redirects
+            back to /help for any stale bookmark. */}
+        <Route
+          path="changelog"
+          element={<Navigate to="/help" replace />}
+        />
 
         {pluginPages.map((page) => {
           const C = page.component;

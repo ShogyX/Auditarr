@@ -71,7 +71,7 @@ export const CORE_NAV: readonly CoreNavItem[] = [
   { key: "logs", label: "Logs", icon: "code", path: "/system/logs", group: "admin" },
   { key: "settings", label: "Settings", icon: "settings", path: "/settings", group: "admin" },
   { key: "help", label: "Help & docs", icon: "doc", path: "/help", group: "admin" },
-  // Changelog stays available but tucked under Admin so the
-  // sidebar matches the design's 4-section split.
-  { key: "changelog", label: "Changelog", icon: "info", path: "/changelog", group: "admin" },
+  // Stage 27 — Changelog page removed. Updater moved to
+  // /settings?section=updates; CHANGELOG.md surfaces as a doc
+  // inside /help.
 ];

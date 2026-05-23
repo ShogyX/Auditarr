@@ -88,7 +88,6 @@ const NAV_ENTRIES: readonly { label: string; path: string; crumbs: string[] }[] 
   { label: "Logs", path: "/system/logs", crumbs: ["Admin", "Logs"] },
   { label: "Settings", path: "/settings", crumbs: ["Admin", "Settings"] },
   { label: "Help & docs", path: "/help", crumbs: ["Admin", "Help & docs"] },
-  { label: "Changelog", path: "/changelog", crumbs: ["Admin", "Changelog"] },
 ];
 
 for (const entry of NAV_ENTRIES) {

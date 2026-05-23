@@ -40,7 +40,6 @@ const ROUTE_CRUMBS: Record<string, string[]> = {
   "/settings/audit": ["Admin", "Settings", "Audit log"],
   "/system/logs": ["Admin", "Logs"],
   "/help": ["Admin", "Help & docs"],
-  "/changelog": ["Admin", "Changelog"],
   "/account": ["Admin", "Account"],
 };
 
