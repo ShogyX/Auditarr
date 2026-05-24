@@ -152,32 +152,6 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
         },
     ),
     BuiltinRule(
-        name="Legacy video codec (MPEG-2 / MPEG-4 Part 2)",
-        description=(
-            "Files using codecs that predate H.264. Almost no modern "
-            "client direct-plays these efficiently. Tag for review; "
-            "do not auto-queue optimization (the operator may have a "
-            "deliberate reason — e.g. authentic vintage rips)."
-        ),
-        priority=30,
-        definition={
-            "match": {
-                "all": [
-                    {"field": "category", "op": "eq", "value": "media"},
-                    {
-                        "field": "video_codec",
-                        "op": "in",
-                        "value": ["mpeg2video", "mpeg4", "msmpeg4v3", "wmv3"],
-                    },
-                ],
-            },
-            "actions": [
-                {"type": "set_severity", "severity": "info"},
-                {"type": "add_tag", "tag": "legacy-codec"},
-            ],
-        },
-    ),
-    BuiltinRule(
         name="Very high bitrate (>40 Mbps)",
         description=(
             "Media files above 40 Mbps. Almost always a remux or an "
@@ -202,10 +176,9 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
     BuiltinRule(
         name="Missing subtitles (English audio)",
         description=(
-            "English-language media with no subtitle track. Doesn't "
-            "elevate severity — many operators don't want subtitles "
-            "on everything — but tags so the operator can find them "
-            "easily if they do want to bulk-fix."
+            "English-language media with no subtitle track. Surfaces "
+            "at ``info`` severity so operators who want to bulk-fix "
+            "can find them in the issues queue."
         ),
         priority=50,
         definition={
@@ -221,6 +194,7 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
                 ],
             },
             "actions": [
+                {"type": "set_severity", "severity": "info"},
                 {"type": "add_tag", "tag": "no-subtitles"},
             ],
         },
@@ -230,7 +204,8 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
         description=(
             "Media files under 10 MB. Often sample files, trailers, "
             "or extras that ended up in the main library directory. "
-            "Tag for review."
+            "Surfaces at ``info`` severity so they show up in the "
+            "issues queue for review."
         ),
         priority=60,
         definition={
@@ -241,37 +216,8 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
                 ],
             },
             "actions": [
+                {"type": "set_severity", "severity": "info"},
                 {"type": "add_tag", "tag": "tiny-file"},
-            ],
-        },
-    ),
-    BuiltinRule(
-        name="Probe failed",
-        description=(
-            "Media files where ffprobe returned an error. Usually "
-            "means a corrupt or truncated file. Elevated to 'warn' "
-            "so the operator notices. Enabled by default in Stage 06 "
-            "(v1.7) now that ``probe_failed`` is a DSL field."
-        ),
-        priority=15,
-        definition={
-            "match": {
-                "all": [
-                    {"field": "category", "op": "eq", "value": "media"},
-                    # Stage 06 (v1.7): the rule's match predicate
-                    # finally has its missing piece. Pre-Stage-06
-                    # this rule was a stub (matched every media
-                    # file, tagged ``probe-failed-stub``) and
-                    # shipped DISABLED-by-default. Stage 06 added
-                    # ``probe_failed`` to ``SUPPORTED_FIELDS`` /
-                    # ``BOOL_FIELDS`` so the rule can fire on the
-                    # actual condition.
-                    {"field": "probe_failed", "op": "eq", "value": True},
-                ],
-            },
-            "actions": [
-                {"type": "set_severity", "severity": "warn"},
-                {"type": "add_tag", "tag": "probe-failed"},
             ],
         },
     ),
@@ -282,166 +228,6 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
     # codec the web client doesn't direct-play"). See addendum B.2 —
     # Plex direct-play compat is client-dependent; this rule's
     # description acknowledges that.
-    BuiltinRule(
-        client_scope="plex",
-        name="Plex incompatible video codec",
-        description=(
-            "Detects video codecs that Plex transcoding fails to "
-            "direct-play on most clients. Plex direct-play "
-            "compatibility varies by client; this rule flags codecs "
-            "that are universally unsupported (msmpeg4v3, wmv3, "
-            "mpeg2video, mpeg4, theora, mjpeg). Tagged "
-            "'plex-incompatible-video' for operator triage."
-        ),
-        priority=35,
-        definition={
-            "match": {
-                "all": [
-                    {"field": "category", "op": "eq", "value": "media"},
-                    {
-                        "field": "video_codec",
-                        "op": "in",
-                        "value": [
-                            "msmpeg4v3",
-                            "wmv3",
-                            "mpeg2video",
-                            "mpeg4",
-                            "theora",
-                            "mjpeg",
-                        ],
-                    },
-                ],
-            },
-            "actions": [
-                {"type": "set_severity", "severity": "crit"},
-                {"type": "add_tag", "tag": "plex-incompatible-video"},
-            ],
-        },
-    ),
-    BuiltinRule(
-        client_scope="plex",
-        name="Plex incompatible audio codec",
-        description=(
-            "Audio codecs that Plex cannot direct-play on most "
-            "clients (truehd, dts-hd, dts:x, atrac3, wmav2, speex). "
-            "Tagged 'plex-incompatible-audio' for operator triage."
-        ),
-        priority=45,
-        definition={
-            "match": {
-                "all": [
-                    {"field": "category", "op": "eq", "value": "media"},
-                    {
-                        "field": "audio_codec",
-                        "op": "in",
-                        "value": [
-                            "truehd",
-                            "dts-hd",
-                            "dts:x",
-                            "atrac3",
-                            "wmav2",
-                            "speex",
-                        ],
-                    },
-                ],
-            },
-            "actions": [
-                {"type": "set_severity", "severity": "crit"},
-                {"type": "add_tag", "tag": "plex-incompatible-audio"},
-            ],
-        },
-    ),
-    BuiltinRule(
-        client_scope="jellyfin",
-        name="Jellyfin incompatible video codec",
-        description=(
-            "Video codecs Jellyfin transcoding struggles with across "
-            "the common clients (wmv3, msmpeg4v3, mpeg4, theora, "
-            "mjpeg). Tagged 'jellyfin-incompatible-video'."
-        ),
-        priority=55,
-        definition={
-            "match": {
-                "all": [
-                    {"field": "category", "op": "eq", "value": "media"},
-                    {
-                        "field": "video_codec",
-                        "op": "in",
-                        "value": [
-                            "wmv3",
-                            "msmpeg4v3",
-                            "mpeg4",
-                            "theora",
-                            "mjpeg",
-                        ],
-                    },
-                ],
-            },
-            "actions": [
-                {"type": "set_severity", "severity": "crit"},
-                {"type": "add_tag", "tag": "jellyfin-incompatible-video"},
-            ],
-        },
-    ),
-    BuiltinRule(
-        client_scope="jellyfin",
-        name="Jellyfin incompatible audio codec",
-        description=(
-            "Audio codecs Jellyfin direct-play does not support "
-            "(truehd, dts-hd, dts:x, wmav2, speex). Tagged "
-            "'jellyfin-incompatible-audio'."
-        ),
-        priority=65,
-        definition={
-            "match": {
-                "all": [
-                    {"field": "category", "op": "eq", "value": "media"},
-                    {
-                        "field": "audio_codec",
-                        "op": "in",
-                        "value": [
-                            "truehd",
-                            "dts-hd",
-                            "dts:x",
-                            "wmav2",
-                            "speex",
-                        ],
-                    },
-                ],
-            },
-            "actions": [
-                {"type": "set_severity", "severity": "crit"},
-                {"type": "add_tag", "tag": "jellyfin-incompatible-audio"},
-            ],
-        },
-    ),
-    BuiltinRule(
-        name="Likely transcode trigger (4K HEVC 10-bit)",
-        description=(
-            "4K HEVC files almost always force a transcode on "
-            "common direct-play targets (older Apple TVs, Chromecast "
-            "with Google TV, some Roku models). This rule flags "
-            "candidate files so operators considering a downscale "
-            "profile can find them. Doesn't elevate to 'crit' "
-            "because operators with capable hardware shouldn't be "
-            "alarmed."
-        ),
-        priority=70,
-        definition={
-            "match": {
-                "all": [
-                    {"field": "category", "op": "eq", "value": "media"},
-                    {"field": "video_codec", "op": "eq", "value": "hevc"},
-                    {"field": "width", "op": "gte", "value": 3000},
-                    {"field": "height", "op": "gte", "value": 1600},
-                ],
-            },
-            "actions": [
-                {"type": "set_severity", "severity": "warn"},
-                {"type": "add_tag", "tag": "likely-transcode-trigger"},
-            ],
-        },
-    ),
     BuiltinRule(
         name="Executable file in library",
         description=(
@@ -481,32 +267,6 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             "actions": [
                 {"type": "set_severity", "severity": "crit"},
                 {"type": "add_tag", "tag": "executable-in-library"},
-            ],
-        },
-    ),
-    BuiltinRule(
-        name="Non-media file extension",
-        description=(
-            "Files whose extension marks them as junk (txt, log, "
-            "nfo offshoots, leftover .part / .crdownload). Stage 05 "
-            "introduces the 'junk' category cleanly via the "
-            "extension-classifier; until then the rule sits enabled "
-            "but matches nothing because no file is ever categorised "
-            "as 'junk'. The contract ships now so a future toggle "
-            "doesn't need a code change to start firing."
-        ),
-        priority=75,
-        definition={
-            "match": {
-                "all": [
-                    # Stage 05 introduces the 'junk' category. Until
-                    # then this matches zero rows — see
-                    # DISABLED_BY_DEFAULT below.
-                    {"field": "category", "op": "eq", "value": "junk"},
-                ],
-            },
-            "actions": [
-                {"type": "add_tag", "tag": "junk-extension"},
             ],
         },
     ),
@@ -558,120 +318,6 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
     # width, height) to approximate. False negatives are accepted
     # — when ffprobe is extended (a future stage), the rule
     # definitions tighten.
-    BuiltinRule(
-        name="Likely transcode (Plex/Jellyfin)",
-        description=(
-            "Files that often force a transcode on common direct-"
-            "play targets: HEVC at 1080p+ (older clients lack "
-            "hardware decode), AC3 5.1 audio (many browser players "
-            "won't decode it natively). Surfacing these helps "
-            "operators decide whether to maintain alternate "
-            "downscaled copies for those clients."
-        ),
-        priority=75,
-        definition={
-            "match": {
-                "all": [
-                    {"field": "category", "op": "eq", "value": "media"},
-                    {
-                        "any": [
-                            {
-                                "all": [
-                                    {"field": "video_codec", "op": "eq", "value": "hevc"},
-                                    {"field": "height", "op": "gte", "value": 1080},
-                                ],
-                            },
-                            {"field": "audio_codec", "op": "eq", "value": "ac3"},
-                            {"field": "audio_codec", "op": "eq", "value": "eac3"},
-                        ],
-                    },
-                ],
-            },
-            "actions": [
-                {"type": "set_severity", "severity": "warn"},
-                {"type": "add_tag", "tag": "likely-transcode"},
-            ],
-        },
-    ),
-    BuiltinRule(
-        name="Always transcode (Plex/Jellyfin)",
-        description=(
-            "Files that essentially always trigger a server-side "
-            "transcode on Plex/Jellyfin: 4K HEVC content (very few "
-            "client devices direct-play 4K HEVC), DTS-HD MA "
-            "(approximated as audio_codec 'dts'; most browser "
-            "and mobile clients lack the decoder). Elevates to "
-            "'high' so the operator notices these clusters when "
-            "their server is CPU-bound during peak playback."
-        ),
-        priority=72,
-        definition={
-            "match": {
-                "all": [
-                    {"field": "category", "op": "eq", "value": "media"},
-                    {
-                        "any": [
-                            {
-                                "all": [
-                                    {"field": "video_codec", "op": "eq", "value": "hevc"},
-                                    {"field": "width", "op": "gte", "value": 3000},
-                                    {"field": "height", "op": "gte", "value": 1600},
-                                ],
-                            },
-                            {"field": "audio_codec", "op": "eq", "value": "dts"},
-                            {"field": "audio_codec", "op": "eq", "value": "truehd"},
-                        ],
-                    },
-                ],
-            },
-            "actions": [
-                {"type": "set_severity", "severity": "high"},
-                {"type": "add_tag", "tag": "always-transcode"},
-            ],
-        },
-    ),
-    BuiltinRule(
-        name="Unplayable / Unsupported (Plex/Jellyfin)",
-        description=(
-            "Files that won't direct-play on most clients AND will "
-            "often fail to transcode cleanly. MPEG-2 video in an "
-            "MP4 container is a known incompatibility (the muxer "
-            "is wrong); Bink video and Vorbis-in-MP4 are similar "
-            "edge cases. Elevates to 'crit' so the operator can "
-            "remux/recode before a user hits the failure."
-        ),
-        priority=15,  # very early — these are real "this is broken"
-        # signals, not preference-driven.
-        definition={
-            "match": {
-                "all": [
-                    {"field": "category", "op": "eq", "value": "media"},
-                    {
-                        "any": [
-                            {
-                                "all": [
-                                    {"field": "video_codec", "op": "eq", "value": "mpeg2video"},
-                                    {"field": "container", "op": "eq", "value": "mov"},
-                                ],
-                            },
-                            {"field": "video_codec", "op": "eq", "value": "bink"},
-                            {"field": "video_codec", "op": "eq", "value": "binkvideo"},
-                            {
-                                "all": [
-                                    {"field": "audio_codec", "op": "eq", "value": "vorbis"},
-                                    {"field": "container", "op": "eq", "value": "mov"},
-                                ],
-                            },
-                        ],
-                    },
-                ],
-            },
-            "actions": [
-                {"type": "set_severity", "severity": "crit"},
-                {"type": "add_tag", "tag": "unplayable"},
-            ],
-        },
-    ),
     # ── v1.10 sweep — imported rule catalog (no-scanner-gap subset) ──
     #
     # The Excel rules catalog the operator supplied includes 53 rules
@@ -1441,6 +1087,7 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
                 ],
             },
             "actions": [
+                {"type": "set_severity", "severity": "info"},
                 {"type": "add_tag", "tag": "7.1-surround"},
             ],
         },
@@ -1460,6 +1107,7 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
                 ],
             },
             "actions": [
+                {"type": "set_severity", "severity": "info"},
                 {"type": "add_tag", "tag": "hdr10"},
             ],
         },
@@ -1479,6 +1127,7 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
                 ],
             },
             "actions": [
+                {"type": "set_severity", "severity": "info"},
                 {"type": "add_tag", "tag": "hdr10plus"},
             ],
         },
@@ -1499,6 +1148,7 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
                 ],
             },
             "actions": [
+                {"type": "set_severity", "severity": "info"},
                 {"type": "add_tag", "tag": "hlg"},
             ],
         },
@@ -1562,6 +1212,7 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
                 ],
             },
             "actions": [
+                {"type": "set_severity", "severity": "info"},
                 {"type": "add_tag", "tag": "dv-profile-8"},
             ],
         },
@@ -1657,6 +1308,7 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
                 ],
             },
             "actions": [
+                {"type": "set_severity", "severity": "info"},
                 {"type": "add_tag", "tag": "vfr"},
             ],
         },
@@ -2618,12 +2270,37 @@ async def register_builtin_rules(session: AsyncSession) -> dict[str, int]:
             refreshed += 1
             log.info("builtin_rule.refreshed", extra={"rule_name": spec.name})
 
+    # v1.10 sweep — drop ``is_builtin=True`` rows whose names no
+    # longer appear in BUILTIN_RULES. Without this step a builtin
+    # that the codebase retires (the Stage 03 / 04 Plex/Jellyfin
+    # superseded rules, the Probe-failed placeholder, etc.) would
+    # sit in the DB forever, firing against operator data with
+    # stale semantics. Operator-created rules (is_builtin=False)
+    # are untouched — a custom rule that happens to share a name
+    # with a now-removed builtin keeps working.
+    from sqlalchemy import delete, select as _sa_select
+
+    current_names = {spec.name for spec in BUILTIN_RULES}
+    stale_rules = (
+        await session.execute(
+            _sa_select(Rule).where(Rule.is_builtin.is_(True))
+        )
+    ).scalars().all()
+    removed = 0
+    for rule in stale_rules:
+        if rule.name in current_names:
+            continue
+        await session.execute(delete(Rule).where(Rule.id == rule.id))
+        removed += 1
+        log.info("builtin_rule.retired", extra={"rule_name": rule.name})
+
     await session.commit()
     return {
         "inserted": inserted,
         "refreshed": refreshed,
         "unchanged": unchanged,
         "conflicts": conflicts,
+        "removed": removed,
     }
 
 
