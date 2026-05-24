@@ -275,7 +275,13 @@ export function LibrariesPage() {
             subtitle="Per-host knobs for the library scanner — applied across every library."
           />
           <CardBody style={{ padding: 0 }}>
-            <RuntimeSettingsPanel categoryFilter="scanner" />
+            {/* Sweep fix — hideHeader suppresses the panel's own
+                CardHead so we don't get a double-header inside
+                the wrapping "Scanner settings" card. */}
+            <RuntimeSettingsPanel
+              categoryFilter="scanner"
+              hideHeader
+            />
           </CardBody>
         </Card>
       </div>

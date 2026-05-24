@@ -28,16 +28,27 @@ import { useAuthStore } from "@/stores/authStore";
 
 export function AccountPage() {
   const user = useAuthStore((s) => s.user);
+  // Sweep fix — AccountPage used to wrap PageHeader + cards in
+  // a single ``flex flex-col`` with no page-padding wrapper for
+  // the body. PageHeader brings its own ``.page page-wide``
+  // container (padding 24px 28px) but the cards lived flush to
+  // the layout edges, so the title sat ~28px inset while the
+  // cards spanned full width — visually the title looked
+  // off-center. The standard pattern (Dashboard / Files / Rules
+  // etc) is PageHeader followed by ``.p-6 flex flex-col gap-6``
+  // for the body. Adopt it here.
   return (
-    <div className="flex flex-col gap-4">
+    <>
       <PageHeader
         title="Account"
         sub="Update your profile, change your password, manage active sessions."
       />
-      {user ? <ProfileCard /> : null}
-      <PasswordCard />
-      <SessionsCard />
-    </div>
+      <div className="p-6 flex flex-col gap-6 max-w-5xl">
+        {user ? <ProfileCard /> : null}
+        <PasswordCard />
+        <SessionsCard />
+      </div>
+    </>
   );
 }
 
