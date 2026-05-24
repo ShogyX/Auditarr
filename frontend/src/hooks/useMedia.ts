@@ -843,6 +843,45 @@ export function useEnqueueVtLookup() {
   });
 }
 
+/** Sweep follow-up — response shape for the bulk endpoint. Mirrors
+ *  the per-bucket counters the backend returns so a single toast
+ *  can summarise the outcome ("X queued, Y already looked up, …"). */
+export interface BulkVtEnqueueResult {
+  enqueued: number;
+  already_queued: number;
+  already_looked_up: number;
+  hash_computed: number;
+  not_found: string[];
+  hash_failed: string[];
+}
+
+/** Sweep follow-up — bulk VT enqueue for the Files selection bar.
+ *  Per-file semantics match useEnqueueVtLookup (hashes inline
+ *  when needed, idempotent on the queue insertion); partial
+ *  failures are bucketed rather than failing the whole batch. */
+export function useBulkVtEnqueue() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (mediaIds: string[]) =>
+      apiClient.post<BulkVtEnqueueResult>("/media/bulk/vt-enqueue", {
+        media_ids: mediaIds,
+      }),
+    onSuccess: () => {
+      // Touched rows may have new vt_status / hash values; the
+      // VT integration status changes (queue grew). Invalidate
+      // both surfaces so the table and the Integrations tile
+      // refresh together.
+      invalidateRelated(qc, "media");
+      qc.invalidateQueries({
+        queryKey: ["integrations", "virustotal", "status"],
+      });
+      qc.invalidateQueries({
+        queryKey: ["integrations", "virustotal", "queue"],
+      });
+    },
+  });
+}
+
 export function useBulkReprobe() {
   const qc = useQueryClient();
   return useMutation({

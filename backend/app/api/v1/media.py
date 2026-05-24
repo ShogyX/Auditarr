@@ -848,6 +848,122 @@ async def bulk_reprobe(
     )
 
 
+# ── Bulk VirusTotal enqueue ─────────────────────────────────────
+#
+# Sweep follow-up — the per-file ``POST /{media_id}/vt-enqueue``
+# endpoint shipped in PR #79 (the manual "Run VirusTotal lookup"
+# button on the file drawer). Operators triaging large batches
+# need a bulk variant so they don't have to open one drawer per
+# file. Mirrors the bulk/reevaluate + bulk/reprobe shape:
+# ``{media_ids: [...]}`` in, per-bucket counters out.
+#
+# Same route-ordering hazard as bulk/reprobe — declared with the
+# other bulk endpoints BEFORE the per-file ``/{media_id}/`` routes
+# so the literal ``/bulk/vt-enqueue`` segment isn't eaten by the
+# path-param matcher.
+
+
+class BulkVtEnqueueRequest(BaseModel):
+    """Body for ``POST /media/bulk/vt-enqueue``.
+
+    Same 500-row cap as the other bulk endpoints — selection size
+    is bounded by the Files page max-page, and library-scale
+    enqueue already happens automatically through the scanner
+    when the VT integration is enabled.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    media_ids: list[str] = Field(min_length=1, max_length=500)
+
+
+class BulkVtEnqueueResponse(BaseModel):
+    """Per-bucket outcome of the bulk VT enqueue pass.
+
+    Buckets:
+      * ``enqueued`` — newly inserted into ``vt_queue``.
+      * ``already_queued`` — row was already in the queue.
+      * ``already_looked_up`` — row already had a ``vt_status``.
+      * ``hash_computed`` — count of inline SHA-256 computations.
+      * ``not_found`` — media_ids that didn't resolve.
+      * ``hash_failed`` — file vanished from disk or unreadable.
+    """
+
+    enqueued: int
+    already_queued: int
+    already_looked_up: int
+    hash_computed: int
+    not_found: list[str]
+    hash_failed: list[str]
+
+
+@router.post(
+    "/bulk/vt-enqueue",
+    response_model=BulkVtEnqueueResponse,
+    summary="Queue a list of files for VirusTotal lookups (admin)",
+)
+async def bulk_vt_enqueue(
+    body: BulkVtEnqueueRequest,
+    _admin: AdminUser,
+    session: SessionDep,
+) -> BulkVtEnqueueResponse:
+    """Add multiple files to ``vt_queue`` in one round-trip.
+
+    Per-file behaviour matches ``vt_enqueue_one`` exactly:
+    hashes inline if needed, skips rows that already have a
+    verdict, idempotent on the queue insertion. Partial
+    failures (missing files, unreadable files) are reported in
+    the ``hash_failed`` / ``not_found`` buckets so the operator
+    sees the truth instead of having the whole batch fail on
+    one bad row.
+    """
+    if len(set(body.media_ids)) != len(body.media_ids):
+        raise ValidationError("media_ids must not contain duplicates")
+
+    from app.services.file_hash import compute_sha256, utcnow
+    from plugins.virustotal.backend import enqueue_for_vt_lookup
+
+    repo = MediaRepository(session)
+    enqueued = already_queued = already_looked_up = hash_computed = 0
+    not_found: list[str] = []
+    hash_failed: list[str] = []
+
+    for mid in body.media_ids:
+        record = await repo.get(mid)
+        if record is None:
+            not_found.append(mid)
+            continue
+        if record.vt_status is not None:
+            already_looked_up += 1
+            continue
+        if record.hash_sha256 is None:
+            try:
+                digest = await compute_sha256(record.path)
+            except (FileNotFoundError, PermissionError):
+                hash_failed.append(mid)
+                continue
+            record.hash_sha256 = digest
+            record.hash_computed_at = utcnow()
+            hash_computed += 1
+            await session.commit()
+            await session.refresh(record)
+        inserted = await enqueue_for_vt_lookup(
+            session, media_file_id=record.id
+        )
+        if inserted:
+            enqueued += 1
+        else:
+            already_queued += 1
+
+    return BulkVtEnqueueResponse(
+        enqueued=enqueued,
+        already_queued=already_queued,
+        already_looked_up=already_looked_up,
+        hash_computed=hash_computed,
+        not_found=not_found,
+        hash_failed=hash_failed,
+    )
+
+
 # Stage 27 had ``POST /media/bulk/quarantine`` and
 # ``POST /media/bulk/unquarantine`` here, plus their request /
 # response models. Stage 05 (v1.7) removed all four
