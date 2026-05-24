@@ -335,7 +335,7 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
     # Universal rules (same severity both clients) leave
     # ``client_scope`` as ``None`` (the default).
     BuiltinRule(
-        name="Container: AVI (legacy)",
+        name="AVI container",
         description=(
             "Legacy AVI container — bad index / timestamp handling on "
             "most modern clients. Usually transcodes; remux to MKV if "
@@ -351,12 +351,12 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             },
             "actions": [
                 {"type": "set_severity", "severity": "warn"},
-                {"type": "add_tag", "tag": "avi-container"},
+                {"type": "add_tag", "tag": "container"},
             ],
         },
     ),
     BuiltinRule(
-        name="Container: WMV / ASF (legacy)",
+        name="WMV / ASF container",
         description=(
             "Microsoft legacy WMV/ASF container — unsupported on web "
             "and most mobile clients. Always transcodes."
@@ -371,12 +371,12 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             },
             "actions": [
                 {"type": "set_severity", "severity": "high"},
-                {"type": "add_tag", "tag": "wmv-container"},
+                {"type": "add_tag", "tag": "container"},
             ],
         },
     ),
     BuiltinRule(
-        name="Container: MPEG-TS / M2TS",
+        name="MPEG-TS / M2TS container",
         description=(
             "Broadcast / Blu-ray stream container — PCR / PTS drift "
             "causes A/V sync issues on direct-play. Remux to MKV "
@@ -392,12 +392,12 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             },
             "actions": [
                 {"type": "set_severity", "severity": "warn"},
-                {"type": "add_tag", "tag": "mpegts-container"},
+                {"type": "add_tag", "tag": "container"},
             ],
         },
     ),
     BuiltinRule(
-        name="Container: VOB / DVD VIDEO_TS",
+        name="VOB / DVD VIDEO_TS",
         description=(
             "Raw DVD object — SD only, always transcodes. Almost "
             "always worth re-encoding to H.264 in MP4."
@@ -411,12 +411,12 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             },
             "actions": [
                 {"type": "set_severity", "severity": "high"},
-                {"type": "add_tag", "tag": "vob"},
+                {"type": "add_tag", "tag": "container"},
             ],
         },
     ),
     BuiltinRule(
-        name="Container: ISO image",
+        name="ISO disc image",
         description=(
             "Raw disc image — not playable by Plex / Jellyfin "
             "directly. Extract to MKV / MP4 first."
@@ -430,12 +430,12 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             },
             "actions": [
                 {"type": "set_severity", "severity": "crit"},
-                {"type": "add_tag", "tag": "iso-image"},
+                {"type": "add_tag", "tag": "container"},
             ],
         },
     ),
     BuiltinRule(
-        name="Container: FLV (legacy)",
+        name="FLV container",
         description=(
             "Flash video container — unsupported on every modern "
             "client. Re-encode to H.264 / MP4."
@@ -450,12 +450,12 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             },
             "actions": [
                 {"type": "set_severity", "severity": "high"},
-                {"type": "add_tag", "tag": "flv-container"},
+                {"type": "add_tag", "tag": "container"},
             ],
         },
     ),
     BuiltinRule(
-        name="Container: OGM (legacy)",
+        name="OGM container",
         description=(
             "OGG-based legacy container; obsolete in favour of MKV. "
             "Always transcodes."
@@ -469,12 +469,12 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             },
             "actions": [
                 {"type": "set_severity", "severity": "high"},
-                {"type": "add_tag", "tag": "ogm-container"},
+                {"type": "add_tag", "tag": "container"},
             ],
         },
     ),
     BuiltinRule(
-        name="Container: WebM (Plex client)",
+        name="WebM container",
         description=(
             "WebM direct-plays on Jellyfin but Plex's iOS / tvOS "
             "clients transcode. Plex-only severity bump."
@@ -490,12 +490,12 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             },
             "actions": [
                 {"type": "set_severity", "severity": "warn"},
-                {"type": "add_tag", "tag": "webm"},
+                {"type": "add_tag", "tag": "container"},
             ],
         },
     ),
     BuiltinRule(
-        name="Video codec: VC-1",
+        name="VC-1 (WMV9 Advanced)",
         description=(
             "Microsoft VC-1 video — common on early Blu-ray rips. "
             "Most modern hardware decoders don't accelerate it; some "
@@ -511,12 +511,12 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             },
             "actions": [
                 {"type": "set_severity", "severity": "warn"},
-                {"type": "add_tag", "tag": "vc1"},
+                {"type": "add_tag", "tag": "video"},
             ],
         },
     ),
     BuiltinRule(
-        name="Video codec: ProRes",
+        name="Apple ProRes (any variant)",
         description=(
             "Apple ProRes — production codec, never direct-plays. "
             "Always transcodes; consider re-encoding for library use."
@@ -531,12 +531,12 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             },
             "actions": [
                 {"type": "set_severity", "severity": "high"},
-                {"type": "add_tag", "tag": "prores"},
+                {"type": "add_tag", "tag": "video"},
             ],
         },
     ),
     BuiltinRule(
-        name="Video codec: DNxHR / DNxHD",
+        name="Avid DNxHR / DNxHD",
         description=(
             "Avid editing codec — production-quality, never direct-"
             "plays. Always transcodes."
@@ -555,12 +555,12 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             },
             "actions": [
                 {"type": "set_severity", "severity": "high"},
-                {"type": "add_tag", "tag": "dnx"},
+                {"type": "add_tag", "tag": "video"},
             ],
         },
     ),
     BuiltinRule(
-        name="Video codec: CineForm",
+        name="GoPro CineForm",
         description=(
             "GoPro CineForm intermediate — production codec, always "
             "transcodes on direct-play."
@@ -575,12 +575,12 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             },
             "actions": [
                 {"type": "set_severity", "severity": "high"},
-                {"type": "add_tag", "tag": "cineform"},
+                {"type": "add_tag", "tag": "video"},
             ],
         },
     ),
     BuiltinRule(
-        name="Video codec: RealVideo (unplayable)",
+        name="RealVideo",
         description=(
             "RealVideo — obsolete codec from the RealMedia era. "
             "ffmpeg can decode but no Plex / Jellyfin client renders "
@@ -600,12 +600,12 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             },
             "actions": [
                 {"type": "set_severity", "severity": "crit"},
-                {"type": "add_tag", "tag": "realvideo"},
+                {"type": "add_tag", "tag": "video"},
             ],
         },
     ),
     BuiltinRule(
-        name="Video codec: Theora (legacy)",
+        name="Theora",
         description=(
             "Xiph Theora — legacy open codec; every modern client "
             "transcodes."
@@ -620,12 +620,12 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             },
             "actions": [
                 {"type": "set_severity", "severity": "high"},
-                {"type": "add_tag", "tag": "theora"},
+                {"type": "add_tag", "tag": "video"},
             ],
         },
     ),
     BuiltinRule(
-        name="Audio codec: TrueHD",
+        name="Dolby TrueHD (lossless)",
         description=(
             "Dolby TrueHD — lossless audio. Plex and Jellyfin both "
             "transcode on every client without TrueHD-capable HDMI "
@@ -641,12 +641,12 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             },
             "actions": [
                 {"type": "set_severity", "severity": "high"},
-                {"type": "add_tag", "tag": "truehd"},
+                {"type": "add_tag", "tag": "audio"},
             ],
         },
     ),
     BuiltinRule(
-        name="Audio codec: ALAC",
+        name="ALAC (Apple Lossless)",
         description=(
             "Apple Lossless — most clients transcode to AAC."
         ),
@@ -660,12 +660,12 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             },
             "actions": [
                 {"type": "set_severity", "severity": "warn"},
-                {"type": "add_tag", "tag": "alac"},
+                {"type": "add_tag", "tag": "audio"},
             ],
         },
     ),
     BuiltinRule(
-        name="Audio codec: PCM (uncompressed)",
+        name="PCM / LPCM",
         description=(
             "Uncompressed PCM audio — usually transcoded to save "
             "bandwidth. Sometimes intentional on archival rips."
@@ -690,12 +690,12 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             },
             "actions": [
                 {"type": "set_severity", "severity": "warn"},
-                {"type": "add_tag", "tag": "pcm-audio"},
+                {"type": "add_tag", "tag": "audio"},
             ],
         },
     ),
     BuiltinRule(
-        name="Audio codec: Opus (Plex client)",
+        name="Opus",
         description=(
             "Opus direct-plays on Jellyfin but Plex's older clients "
             "transcode. Plex-only severity bump."
@@ -711,12 +711,12 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             },
             "actions": [
                 {"type": "set_severity", "severity": "warn"},
-                {"type": "add_tag", "tag": "opus"},
+                {"type": "add_tag", "tag": "audio"},
             ],
         },
     ),
     BuiltinRule(
-        name="Audio codec: Vorbis (Plex client)",
+        name="Vorbis",
         description=(
             "Vorbis direct-plays on Jellyfin but Plex's web / mobile "
             "clients transcode. Plex-only severity bump."
@@ -732,12 +732,12 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             },
             "actions": [
                 {"type": "set_severity", "severity": "warn"},
-                {"type": "add_tag", "tag": "vorbis"},
+                {"type": "add_tag", "tag": "audio"},
             ],
         },
     ),
     BuiltinRule(
-        name="Audio codec: WMA (legacy)",
+        name="WMA / WMA Pro",
         description=(
             "Windows Media Audio — legacy codec; every modern client "
             "transcodes."
@@ -756,12 +756,12 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             },
             "actions": [
                 {"type": "set_severity", "severity": "high"},
-                {"type": "add_tag", "tag": "wma"},
+                {"type": "add_tag", "tag": "audio"},
             ],
         },
     ),
     BuiltinRule(
-        name="Audio codec: AMR (voice-grade)",
+        name="AMR-NB / AMR-WB",
         description=(
             "AMR / AMR-WB — voice-grade audio common in phone "
             "recordings. Always transcodes; usually not the intended "
@@ -781,12 +781,12 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             },
             "actions": [
                 {"type": "set_severity", "severity": "high"},
-                {"type": "add_tag", "tag": "amr"},
+                {"type": "add_tag", "tag": "audio"},
             ],
         },
     ),
     BuiltinRule(
-        name="Resolution: 2160p (4K)",
+        name="2160p / 4K",
         description=(
             "2160p / 4K media often triggers a transcode on bandwidth-"
             "limited clients. Tagged so the operator can see the "
@@ -802,12 +802,12 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             },
             "actions": [
                 {"type": "set_severity", "severity": "warn"},
-                {"type": "add_tag", "tag": "4k"},
+                {"type": "add_tag", "tag": "resolution"},
             ],
         },
     ),
     BuiltinRule(
-        name="Dolby Vision: Profile 4 (unplayable)",
+        name="DV Profile 4 (legacy AVC-DV)",
         description=(
             "Dolby Vision Profile 4 (MKV+EL) — no Plex / Jellyfin "
             "client handles this profile cleanly. Re-mux to a "
@@ -823,12 +823,12 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             },
             "actions": [
                 {"type": "set_severity", "severity": "crit"},
-                {"type": "add_tag", "tag": "dv-unplayable"},
+                {"type": "add_tag", "tag": "dolby-vision"},
             ],
         },
     ),
     BuiltinRule(
-        name="Dolby Vision: Profile 6 (unplayable)",
+        name="DV Profile 6 (legacy UHD BD)",
         description=(
             "Dolby Vision Profile 6 (MKV+EL DV-only) — same problem "
             "as profile 4. Re-mux to a supported profile."
@@ -843,12 +843,12 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             },
             "actions": [
                 {"type": "set_severity", "severity": "crit"},
-                {"type": "add_tag", "tag": "dv-unplayable"},
+                {"type": "add_tag", "tag": "dolby-vision"},
             ],
         },
     ),
     BuiltinRule(
-        name="Zero / missing bitrate",
+        name="Bitrate is null or zero",
         description=(
             "Probe returned no bitrate or a zero value. Usually "
             "means a corrupt header or a streaming-source rip that "
@@ -866,12 +866,12 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             },
             "actions": [
                 {"type": "set_severity", "severity": "warn"},
-                {"type": "add_tag", "tag": "zero-bitrate"},
+                {"type": "add_tag", "tag": "bitrate"},
             ],
         },
     ),
     BuiltinRule(
-        name="HEVC in AVI",
+        name="HEVC inside AVI",
         description=(
             "HEVC video in an AVI container — AVI doesn't support "
             "HEVC bitstreams cleanly. Always transcodes; remux to MKV."
@@ -890,12 +890,12 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             },
             "actions": [
                 {"type": "set_severity", "severity": "high"},
-                {"type": "add_tag", "tag": "hevc-in-avi"},
+                {"type": "add_tag", "tag": "container"},
             ],
         },
     ),
     BuiltinRule(
-        name="TrueHD in MP4",
+        name="TrueHD inside MP4",
         description=(
             "TrueHD audio in an MP4 container — neither Plex nor "
             "Jellyfin direct-plays this; the muxer is wrong. Remux "
@@ -911,12 +911,12 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             },
             "actions": [
                 {"type": "set_severity", "severity": "high"},
-                {"type": "add_tag", "tag": "truehd-in-mp4"},
+                {"type": "add_tag", "tag": "container"},
             ],
         },
     ),
     BuiltinRule(
-        name="Opus in MP4",
+        name="Opus inside MP4 / MOV",
         description=(
             "Opus audio in an MP4 container — not a supported "
             "combination on most clients. Remux to MKV or re-encode."
@@ -931,7 +931,7 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             },
             "actions": [
                 {"type": "set_severity", "severity": "high"},
-                {"type": "add_tag", "tag": "opus-in-mp4"},
+                {"type": "add_tag", "tag": "container"},
             ],
         },
     ),
@@ -942,87 +942,7 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
     # populate the new columns; until that runs they simply don't
     # match (the engine treats ``None != value`` correctly).
     BuiltinRule(
-        name="Video: H.264 Hi10P (10-bit)",
-        description=(
-            "10-bit H.264 — anime profile that almost no hardware "
-            "decoder accelerates. Always transcodes on direct-play."
-        ),
-        priority=100,
-        definition={
-            "match": {
-                "all": [
-                    {"field": "category", "op": "eq", "value": "media"},
-                    {"field": "video_codec", "op": "eq", "value": "h264"},
-                    {"field": "bit_depth", "op": "gte", "value": 10},
-                ],
-            },
-            "actions": [
-                {"type": "set_severity", "severity": "high"},
-                {"type": "add_tag", "tag": "h264-10bit"},
-            ],
-        },
-    ),
-    BuiltinRule(
-        name="Video: HEVC Main 10",
-        description=(
-            "HEVC Main 10 — 10-bit HEVC. Direct-plays on capable "
-            "hardware; otherwise transcodes on older clients."
-        ),
-        priority=101,
-        definition={
-            "match": {
-                "all": [
-                    {"field": "category", "op": "eq", "value": "media"},
-                    {
-                        "field": "video_codec",
-                        "op": "in",
-                        "value": ["hevc", "h265"],
-                    },
-                    {"field": "bit_depth", "op": "gte", "value": 10},
-                ],
-            },
-            "actions": [
-                {"type": "set_severity", "severity": "warn"},
-                {"type": "add_tag", "tag": "hevc-main10"},
-            ],
-        },
-    ),
-    BuiltinRule(
-        name="Video: HEVC RExt (12-bit / 4:4:4)",
-        description=(
-            "HEVC Range Extensions profile — 12-bit or 4:4:4 chroma. "
-            "Decoders that support Main 10 still transcode RExt."
-        ),
-        priority=102,
-        definition={
-            "match": {
-                "all": [
-                    {"field": "category", "op": "eq", "value": "media"},
-                    {
-                        "field": "video_codec",
-                        "op": "in",
-                        "value": ["hevc", "h265"],
-                    },
-                    {
-                        "any": [
-                            {"field": "bit_depth", "op": "gte", "value": 12},
-                            {
-                                "field": "chroma_subsampling",
-                                "op": "in",
-                                "value": ["4:2:2", "4:4:4"],
-                            },
-                        ],
-                    },
-                ],
-            },
-            "actions": [
-                {"type": "set_severity", "severity": "high"},
-                {"type": "add_tag", "tag": "hevc-rext"},
-            ],
-        },
-    ),
-    BuiltinRule(
-        name="Audio: DTS-HD MA (lossless)",
+        name="DTS-HD MA (lossless)",
         description=(
             "DTS-HD Master Audio — lossless DTS variant. Always "
             "transcodes without DTS-HD-capable HDMI passthrough."
@@ -1042,12 +962,12 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             },
             "actions": [
                 {"type": "set_severity", "severity": "high"},
-                {"type": "add_tag", "tag": "dts-hd-ma"},
+                {"type": "add_tag", "tag": "audio"},
             ],
         },
     ),
     BuiltinRule(
-        name="Audio: HE-AAC (Plex client)",
+        name="HE-AAC v1 (SBR)",
         description=(
             "AAC HE / HE v2 — Plex transcodes these to AAC-LC on "
             "many mobile clients; Jellyfin direct-plays."
@@ -1068,32 +988,12 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             },
             "actions": [
                 {"type": "set_severity", "severity": "warn"},
-                {"type": "add_tag", "tag": "he-aac"},
+                {"type": "add_tag", "tag": "audio"},
             ],
         },
     ),
     BuiltinRule(
-        name="Audio: 7.1 surround channel count",
-        description=(
-            "7.1 surround (8 channels) — some clients down-mix when "
-            "the output device doesn't carry 8 channels."
-        ),
-        priority=112,
-        definition={
-            "match": {
-                "all": [
-                    {"field": "category", "op": "eq", "value": "media"},
-                    {"field": "audio_channels", "op": "eq", "value": 8},
-                ],
-            },
-            "actions": [
-                {"type": "set_severity", "severity": "info"},
-                {"type": "add_tag", "tag": "7.1-surround"},
-            ],
-        },
-    ),
-    BuiltinRule(
-        name="HDR: HDR10",
+        name="HDR10",
         description=(
             "HDR10 — static HDR metadata (SMPTE 2084 + BT.2020). "
             "Tonemaps on SDR clients; direct-plays on HDR-capable."
@@ -1108,12 +1008,12 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             },
             "actions": [
                 {"type": "set_severity", "severity": "info"},
-                {"type": "add_tag", "tag": "hdr10"},
+                {"type": "add_tag", "tag": "hdr"},
             ],
         },
     ),
     BuiltinRule(
-        name="HDR: HDR10+",
+        name="HDR10+",
         description=(
             "HDR10+ dynamic metadata. Capable clients use the "
             "metadata; others fall back to HDR10."
@@ -1128,12 +1028,12 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             },
             "actions": [
                 {"type": "set_severity", "severity": "info"},
-                {"type": "add_tag", "tag": "hdr10plus"},
+                {"type": "add_tag", "tag": "hdr"},
             ],
         },
     ),
     BuiltinRule(
-        name="HDR: HLG (broadcast)",
+        name="HLG (Hybrid Log-Gamma)",
         description=(
             "Hybrid Log-Gamma HDR — BBC / NHK broadcast standard. "
             "Modern smart TVs and Plex / Jellyfin handle it; some "
@@ -1149,12 +1049,12 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             },
             "actions": [
                 {"type": "set_severity", "severity": "info"},
-                {"type": "add_tag", "tag": "hlg"},
+                {"type": "add_tag", "tag": "hdr"},
             ],
         },
     ),
     BuiltinRule(
-        name="Dolby Vision: Profile 5",
+        name="DV Profile 5 (no HDR10 fallback)",
         description=(
             "DV profile 5 (DV-only). Plays on DV-capable clients; "
             "non-DV clients see green-tinted picture without "
@@ -1170,33 +1070,12 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             },
             "actions": [
                 {"type": "set_severity", "severity": "warn"},
-                {"type": "add_tag", "tag": "dv-profile-5"},
+                {"type": "add_tag", "tag": "dolby-vision"},
             ],
         },
     ),
     BuiltinRule(
-        name="Dolby Vision: Profile 7 (FEL / MEL)",
-        description=(
-            "DV profile 7 — dual-layer DV (BL+EL+RPU). Plex requires "
-            "Plex Pass + DV-capable HDMI passthrough; Jellyfin "
-            "depends on the client."
-        ),
-        priority=131,
-        definition={
-            "match": {
-                "all": [
-                    {"field": "is_dovi", "op": "eq", "value": True},
-                    {"field": "dovi_profile", "op": "eq", "value": 7},
-                ],
-            },
-            "actions": [
-                {"type": "set_severity", "severity": "high"},
-                {"type": "add_tag", "tag": "dv-profile-7"},
-            ],
-        },
-    ),
-    BuiltinRule(
-        name="Dolby Vision: Profile 8 (single-layer)",
+        name="DV Profile 8.1 (HDR10 compat)",
         description=(
             "DV profile 8 — single-layer DV with HDR10 fallback. "
             "Direct-plays on DV-capable clients; falls back to HDR10 "
@@ -1213,12 +1092,12 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             },
             "actions": [
                 {"type": "set_severity", "severity": "info"},
-                {"type": "add_tag", "tag": "dv-profile-8"},
+                {"type": "add_tag", "tag": "dolby-vision"},
             ],
         },
     ),
     BuiltinRule(
-        name="Subtitle: PGS / VOBSUB (image-based)",
+        name="PGS (Blu-ray image subs)",
         description=(
             "Image-based subtitles (Blu-ray PGS / DVD VOBSUB). "
             "Every modern client transcodes the video to burn-in "
@@ -1237,12 +1116,12 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             },
             "actions": [
                 {"type": "set_severity", "severity": "warn"},
-                {"type": "add_tag", "tag": "image-subs"},
+                {"type": "add_tag", "tag": "subtitle"},
             ],
         },
     ),
     BuiltinRule(
-        name="Subtitle: ASS / SSA (Plex client)",
+        name="ASS / SSA (styled)",
         description=(
             "ASS / SSA styled subtitles — Plex always transcodes "
             "the video to burn them in; Jellyfin honours them on "
@@ -1262,54 +1141,7 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             },
             "actions": [
                 {"type": "set_severity", "severity": "high"},
-                {"type": "add_tag", "tag": "ass-subs"},
-            ],
-        },
-    ),
-    BuiltinRule(
-        name="Interlaced video",
-        description=(
-            "Interlaced content (TT / BB / TB / BT field order). "
-            "Modern Plex / Jellyfin clients deinterlace via the "
-            "transcoder; tag for review since deinterlacing has "
-            "quality + CPU trade-offs."
-        ),
-        priority=150,
-        definition={
-            "match": {
-                "all": [
-                    {"field": "category", "op": "eq", "value": "media"},
-                    {
-                        "field": "field_order",
-                        "op": "in",
-                        "value": ["tt", "bb", "tb", "bt"],
-                    },
-                ],
-            },
-            "actions": [
-                {"type": "set_severity", "severity": "warn"},
-                {"type": "add_tag", "tag": "interlaced"},
-            ],
-        },
-    ),
-    BuiltinRule(
-        name="Variable frame rate (VFR)",
-        description=(
-            "VFR content — some clients struggle with A/V sync on "
-            "variable-rate streams. CFR rips usually direct-play "
-            "more reliably."
-        ),
-        priority=151,
-        definition={
-            "match": {
-                "all": [
-                    {"field": "category", "op": "eq", "value": "media"},
-                    {"field": "framerate_mode", "op": "eq", "value": "vfr"},
-                ],
-            },
-            "actions": [
-                {"type": "set_severity", "severity": "info"},
-                {"type": "add_tag", "tag": "vfr"},
+                {"type": "add_tag", "tag": "subtitle"},
             ],
         },
     ),
@@ -1324,58 +1156,58 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
     # expansion follow-ups; this batch covers every spreadsheet
     # rule that maps cleanly onto the existing field set.
     BuiltinRule(
-        name='Catalog: video.h264.constrained_baseline (Plex)',
+        name="H.264 Constrained Baseline (Plex)",
         description='Plex skips hw-decode for Constrained Baseline; falls back to CPU. Remediation: Re-encode to Main or High if hw-transcode is needed.',
         priority=200,
         client_scope='plex',
         definition={
             "match": {'all': [{'field': 'video_codec', 'op': 'eq', 'value': 'h264'}, {'field': 'video_profile', 'op': 'eq', 'value': 'Constrained Baseline'}]},
-            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'video-h264-constrained-baseline'}],
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': "video"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: video.h264.extended',
+        name="H.264 Extended profile",
         description='Rare; most hardware decoders skip it. Remediation: Re-encode to High or Main.',
         priority=201,
         definition={
             "match": {'all': [{'field': 'video_codec', 'op': 'eq', 'value': 'h264'}, {'field': 'video_profile', 'op': 'eq', 'value': 'Extended'}]},
-            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'video-h264-extended'}],
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': "video"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: video.h264.high10',
+        name="H.264 High 10 (Hi10P)",
         description='10-bit H.264 - zero consumer hardware decode support; always transcodes. Remediation: Re-encode to HEVC Main 10 (preferred) or H.264 High 8-bit.',
         priority=202,
         definition={
             "match": {'all': [{'field': 'video_codec', 'op': 'eq', 'value': 'h264'}, {'any': [{'field': 'video_profile', 'op': 'eq', 'value': 'High 10'}, {'field': 'bit_depth', 'op': 'eq', 'value': 10}]}]},
-            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'video-h264-high10'}],
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': "video"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: video.h264.mvc_3d',
+        name="H.264 MVC / Stereo High (3D)",
         description='3D Blu-ray MVC stream - not supported. Remediation: Extract base view and re-encode 2D.',
         priority=203,
         definition={
             "match": {'all': [{'field': 'video_codec', 'op': 'eq', 'value': 'h264'}, {'field': 'video_profile', 'op': 'in', 'value': ['Multiview High', 'Stereo High']}]},
-            "actions": [{'type': 'set_severity', 'severity': 'crit'}, {'type': 'add_tag', 'tag': 'video-h264-mvc-3d'}],
+            "actions": [{'type': 'set_severity', 'severity': 'crit'}, {'type': 'add_tag', 'tag': "video"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: video.h264.level_high',
+        name="H.264 Level above 4.1",
         description='Level 4.2+ exceeds many TV/console hw decoders (Roku, older Samsung). Remediation: Re-encode at Level 4.0/4.1 or transcode on the fly.',
         priority=204,
         definition={
             "match": {'all': [{'field': 'video_codec', 'op': 'eq', 'value': 'h264'}, {'field': 'video_level', 'op': 'gte', 'value': 42}]},
-            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'video-h264-level-high'}],
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': "video"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: video.h264.level_over_51',
+        name="H.264 Level above 5.1",
         description='Beyond Level 5.1 - hard ceiling for most consumer hardware decoders. Remediation: Re-encode at Level 5.1 or move to HEVC.',
         priority=205,
         definition={
             "match": {'all': [{'field': 'video_codec', 'op': 'eq', 'value': 'h264'}, {'field': 'video_level', 'op': 'gte', 'value': 52}]},
-            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'video-h264-level-over-51'}],
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': "video"}],
         },
     ),
     # video.h264.level_mismatch dropped — references a synthetic
@@ -1384,346 +1216,346 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
     # logic. Operators who care can author a custom rule with an
     # explicit threshold.
     BuiltinRule(
-        name='Catalog: video.hevc.main10',
+        name="HEVC Main 10 (10-bit)",
         description='Required for 4K HDR - supported by most modern hw but inconsistent on Android TV. Remediation: None unless targeting old hardware.',
         priority=207,
         definition={
             "match": {'all': [{'field': 'video_codec', 'op': 'eq', 'value': 'hevc'}, {'field': 'video_profile', 'op': 'eq', 'value': 'Main 10'}, {'field': 'bit_depth', 'op': 'eq', 'value': 10}]},
-            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'video-hevc-main10'}],
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': "video"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: video.hevc.main12',
+        name="HEVC Main 12 (12-bit)",
         description='12-bit HEVC - near-zero consumer hw support. Remediation: Re-encode to Main 10.',
         priority=208,
         definition={
             "match": {'all': [{'field': 'video_codec', 'op': 'eq', 'value': 'hevc'}, {'any': [{'field': 'video_profile', 'op': 'eq', 'value': 'Main 12'}, {'field': 'bit_depth', 'op': 'eq', 'value': 12}]}]},
-            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'video-hevc-main12'}],
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': "video"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: video.av1.main',
+        name="AV1 Main profile",
         description='AV1 needs RTX 30+/Arc/RDNA2+/M3+ to hw-decode. Plex AV1 encode locked behind Plex Pass. Remediation: Keep AV1 only if all clients have hw-decode; else re-encode to HEVC.',
         priority=209,
         definition={
             "match": {'all': [{'field': 'video_codec', 'op': 'eq', 'value': 'av1'}, {'field': 'video_profile', 'op': 'eq', 'value': 'Main'}]},
-            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'video-av1-main'}],
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': "video"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: video.av1.high',
+        name="AV1 High profile (4:4:4)",
         description='AV1 High profile - no consumer hw decode support. Remediation: Re-encode to AV1 Main or HEVC.',
         priority=210,
         definition={
             "match": {'all': [{'field': 'video_codec', 'op': 'eq', 'value': 'av1'}, {'field': 'video_profile', 'op': 'eq', 'value': 'High'}]},
-            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'video-av1-high'}],
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': "video"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: video.av1.professional',
+        name="AV1 Professional profile (4:2:2)",
         description='AV1 Professional - no consumer hardware decodes this. Remediation: Re-encode.',
         priority=211,
         definition={
             "match": {'all': [{'field': 'video_codec', 'op': 'eq', 'value': 'av1'}, {'field': 'video_profile', 'op': 'eq', 'value': 'Professional'}]},
-            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'video-av1-professional'}],
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': "video"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: video.vp9.p2',
+        name="VP9 Profile 2 (10/12-bit HDR)",
         description='HDR VP9 - hw decode patchy outside Chromecast Ultra and newer Android. Remediation: If HDR not required, re-encode to Profile 0.',
         priority=212,
         definition={
             "match": {'all': [{'field': 'video_codec', 'op': 'eq', 'value': 'vp9'}, {'any': [{'field': 'video_profile', 'op': 'eq', 'value': 'Profile 2'}, {'field': 'bit_depth', 'op': 'in', 'value': [10, 12]}]}]},
-            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'video-vp9-p2'}],
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': "video"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: video.vp9.p1_p3',
+        name="VP9 Profile 1 / 3 (4:2:2 or 4:4:4)",
         description='VP9 4:2:2/4:4:4 unsupported on consumer hw. Remediation: Re-encode to Profile 0.',
         priority=213,
         definition={
             "match": {'all': [{'field': 'video_codec', 'op': 'eq', 'value': 'vp9'}, {'field': 'video_profile', 'op': 'in', 'value': ['Profile 1', 'Profile 3']}]},
-            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'video-vp9-p1-p3'}],
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': "video"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: video.mpeg2',
+        name="MPEG-2 video",
         description='DVD/broadcast era - software-decoded on most clients. Remediation: Re-encode to H.264.',
         priority=214,
         definition={
             "match": {'field': 'video_codec', 'op': 'eq', 'value': 'mpeg2video'},
-            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'video-mpeg2'}],
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': "video"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: video.mpeg4_asp',
+        name="MPEG-4 ASP (DivX/Xvid)",
         description='DivX/Xvid era - very limited hw decode. Remediation: Re-encode to H.264.',
         priority=215,
         definition={
             "match": {'field': 'video_codec', 'op': 'eq', 'value': 'mpeg4'},
-            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'video-mpeg4-asp'}],
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': "video"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: resolution.uhd_1440',
+        name="1440p (2560x1440)",
         description='Non-standard for TV - many TVs reject and force transcode. Remediation: Re-encode to 1080p or 2160p.',
         priority=216,
         definition={
             "match": {'all': [{'field': 'height', 'op': 'gte', 'value': 1300}, {'field': 'height', 'op': 'lt', 'value': 2000}]},
-            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'resolution-uhd-1440'}],
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': "resolution"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: resolution.dci_4k',
+        name="DCI 4K (4096-wide)",
         description='DCI 4K width exceeds many consumer hw decoders (max 3840). Remediation: Crop/scale to UHD 3840x2160.',
         priority=217,
         definition={
             "match": {'field': 'width', 'op': 'eq', 'value': 4096},
-            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'resolution-dci-4k'}],
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': "resolution"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: resolution.anamorphic_sar',
+        name="Anamorphic SAR (non-square pixels)",
         description='Anamorphic flags ignored by Samsung Tizen TVs - shows wrong aspect ratio. Remediation: Re-encode to square pixels at correct DAR.',
         priority=218,
         definition={
             "match": {'field': 'sample_aspect_ratio', 'op': 'ne', 'value': '1:1'},
-            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'resolution-anamorphic-sar'}],
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': "resolution"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: framerate.high_120',
+        name="Above 60 fps (100/120/144)",
         description='Gaming content - few clients support; transcoded down. Remediation: Re-encode to 60 fps if target is TV.',
         priority=219,
         definition={
             "match": {'field': 'framerate', 'op': 'gte', 'value': 100},
-            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'framerate-high-120'}],
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': "frame-rate"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: framerate.interlaced',
+        name="Interlaced video",
         description='Interlaced streams (TFF/BFF) are deinterlaced server-side - always transcode. Remediation: Deinterlace with yadif/bwdif and re-encode progressive.',
         priority=220,
         definition={
             "match": {'field': 'field_order', 'op': 'in', 'value': ['tt', 'bb', 'tb', 'bt']},
-            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'framerate-interlaced'}],
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': "frame-rate"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: dolby_vision.p8_1 (Jellyfin)',
+        name="DV Profile 8.1 (HDR10 compat) (Jellyfin)",
         description='Most compatible DV profile - HDR10 fallback works on non-DV clients. Remediation: None.',
         priority=221,
         client_scope='jellyfin',
         definition={
             "match": {'all': [{'field': 'dovi_profile', 'op': 'eq', 'value': 8}, {'field': 'dovi_bl_compat_id', 'op': 'eq', 'value': 1}]},
-            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'dolby-vision-p8-1'}],
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': "dolby-vision"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: dolby_vision.p8_2',
+        name="DV Profile 8.2 (SDR compat)",
         description='SDR-compat base layer - non-DV clients see SDR instead of HDR10. Remediation: Convert to P8.1 if HDR10 fallback wanted.',
         priority=222,
         definition={
             "match": {'all': [{'field': 'dovi_profile', 'op': 'eq', 'value': 8}, {'field': 'dovi_bl_compat_id', 'op': 'eq', 'value': 2}]},
-            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'dolby-vision-p8-2'}],
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': "dolby-vision"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: dolby_vision.p8_4',
+        name="DV Profile 8.4 (HLG compat)",
         description='HLG-compatible BL - rare; few clients route correctly. Remediation: Convert to P8.1.',
         priority=223,
         definition={
             "match": {'all': [{'field': 'dovi_profile', 'op': 'eq', 'value': 8}, {'field': 'dovi_bl_compat_id', 'op': 'eq', 'value': 4}]},
-            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'dolby-vision-p8-4'}],
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': "dolby-vision"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: dolby_vision.p10_av1',
+        name="DV Profile 10 (over AV1)",
         description='DV-over-AV1 - almost no playback support in 2026. Remediation: Re-encode HDR10 or HEVC P8.1.',
         priority=224,
         definition={
             "match": {'all': [{'field': 'video_codec', 'op': 'eq', 'value': 'av1'}, {'field': 'dovi_profile', 'op': 'eq', 'value': 10}]},
-            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'dolby-vision-p10-av1'}],
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': "dolby-vision"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: audio.aac_hev2',
+        name="HE-AAC v2 (PS)",
         description='Parametric stereo - some clients drop to mono. Remediation: Re-encode to AAC-LC.',
         priority=225,
         definition={
             "match": {'all': [{'field': 'audio_codec', 'op': 'eq', 'value': 'aac'}, {'field': 'audio_profile', 'op': 'eq', 'value': 'HE-AACv2'}]},
-            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'audio-aac-hev2'}],
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': "audio"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: audio.mp2',
+        name="MP2 (MPEG-1 Layer II)",
         description='Broadcast/DVB audio - remuxes on most clients. Remediation: Convert to AAC.',
         priority=226,
         definition={
             "match": {'field': 'audio_codec', 'op': 'eq', 'value': 'mp2'},
-            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'audio-mp2'}],
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': "audio"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: audio.eac3',
+        name="E-AC-3 (Dolby Digital Plus)",
         description='Streaming Atmos carrier - client toggle needed on many devices. Remediation: None if clients support; else convert to AC3.',
         priority=227,
         definition={
             "match": {'field': 'audio_codec', 'op': 'eq', 'value': 'eac3'},
-            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'audio-eac3'}],
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': "audio"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: audio.truehd_header_bug',
+        name="TrueHD with empty channel metadata",
         description='MakeMKV bug writes channels=0/layout=0 - Plex falls back to 2.0 instead of 7.1. Remediation: Edit Channels=8 + ChannelPositions in MKVToolNix.',
         priority=228,
         definition={
             "match": {'all': [{'field': 'audio_codec', 'op': 'eq', 'value': 'truehd'}, {'any': [{'field': 'audio_channels', 'op': 'eq', 'value': 0}, {'field': 'audio_channel_layout', 'op': 'eq', 'value': ''}]}]},
-            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'audio-truehd-header-bug'}],
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': "audio"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: audio.dts',
+        name="DTS Core",
         description='TV passthrough inconsistent - Roku and most browsers transcode. Remediation: Add AC3 fallback for non-DTS clients.',
         priority=229,
         definition={
             "match": {'all': [{'field': 'audio_codec', 'op': 'eq', 'value': 'dts'}, {'field': 'audio_profile', 'op': 'eq', 'value': 'DTS'}]},
-            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'audio-dts'}],
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': "audio"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: audio.dts_es',
+        name="DTS-ES (6.1)",
         description='Rare DTS 6.1 - usually downmixes. Remediation: None.',
         priority=230,
         definition={
             "match": {'all': [{'field': 'audio_codec', 'op': 'eq', 'value': 'dts'}, {'field': 'audio_profile', 'op': 'eq', 'value': 'DTS-ES'}]},
-            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'audio-dts-es'}],
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': "audio"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: audio.dts_hd_hra',
+        name="DTS-HD HRA",
         description='Lossy hi-res DTS - transcoded on most clients. Remediation: Provide AC3 fallback.',
         priority=231,
         definition={
             "match": {'all': [{'field': 'audio_codec', 'op': 'eq', 'value': 'dts'}, {'field': 'audio_profile', 'op': 'eq', 'value': 'DTS-HD HRA'}]},
-            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'audio-dts-hd-hra'}],
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': "audio"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: audio.channels_layout_mismatch',
+        name="Channel count vs layout mismatch",
         description='Channels=6 but layout reported as 5.0 (or similar) - downmixer breaks center/LFE. Remediation: Re-mux with corrected layout.',
         priority=232,
         definition={
             "match": {'field': 'audio_channels', 'op': 'ne', 'value': 'layout.channel_count'},
-            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'audio-channels-layout-mismatch'}],
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': "audio"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: audio.channels_overcount',
+        name="Channel count exceeds codec spec",
         description='Header lies about channel count for codec (e.g. ac3 > 6, mp3 > 2). Remediation: Re-encode.',
         priority=233,
         definition={
             "match": {'any': [{'all': [{'field': 'audio_codec', 'op': 'eq', 'value': 'ac3'}, {'field': 'audio_channels', 'op': 'gt', 'value': 6}]}, {'all': [{'field': 'audio_codec', 'op': 'eq', 'value': 'mp3'}, {'field': 'audio_channels', 'op': 'gt', 'value': 2}]}]},
-            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'audio-channels-overcount'}],
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': "audio"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: subtitle.vobsub',
+        name="VobSub (DVD image subs)",
         description='DVD image subs - burn-in usually required. Remediation: OCR to SRT.',
         priority=234,
         definition={
             "match": {'field': 'subtitle_codec', 'op': 'eq', 'value': 'dvd_subtitle'},
-            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'subtitle-vobsub'}],
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': "subtitle"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: subtitle.dvb_sub',
+        name="DVB Subtitle",
         description='Broadcast image subs. Remediation: OCR to SRT.',
         priority=235,
         definition={
             "match": {'field': 'subtitle_codec', 'op': 'eq', 'value': 'dvb_subtitle'},
-            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'subtitle-dvb-sub'}],
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': "subtitle"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: subtitle.teletext',
+        name="DVB Teletext",
         description='Teletext page-mode subs - server-side decode required. Remediation: Convert to SRT.',
         priority=236,
         definition={
             "match": {'field': 'subtitle_codec', 'op': 'eq', 'value': 'dvb_teletext'},
-            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'subtitle-teletext'}],
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': "subtitle"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: subtitle.microdvd',
+        name="MicroDVD / SUB",
         description='Frame-based timing - unstable across framerate changes. Remediation: Convert to SRT.',
         priority=237,
         definition={
             "match": {'field': 'subtitle_codec', 'op': 'eq', 'value': 'microdvd'},
-            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'subtitle-microdvd'}],
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': "subtitle"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: container.av1_in_avi',
+        name="AV1 inside AVI",
         description='AV1 not supported in AVI. Remediation: Remux to MKV/MP4.',
         priority=238,
         definition={
             "match": {'all': [{'field': 'video_codec', 'op': 'eq', 'value': 'av1'}, {'field': 'container', 'op': 'eq', 'value': 'avi'}]},
-            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'container-av1-in-avi'}],
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': "container"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: container.dts_in_mp4',
+        name="DTS inside MP4",
         description='Technically valid but breaks on many web/mobile clients. Remediation: Remux to MKV or convert to AC3.',
         priority=239,
         definition={
             "match": {'all': [{'field': 'audio_codec', 'op': 'eq', 'value': 'dts'}, {'field': 'container', 'op': 'eq', 'value': 'mp4'}]},
-            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'container-dts-in-mp4'}],
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': "container"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: container.flac_in_mp4',
+        name="FLAC inside MP4",
         description='Valid since 2018 but client support is patchy (esp. older Safari). Remediation: Remux to MKV for self-host; keep MP4 only if Apple-only.',
         priority=240,
         definition={
             "match": {'all': [{'field': 'audio_codec', 'op': 'eq', 'value': 'flac'}, {'field': 'container', 'op': 'eq', 'value': 'mp4'}]},
-            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'container-flac-in-mp4'}],
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': "container"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: container.vp9_in_mp4',
+        name="VP9 inside MP4",
         description='Jellyfin remux to MOV fails when source is VP9-in-MP4. Remediation: Use MKV or WebM.',
         priority=241,
         definition={
             "match": {'all': [{'field': 'video_codec', 'op': 'eq', 'value': 'vp9'}, {'field': 'container', 'op': 'eq', 'value': 'mp4'}]},
-            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'container-vp9-in-mp4'}],
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': "container"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: container.prores_in_mkv',
+        name="ProRes inside MKV",
         description='ProRes in MKV is non-standard - many tools mis-handle. Remediation: Re-encode to delivery codec.',
         priority=242,
         definition={
             "match": {'all': [{'field': 'video_codec', 'op': 'eq', 'value': 'prores'}, {'field': 'container', 'op': 'eq', 'value': 'matroska'}]},
-            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'container-prores-in-mkv'}],
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': "container"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: bitrate.exceeds_server_limit',
+        name="Bitrate exceeds server transcode limit",
         description="Average bitrate larger than server's configured remote stream cap - Plex raises 'ContainerBitrateExceedsLimit'. Remediation: Lower bitrate or raise server limit.",
         priority=243,
         definition={
             "match": {'field': 'bitrate_kbps', 'op': 'gt', 'value': 'server_remote_limit'},
-            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'bitrate-exceeds-server-limit'}],
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': "bitrate"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: integrity.multi_video_tracks',
+        name="More than one video track",
         description='Plex/Jellyfin pick first - can be wrong (e.g. cover.jpg vs main). Remediation: Remove extras or keep only attached_pic.',
         priority=244,
         definition={
             "match": {'field': 'video_track_count', 'op': 'gt', 'value': 1},
-            "actions": [{'type': 'set_severity', 'severity': 'info'}, {'type': 'add_tag', 'tag': 'integrity-multi-video-tracks'}],
+            "actions": [{'type': 'set_severity', 'severity': 'info'}, {'type': 'add_tag', 'tag': "integrity"}],
         },
     ),
 
@@ -1739,449 +1571,449 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
     # hw_decode). The log at /tmp/rules_gen/phase2_log.txt
     # enumerates them.
     BuiltinRule(
-        name='Catalog: container.bdmv',
+        name="BDMV folder structure",
         description='BDMV folder structure unsupported by both servers. Remediation: Rip and remux.',
         priority=300,
         definition={
             "match": {'field': 'filename', 'op': 'regex', 'value': '.*[/\\\\]BDMV[/\\\\].*'},
-            "actions": [{'type': 'set_severity', 'severity': 'crit'}, {'type': 'add_tag', 'tag': 'container-bdmv'}],
+            "actions": [{'type': 'set_severity', 'severity': 'crit'}, {'type': 'add_tag', 'tag': "container"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: video.h264.high422',
+        name="H.264 High 4:2:2",
         description='4:2:2 chroma not supported by consumer hw decoders. Remediation: Re-encode to H.264/HEVC 4:2:0.',
         priority=301,
         definition={
             "match": {'all': [{'field': 'video_codec', 'op': 'eq', 'value': 'h264'}, {'any': [{'field': 'video_profile', 'op': 'contains', 'value': '4:2:2'}, {'field': 'chroma_subsampling', 'op': 'eq', 'value': '4:2:2'}]}]},
-            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'video-h264-high422'}],
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': "video"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: video.h264.high444',
+        name="H.264 High 4:4:4 Predictive",
         description='4:4:4 chroma not supported on phones/TVs/browsers (incl. Firefox). Remediation: Re-encode to 4:2:0.',
         priority=302,
         definition={
             "match": {'all': [{'field': 'video_codec', 'op': 'eq', 'value': 'h264'}, {'any': [{'field': 'video_profile', 'op': 'contains', 'value': '4:4:4'}, {'field': 'chroma_subsampling', 'op': 'eq', 'value': '4:4:4'}]}]},
-            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'video-h264-high444'}],
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': "video"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: video.h264.level_mismatch',
+        name="H.264 Level doesn't match content",
         description='Encoded Level too low for actual resolution+bitrate - decoders reject for spec violation. Remediation: Re-encode with x264 --level auto.',
         priority=303,
         definition={
             "match": {'all': [{'field': 'video_codec', 'op': 'eq', 'value': 'h264'}, {'field': 'video_level', 'op': 'lt', 'value': 'required_level'}]},
-            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'video-h264-level-mismatch'}],
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': "video"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: video.hevc.main_still',
+        name="HEVC Main Still Picture",
         description="Still-picture profile (HEIF-style) - shouldn't appear in a movie library. Remediation: Treat as image, not video.",
         priority=304,
         definition={
             "match": {'all': [{'field': 'video_codec', 'op': 'eq', 'value': 'hevc'}, {'field': 'video_profile', 'op': 'contains', 'value': 'Still Picture'}]},
-            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'video-hevc-main-still'}],
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': "video"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: video.hevc.rext',
+        name="HEVC RExt (4:2:2 / 4:4:4)",
         description='Range Extensions profiles - not consumer-hw decodable. Remediation: Re-encode to Main 10 with 4:2:0 subsampling.',
         priority=305,
         definition={
             "match": {'all': [{'field': 'video_codec', 'op': 'eq', 'value': 'hevc'}, {'any': [{'field': 'video_profile', 'op': 'contains', 'value': 'Rext'}, {'field': 'chroma_subsampling', 'op': 'in', 'value': ['4:2:2', '4:4:4']}]}]},
-            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'video-hevc-rext'}],
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': "video"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: video.hevc.scc',
+        name="HEVC Screen Content Coding",
         description='SCC profile - unsupported by all consumer clients. Remediation: Re-encode to Main/Main 10.',
         priority=306,
         definition={
             "match": {'all': [{'field': 'video_codec', 'op': 'eq', 'value': 'hevc'}, {'field': 'video_profile', 'op': 'contains', 'value': 'Screen-Extended'}]},
-            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'video-hevc-scc'}],
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': "video"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: video.hevc.mv_3d',
+        name="HEVC Multiview (MV-HEVC, 3D)",
         description='3D UHD content - unsupported. Remediation: Extract base view, re-encode 2D.',
         priority=307,
         definition={
             "match": {'all': [{'field': 'video_codec', 'op': 'eq', 'value': 'hevc'}, {'field': 'video_profile', 'op': 'contains', 'value': 'Multiview'}]},
-            "actions": [{'type': 'set_severity', 'severity': 'crit'}, {'type': 'add_tag', 'tag': 'video-hevc-mv-3d'}],
+            "actions": [{'type': 'set_severity', 'severity': 'crit'}, {'type': 'add_tag', 'tag': "video"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: video.profile_bitdepth_mismatch',
+        name="Profile vs bit-depth mismatch",
         description='Header profile says 8-bit but pix_fmt is 10-bit (or vice versa) - bad mux. Remediation: Re-encode with consistent profile/pix_fmt.',
         priority=308,
         definition={
             "match": {'field': 'bit_depth_consistent', 'op': 'eq', 'value': False},
-            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'video-profile-bitdepth-mismatch'}],
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': "video"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: video.profile_chroma_mismatch',
+        name="Profile vs chroma mismatch",
         description='Profile claims one chroma subsampling but pix_fmt has another. Remediation: Re-encode.',
         priority=309,
         definition={
             "match": {'field': 'chroma_consistent', 'op': 'eq', 'value': False},
-            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'video-profile-chroma-mismatch'}],
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': "video"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: video.level_too_high_for_content',
+        name="Level absurdly high for content",
         description='e.g. Level 5.2 declared on 720p source - cosmetic but indicates bad mux. Remediation: Re-mux with corrected level.',
         priority=310,
         definition={
             "match": {'all': [{'field': 'video_level', 'op': 'gte', 'value': 51}, {'field': 'height', 'op': 'lte', 'value': 720}]},
-            "actions": [{'type': 'set_severity', 'severity': 'info'}, {'type': 'add_tag', 'tag': 'video-level-too-high-for-content'}],
+            "actions": [{'type': 'set_severity', 'severity': 'info'}, {'type': 'add_tag', 'tag': "video"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: resolution.uhd_8k',
+        name="8K (7680x4320 or wider)",
         description='Almost no consumer decoder handles 8K. Remediation: Re-encode to 2160p.',
         priority=311,
         definition={
             "match": {'field': 'width', 'op': 'gte', 'value': 7680},
-            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'resolution-uhd-8k'}],
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': "resolution"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: resolution.non_mod2',
+        name="Non-mod-2 dimensions",
         description='Odd-pixel width or height - breaks H.264/HEVC encoders; suggests bad crop. Remediation: Re-encode with even dimensions.',
         priority=312,
         definition={
             "match": {'any': [{'field': 'width_mod2', 'op': 'eq', 'value': False}, {'field': 'height_mod2', 'op': 'eq', 'value': False}]},
-            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'resolution-non-mod2'}],
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': "resolution"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: resolution.dar_inconsistent',
+        name="DAR doesn't match SAR x width / height",
         description='Stream-level DAR conflicts with computed DAR - player may pick wrong. Remediation: Repair with mkvpropedit or ffmpeg setdar.',
         priority=313,
         definition={
             "match": {'field': 'dar_consistent', 'op': 'eq', 'value': False},
-            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'resolution-dar-inconsistent'}],
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': "resolution"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: framerate.vfr',
+        name="Variable frame rate",
         description='VFR causes A/V drift, stuttering, and bad seek behavior - confirmed on LG WebOS. Remediation: Re-encode to CFR with ffmpeg -vsync cfr.',
         priority=314,
         definition={
             "match": {'field': 'framerate_mode', 'op': 'eq', 'value': 'vfr'},
-            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'framerate-vfr'}],
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': "frame-rate"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: framerate.telecined',
+        name="Telecined content mislabeled",
         description='23.976 reported but content is 29.97 with 3:2 pulldown - rendering judder. Remediation: Apply ffmpeg pullup,fps=24000/1001 (inverse telecine).',
         priority=315,
         definition={
             "match": {'field': 'is_telecine_suspect', 'op': 'eq', 'value': True},
-            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'framerate-telecined'}],
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': "frame-rate"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: framerate.field_order_wrong',
+        name="Field order mismatch",
         description='Sawtooth/combing artifacts when field order flag disagrees with actual content. Remediation: Re-flag with mkvpropedit or re-encode.',
         priority=316,
         definition={
             "match": {'field': 'is_telecine_suspect', 'op': 'eq', 'value': True},
-            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'framerate-field-order-wrong'}],
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': "frame-rate"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: hdr.hdr10_no_metadata',
+        name="HDR10 missing MaxCLL/MaxFALL",
         description='Static HDR metadata missing - displays guess at tone mapping (over-bright/dim). Remediation: Inject MaxCLL/MaxFALL with mkvmerge or hdr10plus_tool.',
         priority=317,
         definition={
             "match": {'all': [{'field': 'is_hdr10', 'op': 'eq', 'value': True}, {'any': [{'field': 'has_max_cll', 'op': 'eq', 'value': False}, {'field': 'has_mastering_display', 'op': 'eq', 'value': False}]}]},
-            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'hdr-hdr10-no-metadata'}],
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': "hdr"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: hdr.hdr_to_sdr_tonemap',
+        name="HDR to SDR tone mapping required",
         description='Server-side tone-map kicks in when SDR client requests HDR content. Remediation: Use Intel QSV / VAAPI / Rockchip RK3588 for hw tone-map (Jellyfin).',
         priority=318,
         definition={
             "match": {'field': 'is_hdr10', 'op': 'eq', 'value': True},
-            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'hdr-hdr-to-sdr-tonemap'}],
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': "hdr"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: dolby_vision.p7_mel',
+        name="DV Profile 7 MEL (dual-layer, minimal EL)",
         description='MEL falls back to HDR10 base layer on most clients; EL ignored. Remediation: Convert to P8.1 with dovi_tool -m 2.',
         priority=319,
         definition={
             "match": {'all': [{'field': 'dovi_profile', 'op': 'eq', 'value': 7}, {'field': 'dovi_el_present', 'op': 'eq', 'value': True}, {'field': 'dovi_fel', 'op': 'eq', 'value': False}]},
-            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'dolby-vision-p7-mel'}],
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': "dolby-vision"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: dolby_vision.p7_fel',
+        name="DV Profile 7 FEL (dual-layer, full EL)",
         description='FEL has 10->12 bit residual stream ignored by all consumer clients. Remediation: Convert to P8.1 (drop FEL) via dovi_tool -m 2.',
         priority=320,
         definition={
             "match": {'all': [{'field': 'dovi_profile', 'op': 'eq', 'value': 7}, {'field': 'dovi_fel', 'op': 'eq', 'value': True}]},
-            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'dolby-vision-p7-fel'}],
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': "dolby-vision"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: dolby_vision.cmv4_appletv_bug',
+        name="DV CMv4.0 metadata on Apple TV",
         description='CMv4.0 P8 files have known black-screen / HDR10-fallback issues on Plex Apple TV. Remediation: Strip to CMv2.9 with dovi_tool editor.',
         priority=321,
         definition={
             "match": {'all': [{'field': 'dovi_profile', 'op': 'eq', 'value': 8}, {'field': 'dovi_dm_version', 'op': 'eq', 'value': 4}]},
-            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'dolby-vision-cmv4-appletv-bug'}],
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': "dolby-vision"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: dolby_vision.rpu_missing',
+        name="DV side_data but no RPU",
         description='DV metadata flagged but RPU missing - some clients refuse playback entirely. Remediation: Re-mux or rebuild RPU with dovi_tool.',
         priority=322,
         definition={
             "match": {'all': [{'field': 'is_dovi', 'op': 'eq', 'value': True}, {'field': 'dovi_rpu_present', 'op': 'eq', 'value': False}]},
-            "actions": [{'type': 'set_severity', 'severity': 'crit'}, {'type': 'add_tag', 'tag': 'dolby-vision-rpu-missing'}],
+            "actions": [{'type': 'set_severity', 'severity': 'crit'}, {'type': 'add_tag', 'tag': "dolby-vision"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: dolby_vision.dv_to_sdr_tonemap (Plex)',
+        name="DV to SDR tone mapping required (Plex)",
         description='Plex cannot tone-map DV->SDR (file shows error); Jellyfin 10.9+ can. Remediation: Plex: provide HDR10 fallback copy. Jellyfin: ensure hwaccel for tone-map.',
         priority=323,
         client_scope='plex',
         definition={
             "match": {'field': 'is_dovi', 'op': 'eq', 'value': True},
-            "actions": [{'type': 'set_severity', 'severity': 'crit'}, {'type': 'add_tag', 'tag': 'dolby-vision-dv-to-sdr-tonemap'}],
+            "actions": [{'type': 'set_severity', 'severity': 'crit'}, {'type': 'add_tag', 'tag': "dolby-vision"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: dolby_vision.dv_to_sdr_tonemap (Jellyfin)',
+        name="DV to SDR tone mapping required (Jellyfin)",
         description='Plex cannot tone-map DV->SDR (file shows error); Jellyfin 10.9+ can. Remediation: Plex: provide HDR10 fallback copy. Jellyfin: ensure hwaccel for tone-map.',
         priority=323,
         client_scope='jellyfin',
         definition={
             "match": {'field': 'is_dovi', 'op': 'eq', 'value': True},
-            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'dolby-vision-dv-to-sdr-tonemap'}],
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': "dolby-vision"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: audio.eac3_atmos',
+        name="Dolby Atmos over DD+",
         description='DD+ Atmos - passes through on AVR; phones get DD+ 5.1. Remediation: None.',
         priority=324,
         definition={
             "match": {'all': [{'field': 'audio_codec', 'op': 'eq', 'value': 'eac3'}, {'field': 'audio_is_atmos', 'op': 'eq', 'value': True}]},
-            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'audio-eac3-atmos'}],
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': "audio"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: audio.truehd_atmos',
+        name="Dolby TrueHD + Atmos",
         description='Lossless Atmos - only high-end AVRs passthrough. Remediation: Add AC3/EAC3 fallback.',
         priority=325,
         definition={
             "match": {'all': [{'field': 'audio_codec', 'op': 'eq', 'value': 'truehd'}, {'field': 'audio_is_atmos', 'op': 'eq', 'value': True}]},
-            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'audio-truehd-atmos'}],
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': "audio"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: audio.dts_x',
+        name="DTS:X (object-based)",
         description='Very limited client support - nearly always transcoded. Remediation: Provide AC3/EAC3 fallback.',
         priority=326,
         definition={
             "match": {'all': [{'field': 'audio_codec', 'op': 'eq', 'value': 'dts'}, {'field': 'audio_profile', 'op': 'contains', 'value': 'X'}]},
-            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'audio-dts-x'}],
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': "audio"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: audio.sample_rate_odd',
+        name="Non-standard audio sample rate",
         description='8/11/16/22 kHz - phones/TVs upsample and may click. Remediation: Re-sample to 48000.',
         priority=327,
         definition={
             "match": {'all': [{'field': 'audio_sample_rate', 'op': 'ne', 'value': 44100}, {'field': 'audio_sample_rate', 'op': 'ne', 'value': 48000}, {'field': 'audio_sample_rate', 'op': 'ne', 'value': 96000}, {'field': 'audio_sample_rate', 'op': 'ne', 'value': 192000}, {'field': 'audio_sample_rate', 'op': 'ne', 'value': None}]},
-            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'audio-sample-rate-odd'}],
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': "audio"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: audio.bitrate_low',
+        name="Suspiciously low audio bitrate",
         description='<64 kbps stereo or <192 kbps 5.1 - possibly poor source. Remediation: Replace with higher-bitrate source.',
         priority=328,
         definition={
             "match": {'any': [{'all': [{'field': 'audio_channels', 'op': 'eq', 'value': 2}, {'field': 'audio_bitrate_kbps', 'op': 'lt', 'value': 64}, {'field': 'audio_bitrate_kbps', 'op': 'gt', 'value': 0}]}, {'all': [{'field': 'audio_channels', 'op': 'gte', 'value': 6}, {'field': 'audio_bitrate_kbps', 'op': 'lt', 'value': 192}, {'field': 'audio_bitrate_kbps', 'op': 'gt', 'value': 0}]}]},
-            "actions": [{'type': 'set_severity', 'severity': 'info'}, {'type': 'add_tag', 'tag': 'audio-bitrate-low'}],
+            "actions": [{'type': 'set_severity', 'severity': 'info'}, {'type': 'add_tag', 'tag': "audio"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: subtitle.non_utf8',
+        name="External SRT not UTF-8 encoded",
         description='Non-UTF8 SRT shows mojibake on most clients. Remediation: Convert with iconv to UTF-8.',
         priority=329,
         definition={
             "match": {'all': [{'field': 'extension', 'op': 'eq', 'value': 'srt'}, {'field': 'subtitle_encoding', 'op': 'ne', 'value': 'utf-8'}, {'field': 'subtitle_encoding', 'op': 'ne', 'value': None}]},
-            "actions": [{'type': 'set_severity', 'severity': 'info'}, {'type': 'add_tag', 'tag': 'subtitle-non-utf8'}],
+            "actions": [{'type': 'set_severity', 'severity': 'info'}, {'type': 'add_tag', 'tag': "subtitle"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: subtitle.forced_flag_missing',
+        name="Foreign-only subs lacking forced flag",
         description="Without 'forced' flag, full or no subs play instead of foreign-only. Remediation: Set forced flag with mkvpropedit.",
         priority=330,
         definition={
             "match": {'all': [{'field': 'has_subtitles', 'op': 'eq', 'value': True}, {'field': 'has_forced_subtitle', 'op': 'eq', 'value': False}]},
-            "actions": [{'type': 'set_severity', 'severity': 'info'}, {'type': 'add_tag', 'tag': 'subtitle-forced-flag-missing'}],
+            "actions": [{'type': 'set_severity', 'severity': 'info'}, {'type': 'add_tag', 'tag': "subtitle"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: subtitle.no_default',
+        name="Multiple subs, none marked default",
         description='Auto-pick is inconsistent across clients. Remediation: Set one default track.',
         priority=331,
         definition={
             "match": {'all': [{'field': 'subtitle_count', 'op': 'gt', 'value': 1}, {'field': 'has_default_subtitle', 'op': 'eq', 'value': False}]},
-            "actions": [{'type': 'set_severity', 'severity': 'info'}, {'type': 'add_tag', 'tag': 'subtitle-no-default'}],
+            "actions": [{'type': 'set_severity', 'severity': 'info'}, {'type': 'add_tag', 'tag': "subtitle"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: subtitle.burnin_required',
+        name="Subtitle burn-in forces full video transcode",
         description='Any burn-in (PGS, VobSub, DVB, ASS on Plex) forces video re-encode even when codec/container would direct-play. Remediation: Provide text-based sub track or OCR existing.',
         priority=332,
         definition={
             "match": {'field': 'subtitle_codec', 'op': 'in', 'value': ['hdmv_pgs_subtitle', 'dvd_subtitle', 'dvb_subtitle', 'ass']},
-            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'subtitle-burnin-required'}],
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': "subtitle"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: container.hevc_in_mkv_browser (Plex)',
+        name="HEVC in MKV on web browser (Plex)",
         description='Jellyfin docs note: HEVC only supported in MP4/M4V/MOV; MKV forces remux on web client. Remediation: Provide MP4 copy or accept remux.',
         priority=333,
         client_scope='plex',
         definition={
             "match": {'all': [{'field': 'video_codec', 'op': 'eq', 'value': 'hevc'}, {'field': 'container', 'op': 'eq', 'value': 'matroska'}]},
-            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'container-hevc-in-mkv-browser'}],
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': "container"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: container.hevc_in_mkv_browser (Jellyfin)',
+        name="HEVC in MKV on web browser (Jellyfin)",
         description='Jellyfin docs note: HEVC only supported in MP4/M4V/MOV; MKV forces remux on web client. Remediation: Provide MP4 copy or accept remux.',
         priority=333,
         client_scope='jellyfin',
         definition={
             "match": {'all': [{'field': 'video_codec', 'op': 'eq', 'value': 'hevc'}, {'field': 'container', 'op': 'eq', 'value': 'matroska'}]},
-            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'container-hevc-in-mkv-browser'}],
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': "container"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: bitrate.exceeds_threshold',
+        name="Bitrate above configured threshold",
         description='Average bitrate exceeds the Auditarr threshold (default 80 Mbps) - flagged for visibility regardless of playability. Remediation: Lower bitrate or raise threshold.',
         priority=334,
         definition={
             "match": {'field': 'bitrate_mbps', 'op': 'gt', 'value': 80},
-            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'bitrate-exceeds-threshold'}],
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': "bitrate"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: integrity.duration_mismatch',
+        name="Container duration != video stream duration",
         description='Container/stream duration mismatch causes premature skip or sub desync. Remediation: Re-mux.',
         priority=335,
         definition={
             "match": {'field': 'duration_consistent', 'op': 'eq', 'value': False},
-            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'integrity-duration-mismatch'}],
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': "integrity"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: integrity.missing_index',
+        name="No seek index / cues",
         description='Without cues seeking is slow and may force transcode. Remediation: Re-mux: mkvpropedit --add-track-statistics-tags or ffmpeg -movflags +faststart.',
         priority=336,
         definition={
             "match": {'field': 'has_index', 'op': 'eq', 'value': False},
-            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'integrity-missing-index'}],
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': "integrity"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: integrity.moov_at_end',
+        name="MP4 moov atom at end (not fast-start)",
         description='Slow remote starts; web players wait full download. Remediation: Re-mux with -movflags +faststart.',
         priority=337,
         definition={
             "match": {'all': [{'field': 'container', 'op': 'eq', 'value': 'mp4'}, {'field': 'moov_at_end', 'op': 'eq', 'value': True}]},
-            "actions": [{'type': 'set_severity', 'severity': 'info'}, {'type': 'add_tag', 'tag': 'integrity-moov-at-end'}],
+            "actions": [{'type': 'set_severity', 'severity': 'info'}, {'type': 'add_tag', 'tag': "integrity"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: integrity.negative_timestamps',
+        name="Negative PTS/DTS at start",
         description='Causes subtitle desync and remux failure. Remediation: ffmpeg -avoid_negative_ts make_zero.',
         priority=338,
         definition={
             "match": {'field': 'start_time_seconds', 'op': 'lt', 'value': 0},
-            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'integrity-negative-timestamps'}],
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': "integrity"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: integrity.empty_stream',
+        name="Track present with zero packets",
         description='Empty stream confuses ffprobe and players. Remediation: Remove track with mkvmerge.',
         priority=339,
         definition={
             "match": {'field': 'has_empty_stream', 'op': 'eq', 'value': True},
-            "actions": [{'type': 'set_severity', 'severity': 'info'}, {'type': 'add_tag', 'tag': 'integrity-empty-stream'}],
+            "actions": [{'type': 'set_severity', 'severity': 'info'}, {'type': 'add_tag', 'tag': "integrity"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: integrity.attached_pic_as_video',
+        name="Cover art detected as video stream",
         description='Server may try to transcode the JPEG as video. Remediation: Re-mux with attached_pic disposition or remove.',
         priority=340,
         definition={
             "match": {'all': [{'field': 'video_codec', 'op': 'in', 'value': ['mjpeg', 'png']}, {'field': 'has_attached_pic_video', 'op': 'eq', 'value': True}]},
-            "actions": [{'type': 'set_severity', 'severity': 'info'}, {'type': 'add_tag', 'tag': 'integrity-attached-pic-as-video'}],
+            "actions": [{'type': 'set_severity', 'severity': 'info'}, {'type': 'add_tag', 'tag': "integrity"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: metadata.part_files',
+        name="Movie split across part files",
         description="Plex stitches '-pt1/-pt2' or 'cd1/cd2'; Jellyfin handles differently. Remediation: Standardize on -part1/-part2 or concatenate.",
         priority=341,
         definition={
             "match": {'field': 'filename', 'op': 'regex', 'value': '(?i)\\b(cd|disc|part)\\s*\\d+\\b'},
-            "actions": [{'type': 'set_severity', 'severity': 'info'}, {'type': 'add_tag', 'tag': 'metadata-part-files'}],
+            "actions": [{'type': 'set_severity', 'severity': 'info'}, {'type': 'add_tag', 'tag': "metadata"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: edge.lg_webos_mkv',
+        name="LG WebOS Jellyfin needs MKV->MP4 force-remux",
         description="WebOS HEVC HDR in MKV fails on Jellyfin without 'force remux mkv to mp4' setting. Remediation: Enable client setting or provide MP4 copy.",
         priority=342,
         definition={
             "match": {'field': 'container', 'op': 'eq', 'value': 'matroska'},
-            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'edge-lg-webos-mkv'}],
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': "edge-case"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: edge.tizen_anamorphic',
+        name="Samsung Tizen ignores DAR/SAR anamorphic",
         description='Samsung Tizen renders anamorphic SD as 4:3 instead of 16:9. Remediation: Re-encode to square pixels.',
         priority=343,
         definition={
             "match": {'field': 'sample_aspect_ratio', 'op': 'ne', 'value': '1:1'},
-            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'edge-tizen-anamorphic'}],
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': "edge-case"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: edge.safari_hevc_loop (Jellyfin)',
+        name="Safari 16 HEVC false-positive transcode (Jellyfin)",
         description="Safari reports HEVC support but Jellyfin transcodes to HEVC anyway with 'video codec not supported'. Remediation: Provide H.264 fallback copy.",
         priority=344,
         client_scope='jellyfin',
         definition={
             "match": {'all': [{'field': 'video_codec', 'op': 'eq', 'value': 'hevc'}, {'field': 'container', 'op': 'eq', 'value': 'mp4'}]},
-            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'edge-safari-hevc-loop'}],
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': "edge-case"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: edge.appletv_dv_p7',
+        name="Apple TV cannot play DV Profile 7",
         description='Plex on Apple TV (and Infuse) do not deliver real DV from P7 - black screen or HDR10 fallback. Remediation: Convert to P8.1 with dovi_tool.',
         priority=345,
         definition={
             "match": {'all': [{'field': 'is_dovi', 'op': 'eq', 'value': True}, {'field': 'dovi_profile', 'op': 'eq', 'value': 7}]},
-            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'edge-appletv-dv-p7'}],
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': "edge-case"}],
         },
     ),
     BuiltinRule(
-        name='Catalog: edge.roku_pgs',
+        name="Roku cannot render PGS natively",
         description='PGS forces burn-in (full transcode) on Roku - no native PGS support. Remediation: OCR PGS to SRT.',
         priority=346,
         definition={
             "match": {'field': 'subtitle_codec', 'op': 'eq', 'value': 'hdmv_pgs_subtitle'},
-            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'edge-roku-pgs'}],
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': "edge-case"}],
         },
     ),
 
