@@ -106,11 +106,14 @@ def test_full_chain_reaches_head_without_errors(fresh_db: Path) -> None:
     # tag registry table backing the rule builder's tag
     # combobox + the Settings → Tags "Create tag" affordance,
     # 0037_file_sync_cursors for the tick-based *arr file
-    # polling cursor, and 0038_rule_client_scope for the
-    # Plex / Jellyfin rule-catalog scoping column (rules
-    # imported from the spreadsheet ship one variant per client
-    # when severities diverge).
-    assert row[0] == "0038_rule_client_scope"
+    # polling cursor, 0038_rule_client_scope for the
+    # Plex / Jellyfin rule-catalog scoping column, and
+    # 0039_ffprobe_expansion adding ~26 ffprobe-derived columns
+    # (profile, level, bit_depth, pix_fmt, chroma, HDR/DV
+    # flags, audio channels/layout/sample rate, per-stream
+    # counts) so the imported rule catalog has fields to
+    # match against.
+    assert row[0] == "0039_ffprobe_expansion"
 
 
 def test_vt_status_column_exists(fresh_db: Path) -> None:
