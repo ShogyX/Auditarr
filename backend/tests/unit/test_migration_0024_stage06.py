@@ -113,7 +113,12 @@ def test_full_chain_reaches_head_without_errors(fresh_db: Path) -> None:
     # flags, audio channels/layout/sample rate, per-stream
     # counts) so the imported rule catalog has fields to
     # match against.
-    assert row[0] == "0039_ffprobe_expansion"
+    # v1.10 sweep migration 0040 finishes the import by adding the
+    # final-batch ffprobe extracts (start_time, embedded title,
+    # max_cll/mastering display flags, DOVI dm_version + FEL,
+    # Atmos heuristic, audio bitrate, subtitle disposition flags,
+    # MP4 atom layout, consistency booleans).
+    assert row[0] == "0040_scanner_full_rules"
 
 
 def test_vt_status_column_exists(fresh_db: Path) -> None:

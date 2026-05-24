@@ -116,6 +116,31 @@ class EvaluationInput:
     audio_count: int | None = None
     subtitle_count: int | None = None
     video_track_count: int | None = None
+    # v1.10 sweep migration 0040 — final batch.
+    start_time_seconds: float | None = None
+    video_stream_duration_seconds: float | None = None
+    embedded_title: str | None = None
+    has_max_cll: bool | None = None
+    has_mastering_display: bool | None = None
+    dovi_dm_version: int | None = None
+    dovi_fel: bool | None = None
+    audio_is_atmos: bool | None = None
+    audio_bitrate_kbps: int | None = None
+    has_forced_subtitle: bool | None = None
+    has_default_subtitle: bool | None = None
+    subtitle_encoding: str | None = None
+    has_index: bool | None = None
+    moov_at_end: bool | None = None
+    has_attached_pic_video: bool | None = None
+    has_empty_stream: bool | None = None
+    bit_depth_consistent: bool | None = None
+    chroma_consistent: bool | None = None
+    dar_consistent: bool | None = None
+    width_mod2: bool | None = None
+    height_mod2: bool | None = None
+    duration_consistent: bool | None = None
+    is_telecine_suspect: bool | None = None
+    bitrate_mbps: int | None = None
 
 
 @dataclass(slots=True)

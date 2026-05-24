@@ -116,6 +116,31 @@ SUPPORTED_FIELDS: frozenset[str] = frozenset(
         "audio_count",
         "subtitle_count",
         "video_track_count",
+        # v1.10 sweep migration 0040 — final batch.
+        "start_time_seconds",
+        "video_stream_duration_seconds",
+        "embedded_title",
+        "has_max_cll",
+        "has_mastering_display",
+        "dovi_dm_version",
+        "dovi_fel",
+        "audio_is_atmos",
+        "audio_bitrate_kbps",
+        "has_forced_subtitle",
+        "has_default_subtitle",
+        "subtitle_encoding",
+        "has_index",
+        "moov_at_end",
+        "has_attached_pic_video",
+        "has_empty_stream",
+        "bit_depth_consistent",
+        "chroma_consistent",
+        "dar_consistent",
+        "width_mod2",
+        "height_mod2",
+        "duration_consistent",
+        "is_telecine_suspect",
+        "bitrate_mbps",
     }
 )
 
@@ -137,7 +162,12 @@ NUMERIC_OPS: frozenset[str] = frozenset(
     # an ``any`` block per value.
     {"eq", "ne", "lt", "lte", "gt", "gte", "in"}
 )
-STRING_OPS: frozenset[str] = frozenset({"eq", "ne", "in", "regex"})
+STRING_OPS: frozenset[str] = frozenset(
+    # v1.10 sweep — ``contains`` lets the catalog match
+    # ``profile contains '4:2:2'`` (case-insensitive substring) on
+    # multi-token profile strings like "High 4:2:2 Predictive".
+    {"eq", "ne", "in", "regex", "contains"}
+)
 SET_OPS: frozenset[str] = frozenset({"contains", "not_contains", "any_of", "none_of"})
 BOOL_OPS: frozenset[str] = frozenset({"eq", "ne"})
 
@@ -159,6 +189,12 @@ NUMERIC_FIELDS: frozenset[str] = frozenset(
         "audio_count",
         "subtitle_count",
         "video_track_count",
+        # v1.10 sweep migration 0040
+        "start_time_seconds",
+        "video_stream_duration_seconds",
+        "dovi_dm_version",
+        "audio_bitrate_kbps",
+        "bitrate_mbps",
     }
 )
 BOOL_FIELDS: frozenset[str] = frozenset(
@@ -173,6 +209,24 @@ BOOL_FIELDS: frozenset[str] = frozenset(
         "is_dovi",
         "dovi_el_present",
         "dovi_rpu_present",
+        # v1.10 sweep migration 0040
+        "has_max_cll",
+        "has_mastering_display",
+        "dovi_fel",
+        "audio_is_atmos",
+        "has_forced_subtitle",
+        "has_default_subtitle",
+        "has_index",
+        "moov_at_end",
+        "has_attached_pic_video",
+        "has_empty_stream",
+        "bit_depth_consistent",
+        "chroma_consistent",
+        "dar_consistent",
+        "width_mod2",
+        "height_mod2",
+        "duration_consistent",
+        "is_telecine_suspect",
     }
 )
 ARRAY_FIELDS: frozenset[str] = frozenset(
