@@ -560,6 +560,26 @@ RUNTIME_EDITABLE: tuple[RuntimeFieldSpec, ...] = (
         impact="immediate",
         group="language_preferences",
     ),
+    # v1.10 sweep — Plex / Jellyfin scoping for built-in rules.
+    RuntimeFieldSpec(
+        key="rules_client_target",
+        label="Rule client target",
+        description=(
+            "Which media-server client(s) the built-in rule catalog "
+            "evaluates against. ``both`` (the default) fires every "
+            "scoped rule so an operator running both servers sees "
+            "the worst-case severity. ``plex`` skips Jellyfin-"
+            "specific rules; ``jellyfin`` skips Plex-specific. Rules "
+            "with no client scope (universal rules like 'missing "
+            "subtitles' or 'orphaned files') always fire."
+        ),
+        category="dashboard",
+        field_type=str,
+        field_default="both",
+        field_constraints={"pattern": r"^(plex|jellyfin|both)$"},
+        impact="immediate",
+        group="rule_engine",
+    ),
 )
 
 RUNTIME_EDITABLE_BY_KEY: dict[str, RuntimeFieldSpec] = {

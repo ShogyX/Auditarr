@@ -66,6 +66,19 @@ class Rule(Base, TimestampMixin):
         String(32), default="manual", nullable=False, index=True
     )
 
+    # v1.10 sweep — client-specific severity scoping for the new
+    # rule catalog. ``None`` / ``"both"`` mean "evaluate against
+    # everything" (the historical default); ``"plex"`` / ``"jellyfin"``
+    # mean "skip this rule when the operator's
+    # ``rules.client_target`` setting doesn't include this client".
+    # Several rules in the imported catalog have different severities
+    # per client (Opus is OK on Jellyfin but transcodes on Plex,
+    # ASS subs always transcode on Plex but only sometimes on
+    # Jellyfin, etc.) — those ship as two scoped builtins.
+    client_scope: Mapped[str | None] = mapped_column(
+        String(16), nullable=True, index=True
+    )
+
     last_evaluated_at: Mapped[_dt.datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )

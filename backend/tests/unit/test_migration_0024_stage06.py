@@ -105,10 +105,12 @@ def test_full_chain_reaches_head_without_errors(fresh_db: Path) -> None:
     # v1.10 sweep bumps to 0036_tag_definitions for the new
     # tag registry table backing the rule builder's tag
     # combobox + the Settings → Tags "Create tag" affordance,
-    # and 0037_file_sync_cursors for the tick-based *arr file
-    # polling cursor (one cursor per Sonarr / Radarr integration
-    # tracking the last applied history-event id).
-    assert row[0] == "0037_file_sync_cursors"
+    # 0037_file_sync_cursors for the tick-based *arr file
+    # polling cursor, and 0038_rule_client_scope for the
+    # Plex / Jellyfin rule-catalog scoping column (rules
+    # imported from the spreadsheet ship one variant per client
+    # when severities diverge).
+    assert row[0] == "0038_rule_client_scope"
 
 
 def test_vt_status_column_exists(fresh_db: Path) -> None:
