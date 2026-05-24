@@ -222,6 +222,12 @@ async def test_apply_writes_sentinel_and_creates_row(
     client: AsyncClient,
 ) -> None:
     headers, user_id = await _admin_headers(client)
+    # Sweep follow-up — the apply endpoint now refuses requests
+    # that aren't backed by a recent successful feed check whose
+    # target is newer than installed. Run a check first; the
+    # fixture's mocked feed returns ``v1.4.0`` so the apply for
+    # 1.4.0 below is the newer-than-1.0.0 target the guard wants.
+    await client.post("/api/v1/updater/check", headers=headers)
     response = await client.post(
         "/api/v1/updater/apply",
         headers=headers,
@@ -251,6 +257,7 @@ async def test_apply_rejected_when_one_in_progress(
     client: AsyncClient,
 ) -> None:
     headers, _ = await _admin_headers(client)
+    await client.post("/api/v1/updater/check", headers=headers)
     first = await client.post(
         "/api/v1/updater/apply",
         headers=headers,
@@ -258,10 +265,13 @@ async def test_apply_rejected_when_one_in_progress(
     )
     assert first.status_code == 201
 
+    # Second apply for the same already-queued target still hits the
+    # in-progress check first → 409 regardless of newer-than-installed
+    # validation.
     second = await client.post(
         "/api/v1/updater/apply",
         headers=headers,
-        json={"to_version": "1.4.1"},
+        json={"to_version": "1.4.0"},
     )
     assert second.status_code == 409
 
@@ -272,6 +282,7 @@ async def test_status_file_transitions_open_apply(
 ) -> None:
     """Simulate the host helper writing back a completion status."""
     headers, _ = await _admin_headers(client)
+    await client.post("/api/v1/updater/check", headers=headers)
     apply_resp = await client.post(
         "/api/v1/updater/apply",
         headers=headers,
@@ -318,6 +329,7 @@ async def test_rollback_marks_old_and_creates_new(
     client: AsyncClient,
 ) -> None:
     headers, _ = await _admin_headers(client)
+    await client.post("/api/v1/updater/check", headers=headers)
     apply_resp = await client.post(
         "/api/v1/updater/apply",
         headers=headers,
@@ -354,6 +366,7 @@ async def test_rollback_requires_completed_status(
     client: AsyncClient,
 ) -> None:
     headers, _ = await _admin_headers(client)
+    await client.post("/api/v1/updater/check", headers=headers)
     apply_resp = await client.post(
         "/api/v1/updater/apply",
         headers=headers,
