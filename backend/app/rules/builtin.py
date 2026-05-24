@@ -125,7 +125,7 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             },
             "actions": [
                 {"type": "set_severity", "severity": "warn"},
-                {"type": "add_tag", "tag": "metadata"},
+                {"type": "add_tag", "tag": "orphaned"},
             ],
         },
     ),
@@ -147,7 +147,7 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             },
             "actions": [
                 {"type": "set_severity", "severity": "info"},
-                {"type": "add_tag", "tag": "video"},
+                {"type": "add_tag", "tag": "no-video-codec"},
             ],
         },
     ),
@@ -169,7 +169,7 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             },
             "actions": [
                 {"type": "set_severity", "severity": "info"},
-                {"type": "add_tag", "tag": "bitrate"},
+                {"type": "add_tag", "tag": "very-high-bitrate"},
             ],
         },
     ),
@@ -195,7 +195,7 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             },
             "actions": [
                 {"type": "set_severity", "severity": "info"},
-                {"type": "add_tag", "tag": "subtitle"},
+                {"type": "add_tag", "tag": "no-subtitles"},
             ],
         },
     ),
@@ -217,7 +217,7 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             },
             "actions": [
                 {"type": "set_severity", "severity": "info"},
-                {"type": "add_tag", "tag": "integrity"},
+                {"type": "add_tag", "tag": "tiny-file"},
             ],
         },
     ),
@@ -266,7 +266,7 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             },
             "actions": [
                 {"type": "set_severity", "severity": "crit"},
-                {"type": "add_tag", "tag": "integrity"},
+                {"type": "add_tag", "tag": "executable-in-library"},
             ],
         },
     ),
@@ -297,7 +297,7 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             },
             "actions": [
                 {"type": "set_severity", "severity": "crit"},
-                {"type": "add_tag", "tag": "integrity"},
+                {"type": "add_tag", "tag": "virustotal-non-clean"},
             ],
         },
     ),
