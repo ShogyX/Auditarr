@@ -92,7 +92,7 @@ class EvaluationInput:
     # the scanner hasn't re-probed yet, or wait for a rescan.
     video_profile: str | None = None
     audio_profile: str | None = None
-    video_level: str | None = None
+    video_level: int | None = None
     bit_depth: int | None = None
     pix_fmt: str | None = None
     color_transfer: str | None = None

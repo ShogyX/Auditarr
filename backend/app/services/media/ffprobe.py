@@ -44,7 +44,7 @@ class FfprobeResult:
     # optional; populated only when the probe surfaces the value.
     video_profile: str | None = None
     audio_profile: str | None = None
-    video_level: str | None = None
+    video_level: int | None = None
     bit_depth: int | None = None
     pix_fmt: str | None = None
     color_transfer: str | None = None
@@ -228,7 +228,7 @@ def parse_ffprobe(payload: dict[str, Any]) -> FfprobeResult:
         # ── v1.10 sweep extras ──
         video_profile=_coerce_str(v.get("profile")),
         audio_profile=_coerce_str(a.get("profile")),
-        video_level=_coerce_str(v.get("level")),
+        video_level=_coerce_int(v.get("level")),
         bit_depth=bit_depth,
         pix_fmt=pix_fmt,
         color_transfer=_coerce_str(v.get("color_transfer")),

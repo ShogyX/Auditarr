@@ -158,7 +158,7 @@ class MediaFile(Base, TimestampMixin):
     # full rationale and per-column rule counts.
     video_profile: Mapped[str | None] = mapped_column(String(64), nullable=True)
     audio_profile: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    video_level: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    video_level: Mapped[int | None] = mapped_column(Integer, nullable=True)
     bit_depth: Mapped[int | None] = mapped_column(Integer, nullable=True)
     pix_fmt: Mapped[str | None] = mapped_column(String(32), nullable=True)
     color_transfer: Mapped[str | None] = mapped_column(String(32), nullable=True)

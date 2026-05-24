@@ -131,7 +131,12 @@ VT_STATUS_VALUES: frozenset[str] = frozenset(
 # Numeric ops apply to numeric fields, string ops to strings, set ops to
 # array-shaped fields like ``tags``. Validation in :class:`Condition`
 # enforces compatibility.
-NUMERIC_OPS: frozenset[str] = frozenset({"eq", "ne", "lt", "lte", "gt", "gte"})
+NUMERIC_OPS: frozenset[str] = frozenset(
+    # v1.10 sweep — ``in`` supported for numeric fields too so a
+    # rule like ``bit_depth in [10, 12]`` validates without needing
+    # an ``any`` block per value.
+    {"eq", "ne", "lt", "lte", "gt", "gte", "in"}
+)
 STRING_OPS: frozenset[str] = frozenset({"eq", "ne", "in", "regex"})
 SET_OPS: frozenset[str] = frozenset({"contains", "not_contains", "any_of", "none_of"})
 BOOL_OPS: frozenset[str] = frozenset({"eq", "ne"})
@@ -146,6 +151,7 @@ NUMERIC_FIELDS: frozenset[str] = frozenset(
         "size_bytes",
         # v1.10 sweep
         "bit_depth",
+        "video_level",
         "dovi_profile",
         "dovi_bl_compat_id",
         "audio_channels",

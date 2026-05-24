@@ -58,7 +58,10 @@ NEW_COLUMNS: tuple[tuple[str, sa.types.TypeEngine, bool], ...] = (
     # (name, sa type, nullable)
     ("video_profile", sa.String(64), True),
     ("audio_profile", sa.String(64), True),
-    ("video_level", sa.String(16), True),
+    # ``video_level`` is stored as Integer — ffprobe returns the
+    # encoder's level value as an integer (e.g. 42 for H.264 4.2).
+    # Numeric storage lets the rule catalog do gte / lt comparisons.
+    ("video_level", sa.Integer(), True),
     ("bit_depth", sa.Integer(), True),
     ("pix_fmt", sa.String(32), True),
     ("color_transfer", sa.String(32), True),
