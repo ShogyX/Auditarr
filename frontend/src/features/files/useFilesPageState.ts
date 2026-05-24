@@ -331,9 +331,25 @@ export function useFilesPageState(): UseFilesPageState {
     // Sweep follow-up — dashboard Library-health donuts deep-link
     // here with ``?category=media`` (left donut) or ``?scope=non-media``
     // (right donut), optionally combined with ``?severity=…``.
+    //
+    // Review fix — prefill the ``categoryInclude`` set rather than
+    // the legacy ``category`` string so the Category column header
+    // popover surfaces an active-filter badge and offers the operator
+    // a clear path to undo the deep-link. Whitelist against the
+    // known category vocabulary so a stray ``?category=bogus`` URL
+    // doesn't silently filter the table to zero rows with no UI
+    // hint.
+    const KNOWN_CATEGORIES = new Set([
+      "media",
+      "subtitle",
+      "image",
+      "metadata",
+      "junk",
+      "unknown",
+    ]);
     const cat = sp.get("category");
-    if (cat) {
-      setCategory(cat);
+    if (cat && KNOWN_CATEGORIES.has(cat)) {
+      setCategoryInclude(new Set([cat]));
     }
     const sc = sp.get("scope") as ScopeMode | null;
     if (sc === "media" || sc === "non-media" || sc === "all") {

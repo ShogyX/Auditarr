@@ -234,13 +234,18 @@ function TopTranscodedPanel({ items }: { items: TopTranscodedFile[] }) {
   // pill which doesn't give the operator anything actionable;
   // dropping them keeps the panel scoped to files they can drill
   // into.
-  const safeItems = (Array.isArray(items) ? items : []).filter(
-    (item) => item.media_file_id !== null,
-  );
+  const rawItems = Array.isArray(items) ? items : [];
+  const safeItems = rawItems.filter((item) => item.media_file_id !== null);
   if (safeItems.length === 0) {
+    // Review fix — distinguish "no transcodes at all" from "all
+    // transcodes reference files the reconciler couldn't resolve
+    // to a library row". The latter still has signal — operators
+    // see telemetry was captured even though it isn't drillable.
     return (
       <div className="px-3 py-4 text-[12.5px] text-muted italic">
-        No transcodes in the last 30 days.
+        {rawItems.length === 0
+          ? "No transcodes in the last 30 days."
+          : `${rawItems.length} transcode${rawItems.length === 1 ? "" : "s"} in the last 30 days, none resolvable to a library file.`}
       </div>
     );
   }
@@ -351,13 +356,17 @@ function DeviceMatrixPanel({ cells }: { cells: DeviceMatrixCell[] }) {
   // whose source file the reconciler couldn't resolve. Hiding
   // them keeps the matrix focused on what the operator can act
   // on.
+  const rawCells = useMemo(
+    () => (Array.isArray(cells) ? cells : []).filter(Boolean),
+    [cells],
+  );
   const safeCells = useMemo(
     () =>
-      (Array.isArray(cells) ? cells : []).filter(
+      rawCells.filter(
         (c): c is DeviceMatrixCell =>
-          Boolean(c) && c.device_kind != null && c.decision != null,
+          c.device_kind != null && c.decision != null,
       ),
-    [cells],
+    [rawCells],
   );
   const { devices, decisions, cellMap, maxCount } = useMemo(() => {
     const devs = new Set<string>();
@@ -382,9 +391,14 @@ function DeviceMatrixPanel({ cells }: { cells: DeviceMatrixCell[] }) {
   }, [safeCells]);
 
   if (safeCells.length === 0) {
+    // Review fix — distinguish "no playback events at all" from
+    // "all events lack device/decision telemetry". The latter has
+    // signal even though the matrix is unrenderable.
     return (
       <div className="px-3 py-4 text-[12.5px] text-muted italic">
-        No playback events recorded yet for the matrix.
+        {rawCells.length === 0
+          ? "No playback events recorded yet for the matrix."
+          : `${rawCells.length} event group${rawCells.length === 1 ? "" : "s"} captured, but none carry device/decision telemetry yet.`}
       </div>
     );
   }
