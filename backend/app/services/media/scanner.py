@@ -310,27 +310,31 @@ class Scanner:
                     updated += 1
 
                 # Stage 10 (plan §515) — when VT integration is
-                # enabled AND the file has a hash AND we haven't
-                # already looked it up, enqueue it for VT
-                # lookup. Idempotent via the helper's ON CONFLICT
-                # DO NOTHING pattern. The actual lookup is done
-                # by the (future) drain worker; this layer just
-                # makes the work visible to the operator via the
-                # status endpoint's ``queue_size`` field.
+                # enabled AND the file passes the scan-scope
+                # filter AND we haven't already looked it up,
+                # hash the file (if needed) and enqueue it for a
+                # VirusTotal lookup. The actual lookup is done by
+                # the drain worker; this layer just makes the
+                # work visible to the operator via the status
+                # endpoint's ``queue_size`` field.
                 #
-                # v1.9 Stage 4.6 — apply the scan-scope filter
-                # (vt_scan_extensions / categories /
-                # required_tags) from the VT integration config.
-                # Extension + category are both on ``saved``
-                # already (no extra query). ``required_tags`` IS
-                # a per-file SELECT against ``media_tags``; we
-                # only pay that cost when the operator explicitly
-                # configured required tags (default empty list).
-                if (
-                    vt_enabled
-                    and saved.hash_sha256 is not None
-                    and saved.vt_status is None
-                ):
+                # Sweep follow-up — the original gate refused to
+                # enqueue rows whose ``hash_sha256`` was null,
+                # but nothing on the scan path populated that
+                # column, so on a fresh install the VT pipeline
+                # never fired without manual intervention. The
+                # scanner now computes the SHA-256 inline (after
+                # the scope filter, before enqueue) so the
+                # automatic path actually works. The hash is
+                # cached forever per (path, mtime) via
+                # :func:`should_rehash`, so subsequent scans on
+                # the same file pay nothing.
+                #
+                # Ordering matters: scope filter first (cheap),
+                # THEN hash (expensive). Files the operator
+                # excluded via vt_scan_extensions / categories /
+                # required_tags never pay the hash cost.
+                if vt_enabled and saved.vt_status is None:
                     from plugins.virustotal.backend import (
                         enqueue_for_vt_lookup,
                         file_passes_vt_scan_scope,
@@ -354,11 +358,36 @@ class Scanner:
                         tags=file_tags,
                         vt_options=vt_options,
                     ):
-                        inserted = await enqueue_for_vt_lookup(
-                            self._session, media_file_id=saved.id
+                        from app.services.file_hash import (
+                            compute_sha256,
+                            should_rehash,
+                            utcnow as _hash_utcnow,
                         )
-                        if inserted:
-                            vt_enqueued += 1
+
+                        if should_rehash(saved):
+                            try:
+                                digest = await compute_sha256(saved.path)
+                                saved.hash_sha256 = digest
+                                saved.hash_computed_at = _hash_utcnow()
+                                await self._session.commit()
+                                await self._session.refresh(saved)
+                            except (FileNotFoundError, PermissionError):
+                                # File vanished between probe + hash, or
+                                # we don't have permission to read it.
+                                # Log + skip the enqueue rather than fail
+                                # the scan.
+                                log.warning(
+                                    "scanner.vt_hash_failed",
+                                    media_file_id=saved.id,
+                                    path=saved.path,
+                                )
+
+                        if saved.hash_sha256 is not None:
+                            inserted = await enqueue_for_vt_lookup(
+                                self._session, media_file_id=saved.id
+                            )
+                            if inserted:
+                                vt_enqueued += 1
 
                 # Stage 8 (audit follow-up): periodic progress emit.
                 # Every PROGRESS_EVERY files we ship a snapshot so the
