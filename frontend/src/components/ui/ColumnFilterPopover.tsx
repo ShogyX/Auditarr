@@ -28,7 +28,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { LoadingState, EmptyState } from "@/components/ui/States";
-import { useMediaDistinct } from "@/hooks/useMediaDistinct";
+import {
+  useMediaDistinct,
+  type DistinctScope,
+} from "@/hooks/useMediaDistinct";
 
 export type FilterMode = "include" | "exclude";
 
@@ -45,6 +48,13 @@ export interface ColumnFilterPopoverProps {
   mode: FilterMode;
   /** Optional library scope (forwards to the distinct endpoint). */
   libraryId?: string | null;
+  /** Mirrors the Files page scope tri-state — keeps the
+   *  popover's available values in sync with the table it
+   *  filters. Without this the extension popover always showed
+   *  media extensions even when the page was in non-media scope. */
+  scope?: DistinctScope | null;
+  /** Comma-separated category list to scope the popover by. */
+  category?: string | null;
   onToggle: (value: string) => void;
   onModeChange: (mode: FilterMode) => void;
   onClear: () => void;
@@ -56,6 +66,8 @@ export function ColumnFilterPopover({
   selected,
   mode,
   libraryId = null,
+  scope = null,
+  category = null,
   onToggle,
   onModeChange,
   onClear,
@@ -78,6 +90,8 @@ export function ColumnFilterPopover({
     libraryId,
     prefix: debouncedSearch || null,
     enabled: open,
+    scope,
+    category,
   });
 
   // Click-outside + Escape close.
@@ -102,9 +116,9 @@ export function ColumnFilterPopover({
   // matching the existing Columns + CodecFilterMenu visual.
   const activeCount = selected.size;
 
-  // Sort: backend already orders by count desc, value asc. But
-  // selected items should pin to the top so the operator can
-  // see their current selection without scrolling.
+  // Sort: backend orders by count desc, value asc. Selected
+  // items pin to the top so the operator can see their current
+  // selection without scrolling regardless of count rank.
   const rows = useMemo(() => {
     const values = distinct.data?.values ?? [];
     const sel = new Set(selected);

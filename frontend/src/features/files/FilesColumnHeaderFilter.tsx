@@ -12,11 +12,13 @@
  * regardless of how many times this resolver mounts.
  */
 
+import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import { apiClient } from "@/services/apiClient";
 import type { ResolutionBucket } from "@/hooks/useMedia";
 import { useRules } from "@/hooks/useRules";
+import type { DistinctScope } from "@/hooks/useMediaDistinct";
 import type { FilesColumnKey } from "@/stores/filesPrefsStore";
 
 import {
@@ -66,6 +68,12 @@ export interface FilterState {
   hasSubtitles: boolean | undefined;
   resolutionBucket: ResolutionBucket | "";
   filenameSearch: string;
+  /** Files page scope tri-state. Forwarded to the per-column
+   *  distinct popovers so their value lists stay consistent with
+   *  the table — e.g. switching to ``non-media`` lets the
+   *  extension popover surface .srt / .nfo / .jpg instead of
+   *  just .mkv / .mp4. */
+  scope?: DistinctScope;
 }
 
 export interface FilterActions {
@@ -120,6 +128,22 @@ export function FilesColumnHeaderFilter({
   const sortProps = sortable
     ? { sortable: true, sortDir: sortDir ?? null, onSort }
     : {};
+
+  // Derive the scope + category the popover should query against
+  // so its value list matches the table's current row set. When
+  // the operator has selected specific include categories, those
+  // win over the scope tri-state (the backend honors the same
+  // precedence). With no category include set, fall back to the
+  // page's scope tri-state.
+  const distinctScope: DistinctScope | null = state.scope ?? null;
+  const distinctCategory = useMemo(() => {
+    if (state.categoryInclude.size === 0) return null;
+    return Array.from(state.categoryInclude).sort().join(",");
+  }, [state.categoryInclude]);
+  const distinctProps = {
+    distinctScope,
+    distinctCategory,
+  };
 
   switch (columnKey) {
     case "filename":
@@ -200,6 +224,7 @@ export function FilesColumnHeaderFilter({
           onClear={() => actions.clearColumnFilter("codec")}
           field="video_codec"
           libraryId={state.libraryId || null}
+          {...distinctProps}
           valueState={valueState}
           onCycleValue={actions.cycleCodec}
         />
@@ -222,6 +247,7 @@ export function FilesColumnHeaderFilter({
           onClear={() => actions.clearColumnFilter("container")}
           field="container"
           libraryId={state.libraryId || null}
+          {...distinctProps}
           valueState={valueState}
           onCycleValue={actions.cycleContainer}
         />
@@ -244,6 +270,7 @@ export function FilesColumnHeaderFilter({
           onClear={() => actions.clearColumnFilter("extension")}
           field="extension"
           libraryId={state.libraryId || null}
+          {...distinctProps}
           valueState={valueState}
           onCycleValue={actions.cycleExtension}
         />

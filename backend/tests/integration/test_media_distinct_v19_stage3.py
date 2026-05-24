@@ -295,6 +295,136 @@ async def test_distinct_excludes_non_media_category(
 
 
 @pytest.mark.asyncio
+async def test_distinct_scope_non_media_returns_non_media_extensions(
+    client: AsyncClient,
+) -> None:
+    """v1.10 — the Files page passes its scope tri-state through
+    to the popover so the available extensions match the table.
+    Pre-fix the endpoint hardcoded ``category == 'media'`` and the
+    extension popover only ever showed .mkv / .mp4 even when the
+    operator switched the table to "Non-media"."""
+    headers = await _user_headers(client)
+    await _seed(
+        [
+            _mf(library_id="x", filename="a.mkv", extension="mkv"),
+            _mf(
+                library_id="x",
+                filename="a.srt",
+                category="subtitle",
+                extension="srt",
+            ),
+            _mf(
+                library_id="x",
+                filename="b.srt",
+                category="subtitle",
+                extension="srt",
+            ),
+            _mf(
+                library_id="x",
+                filename="c.nfo",
+                category="junk",
+                extension="nfo",
+            ),
+        ]
+    )
+    r = await client.get(
+        "/api/v1/media/distinct?field=extension&scope=non-media",
+        headers=headers,
+    )
+    assert r.status_code == 200, r.text
+    by_value = {row["value"]: row["count"] for row in r.json()["values"]}
+    assert by_value == {"srt": 2, "nfo": 1}
+    assert "mkv" not in by_value
+
+
+@pytest.mark.asyncio
+async def test_distinct_scope_all_spans_every_category(
+    client: AsyncClient,
+) -> None:
+    """``scope=all`` returns extensions across the whole library
+    regardless of category — the right answer when the page is
+    on the "All" tab."""
+    headers = await _user_headers(client)
+    await _seed(
+        [
+            _mf(library_id="x", filename="a.mkv", extension="mkv"),
+            _mf(
+                library_id="x",
+                filename="a.srt",
+                category="subtitle",
+                extension="srt",
+            ),
+        ]
+    )
+    r = await client.get(
+        "/api/v1/media/distinct?field=extension&scope=all",
+        headers=headers,
+    )
+    by_value = {row["value"]: row["count"] for row in r.json()["values"]}
+    assert by_value == {"mkv": 1, "srt": 1}
+
+
+@pytest.mark.asyncio
+async def test_distinct_category_overrides_scope(
+    client: AsyncClient,
+) -> None:
+    """``category=subtitle`` returns only subtitle-category rows
+    even when no scope is sent (and even if the caller also sent
+    a contradictory ``scope=media`` — category equality is more
+    specific than the tri-state, so it wins)."""
+    headers = await _user_headers(client)
+    await _seed(
+        [
+            _mf(library_id="x", filename="a.mkv", extension="mkv"),
+            _mf(
+                library_id="x",
+                filename="a.srt",
+                category="subtitle",
+                extension="srt",
+            ),
+            _mf(
+                library_id="x",
+                filename="b.idx",
+                category="subtitle",
+                extension="idx",
+            ),
+        ]
+    )
+    r = await client.get(
+        "/api/v1/media/distinct?field=extension&category=subtitle&scope=media",
+        headers=headers,
+    )
+    by_value = {row["value"]: row["count"] for row in r.json()["values"]}
+    assert by_value == {"srt": 1, "idx": 1}
+    assert "mkv" not in by_value
+
+
+@pytest.mark.asyncio
+async def test_distinct_value_asc_tiebreaker(client: AsyncClient) -> None:
+    """When two values share a count, the secondary sort is
+    ``value asc`` — pinned because the frontend ColumnFilterPopover
+    documents this contract and a non-deterministic order makes the
+    popover look glitchy when re-opened."""
+    headers = await _user_headers(client)
+    await _seed(
+        [
+            _mf(library_id="x", filename="a.mp4", extension="mp4"),
+            _mf(library_id="x", filename="b.mkv", extension="mkv"),
+            _mf(library_id="x", filename="c.avi", extension="avi"),
+        ]
+    )
+    r = await client.get(
+        "/api/v1/media/distinct?field=extension",
+        headers=headers,
+    )
+    # All three have count=1, so the order is purely the secondary
+    # sort. Without the tiebreaker the order is whatever the DB
+    # returns and can shuffle between calls.
+    values = [row["value"] for row in r.json()["values"]]
+    assert values == ["avi", "mkv", "mp4"]
+
+
+@pytest.mark.asyncio
 async def test_distinct_unknown_field_returns_422(
     client: AsyncClient,
 ) -> None:

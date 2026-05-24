@@ -29,24 +29,43 @@ export interface DistinctValuesResponse {
   truncated: boolean;
 }
 
+export type DistinctScope = "all" | "media" | "non-media";
+
 export interface UseMediaDistinctOptions {
   libraryId?: string | null;
   prefix?: string | null;
   /** Pass ``false`` to suspend the query — useful while the
    *  popover is closed so we don't keep hammering the endpoint. */
   enabled?: boolean;
+  /** Mirrors the Files page scope tri-state. When set the
+   *  popover only counts rows in that scope, so switching to
+   *  "non-media" reveals subtitle / nfo / jpg extensions instead
+   *  of the media-only default. */
+  scope?: DistinctScope | null;
+  /** Comma-separated category list, e.g. ``"subtitle,junk"``.
+   *  When set it overrides ``scope`` (same precedence as the
+   *  listing endpoint). */
+  category?: string | null;
 }
 
 export function useMediaDistinct(
   field: string,
-  { libraryId = null, prefix = null, enabled = true }: UseMediaDistinctOptions = {},
+  {
+    libraryId = null,
+    prefix = null,
+    enabled = true,
+    scope = null,
+    category = null,
+  }: UseMediaDistinctOptions = {},
 ) {
   return useQuery({
-    queryKey: ["media", "distinct", field, libraryId, prefix],
+    queryKey: ["media", "distinct", field, libraryId, prefix, scope, category],
     queryFn: () => {
       const params = new URLSearchParams({ field });
       if (libraryId) params.set("library_id", libraryId);
       if (prefix && prefix.trim()) params.set("prefix", prefix.trim());
+      if (scope) params.set("scope", scope);
+      if (category && category.trim()) params.set("category", category.trim());
       return apiClient.get<DistinctValuesResponse>(
         `/media/distinct?${params.toString()}`,
       );

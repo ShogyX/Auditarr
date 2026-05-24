@@ -446,6 +446,8 @@ async def media_distinct(
     library_id: str | None = Query(default=None),
     prefix: str | None = Query(default=None, max_length=128),
     limit: int = Query(default=200, ge=1, le=500),
+    scope: str | None = Query(default=None, pattern="^(media|non-media|all)$"),
+    category: str | None = Query(default=None, max_length=256),
 ) -> DistinctValuesResponse:
     """Return the top distinct values for a column, with counts.
 
@@ -463,6 +465,18 @@ async def media_distinct(
         "files with no codec".
       * ``library_id`` scopes the aggregation; ``prefix`` is a
         case-insensitive prefix match on the column value.
+      * ``scope`` mirrors the Files page tri-state
+        (``media`` / ``non-media`` / ``all``). When omitted the
+        endpoint defaults to ``media`` for back-compat with the
+        pre-v1.10 behavior — the popover always reflected the
+        media scope. The Files page now passes its current scope
+        through so the popover stays consistent with the table:
+        switching to ``non-media`` reveals subtitle / image / nfo
+        extensions instead of just .mkv / .mp4.
+      * ``category`` is a CSV of category names (same shape as
+        the listing endpoint's ``category`` filter). When set it
+        overrides ``scope`` because category equality is strictly
+        more specific.
 
     ``field`` must be in ``DISTINCT_FIELDS`` (the whitelist
     documented inline above). Anything else returns 422.
@@ -476,12 +490,24 @@ async def media_distinct(
     if field in _DISTINCT_SCALAR_FIELDS:
         column = _DISTINCT_SCALAR_FIELDS[field]
         rows, truncated = await _distinct_scalar(
-            session, column, library_id=library_id, prefix=prefix, limit=limit
+            session,
+            column,
+            library_id=library_id,
+            prefix=prefix,
+            limit=limit,
+            scope=scope,
+            category=category,
         )
     else:
         column = _DISTINCT_JSON_LIST_FIELDS[field]
         rows, truncated = await _distinct_json_list(
-            session, column, library_id=library_id, prefix=prefix, limit=limit
+            session,
+            column,
+            library_id=library_id,
+            prefix=prefix,
+            limit=limit,
+            scope=scope,
+            category=category,
         )
 
     return DistinctValuesResponse(
@@ -493,6 +519,42 @@ async def media_distinct(
     )
 
 
+def _distinct_category_conditions(
+    *, scope: str | None, category: str | None
+) -> list:
+    """Build WHERE conditions matching the listing endpoint's scope
+    + category filters.
+
+    Mirrors the logic in ``MediaRepository.list`` so the popover
+    operates on the same row set as the table it filters. Pre-v1.10
+    the distinct endpoint hardcoded ``category == 'media'``; the
+    parameters are optional and default to that behavior so the
+    pinned ``test_distinct_excludes_non_media_category`` contract
+    still holds for callers that don't opt in.
+
+    When ``category`` is set it wins over ``scope`` because
+    category equality is strictly more specific than the tri-state.
+    """
+    conditions: list = []
+    if category and category.strip():
+        cats = [c.strip() for c in category.split(",") if c.strip()]
+        if len(cats) == 1:
+            conditions.append(MediaFile.category == cats[0])
+        elif len(cats) > 1:
+            conditions.append(MediaFile.category.in_(cats))
+        return conditions
+    if scope == "all":
+        return conditions
+    if scope == "non-media":
+        conditions.append(MediaFile.category != "media")
+        return conditions
+    # Default (scope is None or "media"): legacy behavior — only
+    # media-category rows. Keeps existing callers + pinned tests
+    # working without an explicit parameter.
+    conditions.append(MediaFile.category == "media")
+    return conditions
+
+
 async def _distinct_scalar(
     session,
     column,
@@ -500,15 +562,15 @@ async def _distinct_scalar(
     library_id: str | None,
     prefix: str | None,
     limit: int,
+    scope: str | None = None,
+    category: str | None = None,
 ) -> tuple[list[tuple[str | None, int]], bool]:
-    """Scalar-column distinct: GROUP BY column, ORDER BY count desc."""
+    """Scalar-column distinct: GROUP BY column, ORDER BY count desc, value asc."""
     from sqlalchemy import func, select
 
-    stmt = (
-        select(column, func.count(MediaFile.id))
-        .where(MediaFile.category == "media")
-        .group_by(column)
-    )
+    stmt = select(column, func.count(MediaFile.id)).group_by(column)
+    for cond in _distinct_category_conditions(scope=scope, category=category):
+        stmt = stmt.where(cond)
     if library_id is not None:
         stmt = stmt.where(MediaFile.library_id == library_id)
     if prefix and prefix.strip():
@@ -517,8 +579,12 @@ async def _distinct_scalar(
         # sqlite + postgres.
         p = prefix.strip().lower()
         stmt = stmt.where(func.lower(column).like(f"{p}%"))
-    # Ask for one extra row so we know whether to set ``truncated``.
-    stmt = stmt.order_by(func.count(MediaFile.id).desc()).limit(limit + 1)
+    # Secondary sort by ``value asc`` so rows with identical counts
+    # come back in a stable order — the popover comment in the
+    # frontend depends on this contract.
+    stmt = stmt.order_by(
+        func.count(MediaFile.id).desc(), column.asc()
+    ).limit(limit + 1)
     rows = (await session.execute(stmt)).all()
     truncated = len(rows) > limit
     rows = rows[:limit]
@@ -538,6 +604,8 @@ async def _distinct_json_list(
     library_id: str | None,
     prefix: str | None,
     limit: int,
+    scope: str | None = None,
+    category: str | None = None,
 ) -> tuple[list[tuple[str | None, int]], bool]:
     """JSON-list distinct: fetch raw lists, aggregate in Python.
 
@@ -547,9 +615,9 @@ async def _distinct_json_list(
     """
     from sqlalchemy import select
 
-    stmt = select(column).where(
-        MediaFile.category == "media", column.isnot(None)
-    )
+    stmt = select(column).where(column.isnot(None))
+    for cond in _distinct_category_conditions(scope=scope, category=category):
+        stmt = stmt.where(cond)
     if library_id is not None:
         stmt = stmt.where(MediaFile.library_id == library_id)
     rows = (await session.execute(stmt)).all()
