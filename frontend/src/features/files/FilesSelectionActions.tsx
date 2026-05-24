@@ -21,7 +21,9 @@ import {
   useBulkDeleteMedia,
   useBulkReevaluate,
   useBulkReprobe,
+  useBulkVtEnqueue,
 } from "@/hooks/useMedia";
+import { fmtNum } from "@/lib/format";
 import { toast } from "@/lib/toast";
 
 import { DeleteFilesDialog } from "./DeleteFilesDialog";
@@ -49,6 +51,11 @@ export function FilesSelectionActions({
   const bulkReprobe = useBulkReprobe();
   // v1.9 Stage 2.4 — bulk delete.
   const bulkDelete = useBulkDeleteMedia();
+  // Sweep follow-up — bulk VirusTotal enqueue. The single-file
+  // affordance lives in the file drawer; this is the multi-select
+  // equivalent so operators triaging a batch don't have to open
+  // one drawer per row.
+  const bulkVt = useBulkVtEnqueue();
   const [deleteOpen, setDeleteOpen] = useState(false);
   // Keep a local ``running`` flag for the optimize picker so the
   // button can show a spinner while the picker's mutation is in flight.
@@ -116,6 +123,60 @@ export function FilesSelectionActions({
   // quarantine button. Operators who want to remove a selection
   // now write a rule with a Delete action.
 
+  // Sweep follow-up — bulk VirusTotal enqueue handler. Mirrors
+  // the per-bucket summary toast the drawer button surfaces but
+  // collapses the four outcomes into one line.
+  //
+  // Review follow-up — surface ``reason`` short-circuits
+  // (``no_vt_integration``) explicitly and downgrade the toast
+  // tone to ``info`` when nothing was actually queued.
+  async function runVtEnqueue() {
+    try {
+      const result = await bulkVt.mutateAsync(Array.from(selectedIds));
+      if (result.reason === "no_vt_integration") {
+        toast(
+          "No enabled VirusTotal integration — enable one in Integrations first",
+          "error",
+          5000,
+        );
+        return;
+      }
+      const parts: string[] = [];
+      if (result.enqueued > 0)
+        parts.push(`${fmtNum(result.enqueued)} queued`);
+      if (result.hash_computed > 0)
+        parts.push(`${fmtNum(result.hash_computed)} hashed`);
+      if (result.already_queued > 0)
+        parts.push(`${fmtNum(result.already_queued)} already queued`);
+      if (result.already_looked_up > 0)
+        parts.push(
+          `${fmtNum(result.already_looked_up)} already looked up`,
+        );
+      if (result.hash_failed.length > 0)
+        parts.push(`${fmtNum(result.hash_failed.length)} unreadable`);
+      if (result.not_found.length > 0)
+        parts.push(`${fmtNum(result.not_found.length)} not found`);
+      const summary =
+        parts.length > 0
+          ? parts.join(", ")
+          : "Nothing changed";
+      const anyFailure =
+        result.hash_failed.length > 0 || result.not_found.length > 0;
+      const newWork = result.enqueued > 0 || result.hash_computed > 0;
+      const tone = anyFailure ? "warn" : newWork ? "ok" : "info";
+      toast(summary, tone);
+      onClear();
+    } catch (err) {
+      toast(
+        `Bulk VirusTotal enqueue failed: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+        "error",
+        5000,
+      );
+    }
+  }
+
   // v1.9 Stage 2.4 — direct (non-rule) delete. Replaces the
   // "write a rule to delete this" workaround for ad-hoc removals.
   async function runDelete(args: { remove_from_disk: boolean; reason: string | null }) {
@@ -181,6 +242,23 @@ export function FilesSelectionActions({
           className={bulkReprobe.isPending ? "animate-spin" : undefined}
         />
         {bulkReprobe.isPending ? "Re-probing…" : "Re-probe"}
+      </Button>
+      {/* Sweep follow-up — bulk VirusTotal enqueue. Mirrors the
+          per-file affordance on the drawer's Security section so
+          operators can flush a whole selection through VT without
+          opening one drawer per row. */}
+      <Button
+        size="sm"
+        onClick={runVtEnqueue}
+        disabled={bulkVt.isPending}
+        title="Queue every selected file for a VirusTotal hash lookup. Files without a hash get one computed inline."
+      >
+        <Icon
+          name="flask"
+          size={12}
+          className={bulkVt.isPending ? "animate-spin" : undefined}
+        />
+        {bulkVt.isPending ? "Queuing VT…" : "Queue VirusTotal"}
       </Button>
       {/* v1.9 Stage 2.4 — direct delete. Default mode is index-
           only (safe); the dialog gates remove-from-disk behind a

@@ -682,10 +682,14 @@ function SecuritySection({ file }: { file: MediaFileDetail }) {
             No security data on this row yet.
           </div>
         ) : null}
+        {/* Sweep follow-up — the original ``variant="ghost"`` rendered
+            this button as bare muted-grey text against the drawer's
+            section background, which made it nearly invisible (no
+            border, no fill). Promoted to the default outlined variant
+            so the operator can actually see and click it. */}
         <div className="pt-1">
           <Button
             size="sm"
-            variant="ghost"
             disabled={enqueue.isPending}
             onClick={() =>
               enqueue.mutate(file.id, {
@@ -713,7 +717,7 @@ function SecuritySection({ file }: { file: MediaFileDetail }) {
             }
             title="Queue this file for a VirusTotal hash lookup"
           >
-            <Icon name="refresh" size={12} />
+            <Icon name="flask" size={12} />
             <span className="ml-1">
               {enqueue.isPending
                 ? "Queuing…"
