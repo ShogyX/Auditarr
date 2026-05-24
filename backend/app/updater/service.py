@@ -279,7 +279,11 @@ class UpdaterService:
 
     # ── Apply ───────────────────────────────────────────────────
     async def request_apply(
-        self, *, to_version: str, triggered_by_user_id: str | None
+        self,
+        *,
+        to_version: str,
+        triggered_by_user_id: str | None,
+        force: bool = False,
     ) -> UpdateApply:
         """Write the sentinel file and persist an UpdateApply row.
 
@@ -291,6 +295,12 @@ class UpdaterService:
           The UI should already have grayed out the Apply button via
           ``apply_enabled=False`` on the status endpoint, but we
           enforce it server-side too.
+        * Sweep follow-up — ``force=False`` (the default) AND there's
+          no successful feed check on record OR the latest check
+          doesn't actually show a newer version than what's installed
+          OR the requested target doesn't match what the latest check
+          found. Internal callers (rollback) pass ``force=True`` to
+          intentionally re-deploy an older version.
         """
         install_mode = detect_install_mode(self._settings.update_install_mode)
         if install_mode == "unmanaged":
@@ -316,6 +326,48 @@ class UpdaterService:
             raise ValueError(
                 "Another update apply is already in progress"
             )
+
+        # Sweep follow-up — refuse to apply unless the latest feed
+        # check actually shows the target as newer than installed.
+        # Mirrors the ``has_update`` logic in :meth:`get_status` so
+        # the server-side guard agrees with what the UI shows the
+        # operator. Rollback passes ``force=True`` because it's
+        # *intentionally* deploying an older version.
+        if not force:
+            last = await self._checks.latest()
+            if last is None or not last.ok:
+                raise ValueError(
+                    "No successful update check on record. "
+                    "Click 'Check now' before requesting an apply."
+                )
+            installed_date = _parse_installed_commit_date(
+                self._settings.app_commit_date
+            )
+            if last.latest_commit_sha:
+                target_is_newer = is_newer_commit(
+                    last.latest_commit_sha,
+                    self._settings.app_commit_sha,
+                    candidate_date=last.latest_commit_date,
+                    installed_date=installed_date,
+                )
+            else:
+                target_is_newer = bool(
+                    last.latest_version
+                    and is_newer(
+                        last.latest_version, self._settings.app_version
+                    )
+                )
+            if not target_is_newer:
+                raise ValueError(
+                    "Already running the latest version — no apply needed."
+                )
+            expected_target = last.latest_commit_sha or last.latest_version
+            if expected_target and to_version != expected_target:
+                raise ValueError(
+                    f"Requested target ({to_version}) doesn't match the "
+                    f"latest available ({expected_target}). "
+                    "Re-check and retry."
+                )
 
         now = utcnow()
         row = UpdateApply(
@@ -495,9 +547,13 @@ class UpdaterService:
         row.finished_at = utcnow()
         await self._session.commit()
         # Now request the previous version via the normal apply flow.
+        # ``force=True`` because we're intentionally re-deploying an
+        # *older* version — the newer-than-installed guard in
+        # ``request_apply`` would otherwise refuse a rollback.
         return await self.request_apply(
             to_version=row.from_version,
             triggered_by_user_id=row.triggered_by_user_id,
+            force=True,
         )
 
 

@@ -244,15 +244,20 @@ async def test_request_apply_succeeds_after_reaping_stale_row(
     headers = await _admin_headers(client)
     stale_id = await _insert_stale_apply(minutes_old=120, status="running")
 
+    # Sweep follow-up — the apply endpoint now requires a recent
+    # successful check whose target is newer than installed. The
+    # fixture's mocked feed returns ``v1.4.0`` and installed is
+    # ``1.0.0``, so the apply for 1.4.0 below passes the guard.
+    await client.post("/api/v1/updater/check", headers=headers)
     response = await client.post(
         "/api/v1/updater/apply",
         headers=headers,
-        json={"to_version": "1.5.0"},
+        json={"to_version": "1.4.0"},
     )
     assert response.status_code == 201, response.text
     body = response.json()
     assert body["status"] == "requested"
-    assert body["to_version"] == "1.5.0"
+    assert body["to_version"] == "1.4.0"
     assert body["id"] != stale_id  # genuinely a new row
 
     # The stale row was reaped.

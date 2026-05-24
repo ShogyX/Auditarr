@@ -149,8 +149,14 @@ export function UpdaterPanel() {
           <div className="flex items-center gap-3 flex-wrap">
             {hasUpdate ? (
               <>
-                <Pill className="text-sev-info border-sev-info/40 bg-sev-info/10">
-                  Update available
+                {/* Sweep follow-up — louder verdict pill so operators
+                    can tell at a glance whether they're looking at
+                    "new commit available" vs "up to date". The amber
+                    warn palette + download icon mirror the install-
+                    mode warning block above. */}
+                <Pill className="text-sev-warn border-sev-warn/50 bg-sev-warn/15 font-semibold">
+                  <Icon name="download" size={11} className="inline mr-1" />
+                  New commit available
                 </Pill>
                 {latestIdentity ? <Tag>{latestIdentity}</Tag> : null}
                 {s.latest_commit_date ? (
@@ -187,6 +193,25 @@ export function UpdaterPanel() {
               <span className="text-[11.5px] text-muted-2">Never checked</span>
             )}
           </div>
+          {/* Sweep follow-up — surface the commit message so the
+              operator can see what the new commit changes before
+              they click Apply. The backend already returns this
+              field on the status endpoint; it just wasn't rendered.
+              Truncate to ~3 lines to keep the panel compact. */}
+          {hasUpdate && s.latest_commit_message ? (
+            <div
+              className="text-[12.5px] text-text px-3 py-2 rounded-md bg-surface-2 border border-border whitespace-pre-wrap"
+              style={{
+                display: "-webkit-box",
+                WebkitLineClamp: 3,
+                WebkitBoxOrient: "vertical",
+                overflow: "hidden",
+              }}
+              title={s.latest_commit_message}
+            >
+              {s.latest_commit_message}
+            </div>
+          ) : null}
           {s.last_check_ok === false && s.last_check_detail ? (
             <div className="text-[12px] text-sev-error">Feed: {s.last_check_detail}</div>
           ) : null}
