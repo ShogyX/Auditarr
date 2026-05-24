@@ -29,6 +29,7 @@ import { cn } from "@/lib/cn";
 import { toast } from "@/lib/toast";
 import {
   useDeleteMedia,
+  useEnqueueVtLookup,
   useMediaDetail,
   useMediaEvaluations,
   useMediaTags,
@@ -319,67 +320,12 @@ export function FileDetailDrawer({ file, onClose }: FileDetailDrawerProps) {
           ) : null}
 
           {/* Stage 19 (audit follow-up): Security section.
-              Hidden when both hash + VT result are null (the
-              majority of legacy rows). Renders the hash with a
-              short visual badge + the VT result counts. */}
-          {full && (full.hash_sha256 || full.virustotal_result) ? (
-            <div
-              className="file-drawer-section"
-              data-testid="file-drawer-security"
-            >
-              <div className="file-drawer-section-head">
-                <span>Security</span>
-              </div>
-              <div className="flex flex-col gap-1.5 px-3 py-2 text-[12.5px]">
-                {full.hash_sha256 ? (
-                  <div className="flex items-center gap-2">
-                    <span className="text-muted-2">SHA-256</span>
-                    <code className="font-mono text-[11px] truncate flex-1">
-                      {full.hash_sha256}
-                    </code>
-                  </div>
-                ) : null}
-                {full.virustotal_result ? (
-                  <div className="flex items-center gap-2">
-                    <span className="text-muted-2">VirusTotal</span>
-                    {full.virustotal_result.status === "not_found" ? (
-                      <Pill>unknown</Pill>
-                    ) : (
-                      <>
-                        {full.virustotal_result.malicious > 0 ? (
-                          <Pill sev="error">
-                            malicious: {full.virustotal_result.malicious}
-                          </Pill>
-                        ) : null}
-                        {full.virustotal_result.suspicious > 0 ? (
-                          <Pill sev="warn">
-                            suspicious: {full.virustotal_result.suspicious}
-                          </Pill>
-                        ) : null}
-                        {full.virustotal_result.malicious === 0 &&
-                        full.virustotal_result.suspicious === 0 ? (
-                          <Pill sev="ok">clean</Pill>
-                        ) : null}
-                        <a
-                          href={full.virustotal_result.permalink}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="ml-1 text-[11.5px] underline text-muted-2"
-                        >
-                          report ↗
-                        </a>
-                      </>
-                    )}
-                  </div>
-                ) : null}
-                {full.virustotal_checked_at ? (
-                  <div className="text-[11px] text-muted-2 pl-1">
-                    checked{" "}
-                    {new Date(full.virustotal_checked_at).toLocaleString()}
-                  </div>
-                ) : null}
-              </div>
-            </div>
+              Sweep follow-up — section is now always rendered
+              when a detail row loaded, so operators can manually
+              queue files for VT lookup even on legacy rows that
+              never got hashed by the scanner. */}
+          {full ? (
+            <SecuritySection file={full} />
           ) : null}
 
           {/* Stage 12 (audit follow-up): playback history.
@@ -643,4 +589,141 @@ function copyToClipboard(text: string): void {
   if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
     void navigator.clipboard.writeText(text);
   }
+}
+
+// ── Security section (SHA-256 + VirusTotal) ──────────────────
+
+/**
+ * Sweep follow-up — moved out of the inline render so we can wire
+ * the new "Run VirusTotal lookup" button. The button enqueues the
+ * file via ``POST /media/{id}/vt-enqueue`` (hashes inline when
+ * needed) and toasts the result; the drain worker (or the manual
+ * "Run drain now" on the Integrations page) completes the lookup.
+ */
+function SecuritySection({ file }: { file: MediaFileDetail }) {
+  const enqueue = useEnqueueVtLookup();
+  const vt = file.virustotal_result;
+  const vtStatus = file.vt_status ?? null;
+  const hasAny = file.hash_sha256 || vt || vtStatus;
+  return (
+    <div className="file-drawer-section" data-testid="file-drawer-security">
+      <div className="file-drawer-section-head">
+        <span>Security</span>
+      </div>
+      <div className="flex flex-col gap-2 px-3 py-2 text-[12.5px]">
+        {file.hash_sha256 ? (
+          <div className="flex items-center gap-2">
+            <span className="text-muted-2">SHA-256</span>
+            <code className="font-mono text-[11px] truncate flex-1">
+              {file.hash_sha256}
+            </code>
+          </div>
+        ) : (
+          <div className="text-[11.5px] text-muted-2">
+            Not yet hashed. Run a VirusTotal lookup below to compute the
+            hash and queue the file.
+          </div>
+        )}
+        {vt ? (
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-muted-2">VirusTotal</span>
+            {vt.status === "not_found" ? (
+              <Pill>unknown</Pill>
+            ) : (
+              <>
+                {Number(vt.malicious) > 0 ? (
+                  <Pill sev="error">malicious: {Number(vt.malicious)}</Pill>
+                ) : null}
+                {Number(vt.suspicious) > 0 ? (
+                  <Pill sev="warn">suspicious: {Number(vt.suspicious)}</Pill>
+                ) : null}
+                {Number(vt.malicious) === 0 && Number(vt.suspicious) === 0 ? (
+                  <Pill sev="ok">clean</Pill>
+                ) : null}
+                {typeof vt.permalink === "string" ? (
+                  <a
+                    href={String(vt.permalink)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="ml-1 text-[11.5px] underline text-muted-2"
+                  >
+                    report ↗
+                  </a>
+                ) : null}
+              </>
+            )}
+          </div>
+        ) : vtStatus ? (
+          <div className="flex items-center gap-2">
+            <span className="text-muted-2">VirusTotal</span>
+            <Pill
+              sev={
+                (vtStatus === "malicious"
+                  ? "error"
+                  : vtStatus === "suspicious"
+                    ? "warn"
+                    : vtStatus === "clean"
+                      ? "ok"
+                      : undefined) as never
+              }
+            >
+              {vtStatus}
+            </Pill>
+          </div>
+        ) : null}
+        {file.virustotal_checked_at ? (
+          <div className="text-[11px] text-muted-2 pl-1">
+            checked{" "}
+            {new Date(file.virustotal_checked_at).toLocaleString()}
+          </div>
+        ) : null}
+        {!hasAny ? (
+          <div className="text-[11.5px] text-muted-2">
+            No security data on this row yet.
+          </div>
+        ) : null}
+        <div className="pt-1">
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={enqueue.isPending}
+            onClick={() =>
+              enqueue.mutate(file.id, {
+                onSuccess: (res) => {
+                  if (res.reason === "already_looked_up") {
+                    toast("VirusTotal verdict is already recorded", "info");
+                  } else if (res.enqueued) {
+                    toast(
+                      res.hash_computed
+                        ? "Hashed and queued for VirusTotal lookup"
+                        : "Queued for VirusTotal lookup",
+                      "ok",
+                    );
+                  } else {
+                    toast("Already in the lookup queue", "info");
+                  }
+                },
+                onError: (err) =>
+                  toast(
+                    `VirusTotal queue failed: ${(err as Error).message}`,
+                    "error",
+                    5000,
+                  ),
+              })
+            }
+            title="Queue this file for a VirusTotal hash lookup"
+          >
+            <Icon name="refresh" size={12} />
+            <span className="ml-1">
+              {enqueue.isPending
+                ? "Queuing…"
+                : vt || vtStatus
+                  ? "Re-queue VirusTotal lookup"
+                  : "Run VirusTotal lookup"}
+            </span>
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
 }

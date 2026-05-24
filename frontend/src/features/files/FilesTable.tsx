@@ -449,6 +449,23 @@ function renderCell(key: FilesColumnKey, item: MediaFileSummary) {
         </div>
       );
     }
+    case "vt_status": {
+      // Sweep follow-up — surface the VirusTotal verdict per row.
+      // Empty pill for rows that have never been looked up so the
+      // operator can scan the column for missing results at a
+      // glance instead of seeing "—" everywhere.
+      const status = item.vt_status ?? null;
+      if (!status) return <span className="text-muted-2">—</span>;
+      const sev =
+        status === "malicious"
+          ? "error"
+          : status === "suspicious"
+            ? "warn"
+            : status === "clean"
+              ? "ok"
+              : undefined;
+      return <Pill sev={sev as never}>{status}</Pill>;
+    }
   }
 }
 

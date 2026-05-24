@@ -66,7 +66,20 @@ export interface MediaFileSummary {
   // callers) when not requested. Casing preserved by the backend —
   // "4K" and "4k" are distinct values per the audit's guard rail.
   tags?: string[];
+  // Sweep follow-up — VirusTotal verdict surfaced on the list
+  // endpoint so the Files table can paint a per-row pill without
+  // round-tripping through the detail endpoint. ``null`` /
+  // ``undefined`` mean "never looked up".
+  vt_status?: VtStatus | null;
 }
+
+/** Canonical VirusTotal verdict strings (addendum B.4). */
+export type VtStatus =
+  | "clean"
+  | "suspicious"
+  | "malicious"
+  | "not_found"
+  | "error";
 
 /** Stage 13 (audit follow-up): one row from the dedicated
  *  ``/media/{id}/tags`` endpoint. The drawer uses ``source`` to
@@ -306,7 +319,10 @@ export type MediaSortKey =
   // sortable probe columns.
   | "severity"
   | "video_codec"
-  | "container";
+  | "container"
+  // Sweep follow-up — sort by VirusTotal verdict so operators
+  // can stack-rank rows by severity ("malicious" first etc.).
+  | "vt_status";
 
 export interface BulkReevaluateResult {
   files_evaluated: number;
@@ -791,6 +807,38 @@ export function useReprobeMedia() {
     onSuccess: (_data, mediaId) => {
       invalidateRelated(qc, "media");
       qc.invalidateQueries({ queryKey: ["media", mediaId] });
+    },
+  });
+}
+
+// ── Sweep follow-up: manual VirusTotal enqueue ─────────────────
+
+/** Response shape for ``POST /media/{id}/vt-enqueue``. */
+export interface VtEnqueueResult {
+  media_id: string;
+  enqueued: boolean;
+  hash_computed: boolean;
+  hash_sha256: string | null;
+  reason: string | null;
+}
+
+/** Queue a single file for VirusTotal lookup. The drain worker
+ *  (or the manual "Run drain now" action on the Integrations
+ *  page) does the actual lookup; this just makes the work
+ *  visible. Hashes inline when needed. */
+export function useEnqueueVtLookup() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (mediaId: string) =>
+      apiClient.post<VtEnqueueResult>(`/media/${mediaId}/vt-enqueue`, {}),
+    onSuccess: (_data, mediaId) => {
+      qc.invalidateQueries({ queryKey: ["media", mediaId] });
+      qc.invalidateQueries({
+        queryKey: ["integrations", "virustotal", "status"],
+      });
+      qc.invalidateQueries({
+        queryKey: ["integrations", "virustotal", "queue"],
+      });
     },
   });
 }
