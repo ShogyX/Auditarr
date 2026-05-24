@@ -32,23 +32,20 @@ async function loginAndSeed(page: Page) {
   }, { user, tokens });
 }
 
-test("rules page tab strip shows the 144-builtin count", async ({ page }) => {
+test("rules page tab strip shows the 137-builtin count", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 1400 });
   await loginAndSeed(page);
   await page.goto(`${LIVE_BASE}/rules`);
   await expect(page.locator(".sidebar")).toBeVisible({ timeout: 10_000 });
   await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => {});
 
-  // Tab labels render as "Built-in 144" — match anywhere in the page.
-  await expect(page.getByText(/Built-in\s+144/)).toBeVisible({ timeout: 10_000 });
-  await expect(page.getByText(/149\s+rules/)).toBeVisible();
+  // Tab labels render as "Built-in 137" — match anywhere in the page.
+  await expect(page.getByText(/Built-in\s+137/)).toBeVisible({ timeout: 10_000 });
 
-  // Click the Built-in label by its surrounding container so the
-  // Built-in rules show.
-  await page.getByText(/Built-in\s+144/).first().click();
+  await page.getByText(/Built-in\s+137/).first().click();
   await page.waitForTimeout(1500);
 
-  // Spot-check kept rules are present
+  // 7 legacy keepers — names unchanged
   for (const re of [
     /Orphaned files/,
     /Unknown video codec/,
@@ -61,19 +58,31 @@ test("rules page tab strip shows the 144-builtin count", async ({ page }) => {
     await expect(page.getByText(re).first()).toBeVisible({ timeout: 5_000 });
   }
 
-  // Removed rules must NOT be present
+  // Catalog rules now use Excel canonical names
   for (const re of [
-    /Likely transcode trigger \(4K HEVC 10-bit\)$/,
+    /AVI container/,
+    /DV Profile 5 \(no HDR10 fallback\)/,
+    /H\.264 High 10 \(Hi10P\)/,
+    /HEVC Main 10 \(10-bit\)/,
+    /Dolby TrueHD \(lossless\)/,
+    /HDR10\+/,
+    /Apple ProRes \(any variant\)/,
+    /Variable frame rate/,
+  ]) {
+    await expect(page.getByText(re).first()).toBeVisible({ timeout: 5_000 });
+  }
+
+  // Old descriptive names must be gone
+  for (const re of [
+    /^Container: AVI \(legacy\)$/,
+    /^Catalog: video\./,
+    /^Dolby Vision: Profile 5$/,
+    /^Video: H\.264 Hi10P/,
     /^Plex incompatible video codec$/,
-    /^Jellyfin incompatible video codec$/,
-    /^Non-media file extension$/,
+    /^Likely transcode trigger/,
   ]) {
     await expect(page.getByText(re)).toHaveCount(0);
   }
-
-  // Spot-check catalog rules
-  await expect(page.getByText(/Container: AVI/).first()).toBeVisible();
-  await expect(page.getByText(/Dolby Vision: Profile 5/).first()).toBeVisible();
 
   await page.screenshot({ path: "/tmp/rules-builtin-tab.png", fullPage: true });
 });
