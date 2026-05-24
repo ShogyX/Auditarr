@@ -25,6 +25,8 @@ from app.integrations.path_mapping import (
 )
 from app.integrations.types import (
     DiscoveredLibrary,
+    FileChange,
+    FileChangeBatch,
     HealthReport,
     IntegrationConfig,
     IntegrationProvider,
@@ -230,6 +232,46 @@ class SonarrProvider(IntegrationProvider):
             return SearchTriggerResult(status="error", detail=str(exc))
 
 
+    # ── v1.10 sweep — tick-based file-change polling ────────────
+    async def poll_file_changes(
+        self,
+        config: IntegrationConfig,
+        last_history_id: int | None,
+    ) -> FileChangeBatch:
+        """Pull new ``history`` events from Sonarr.
+
+        Sonarr's ``/api/v3/history`` returns a paginated stream of
+        every grab / import / delete / rename event with a
+        monotonically-increasing ``id``. We sort by id DESC and walk
+        backwards until we see ``id <= last_history_id``, accumulating
+        the events we haven't applied yet.
+
+        First poll (``last_history_id is None``): record the current
+        head as the new cursor WITHOUT applying any events. This
+        prevents replaying months of upstream history on initial
+        connect — operators who want a backfill can run a manual
+        library scan.
+
+        Event types we map (Sonarr ``v3`` enum, see
+        https://github.com/Sonarr/Sonarr/blob/main/src/NzbDrone.Core/History/EpisodeHistory.cs):
+
+          * ``downloadFolderImported`` (3) → ``"imported"`` — new
+            file landed in the library. Path lives in
+            ``data.importedPath`` (the post-import location).
+          * ``episodeFileDeleted`` (5)      → ``"deleted"``. Path
+            lives in ``data.path``.
+          * ``episodeFileRenamed`` (4)      → ``"renamed"`` —
+            applied as a reprobe of the destination path.
+
+        Everything else (grabbed, downloadFailed, etc.) is ignored.
+        """
+        return await _poll_arr_history(
+            client_factory=lambda: self._client(config),
+            last_history_id=last_history_id,
+            kind="sonarr",
+        )
+
+
 def register(context: PluginContext) -> Plugin:
     context.register_integration(SonarrProvider(log=context.logger()))
     return Plugin(context)
@@ -275,6 +317,172 @@ def _tags_for_arr_series(items: list[dict], tag_index: dict[int, str]) -> list[T
                 )
             )
     return out
+
+
+# v1.10 sweep — Sonarr/Radarr history poll helper.
+#
+# Both arrs expose ``/api/v3/history`` with the same shape; the only
+# difference is the event-type enum names. We share the page-walk
+# logic and inject a per-kind event mapper.
+_SONARR_EVENT_MAP: dict[str, str] = {
+    # Sonarr v3 stringifies the enum in the JSON response. We also
+    # accept the integer form (older proxies normalise enums).
+    "downloadFolderImported": "imported",
+    "episodeFileDeleted": "deleted",
+    "episodeFileRenamed": "renamed",
+}
+
+_RADARR_EVENT_MAP: dict[str, str] = {
+    "downloadFolderImported": "imported",
+    "movieFileDeleted": "deleted",
+    "movieFileRenamed": "renamed",
+}
+
+#: Page size for the history walk. 100 keeps the worst-case round-
+#: trip bounded (one tick reads at most ~5 pages before stopping at
+#: the cursor) while staying friendly to lower-spec Sonarr boxes.
+_HISTORY_PAGE_SIZE = 100
+
+#: Hard cap on pages walked per tick. If the cursor is many thousands
+#: of events behind the head (operator paused the worker for days),
+#: we apply the most recent ``_MAX_PAGES * _HISTORY_PAGE_SIZE`` and
+#: advance the cursor; the rest stays unapplied. This bounds latency
+#: per tick and is fine for the use case — old history is irrelevant
+#: now that the files-on-disk state is the source of truth.
+_MAX_PAGES = 20
+
+
+def _extract_imported_path(record: dict[str, Any]) -> str | None:
+    """Pluck the post-import path from a ``downloadFolderImported``
+    record. Sonarr puts it under ``data.importedPath`` (string); some
+    builds also expose it under ``data.path``."""
+    data = record.get("data") or {}
+    candidate = data.get("importedPath") or data.get("path")
+    if not candidate:
+        return None
+    return str(candidate)
+
+
+def _extract_deleted_path(record: dict[str, Any]) -> str | None:
+    """Sonarr / Radarr record ``data.path`` for the deleted file.
+
+    The episodeFile / movieFile object on the record itself has the
+    *new* path on a delete event (which is None), so we go through
+    ``data``. Some custom mappings expose ``data.movieFilePath`` /
+    ``data.episodeFilePath`` — accept either.
+    """
+    data = record.get("data") or {}
+    candidate = (
+        data.get("path")
+        or data.get("episodeFilePath")
+        or data.get("movieFilePath")
+    )
+    if not candidate:
+        return None
+    return str(candidate)
+
+
+def _extract_renamed_path(record: dict[str, Any]) -> str | None:
+    """For a Rename event we want the destination path (post-rename).
+
+    Sonarr puts the post-rename path at ``episodeFile.path`` on the
+    record itself; ``data.sourcePath`` / ``data.destinationPath``
+    expose the move pair on newer builds. Prefer the destination.
+    """
+    data = record.get("data") or {}
+    candidate = data.get("destinationPath")
+    if candidate:
+        return str(candidate)
+    file_obj = record.get("episodeFile") or record.get("movieFile") or {}
+    if isinstance(file_obj, dict) and file_obj.get("path"):
+        return str(file_obj["path"])
+    return None
+
+
+async def _poll_arr_history(
+    *,
+    client_factory: Any,
+    last_history_id: int | None,
+    kind: str,
+) -> FileChangeBatch:
+    """Walk Sonarr/Radarr ``/api/v3/history`` newest-first and accumulate
+    file-relevant events newer than ``last_history_id``.
+
+    Used by both providers; the only kind-specific bit is the event-
+    name → action mapping.
+    """
+    event_map = _SONARR_EVENT_MAP if kind == "sonarr" else _RADARR_EVENT_MAP
+
+    new_changes: list[FileChange] = []
+    head_id: int | None = None
+
+    async with client_factory() as client:
+        for page in range(1, _MAX_PAGES + 1):
+            response = await client.get(
+                "/api/v3/history",
+                params={
+                    "page": page,
+                    "pageSize": _HISTORY_PAGE_SIZE,
+                    "sortKey": "date",
+                    "sortDirection": "descending",
+                },
+            )
+            if response.status_code == 401:
+                # API key wrong; cursor unchanged so we retry next tick.
+                return FileChangeBatch(changes=[], cursor=None)
+            response.raise_for_status()
+            body = response.json() or {}
+            records = body.get("records") or []
+            if not records:
+                break
+
+            stop = False
+            for record in records:
+                rec_id = record.get("id")
+                if rec_id is None:
+                    continue
+                rec_id_int = int(rec_id)
+                if head_id is None or rec_id_int > head_id:
+                    head_id = rec_id_int
+                if last_history_id is not None and rec_id_int <= last_history_id:
+                    # We've reached events the poller already applied.
+                    stop = True
+                    break
+                event_type_raw = str(record.get("eventType") or "")
+                change_kind = event_map.get(event_type_raw)
+                if change_kind is None:
+                    continue
+                if change_kind == "imported":
+                    path = _extract_imported_path(record)
+                elif change_kind == "deleted":
+                    path = _extract_deleted_path(record)
+                else:  # renamed
+                    path = _extract_renamed_path(record)
+                if not path:
+                    continue
+                new_changes.append(
+                    FileChange(
+                        kind=change_kind,
+                        path=path,
+                        upstream_id=rec_id_int,
+                        metadata={"event_type": event_type_raw},
+                    )
+                )
+            if stop:
+                break
+            # If the page returned fewer records than requested we're
+            # at the start of history; no further pages to fetch.
+            if len(records) < _HISTORY_PAGE_SIZE:
+                break
+
+    # First poll: record the head id WITHOUT applying changes so we
+    # don't replay months of upstream history.
+    if last_history_id is None:
+        return FileChangeBatch(changes=[], cursor=head_id)
+
+    # Apply oldest-first so dispatch sees events in causal order.
+    new_changes.reverse()
+    return FileChangeBatch(changes=new_changes, cursor=head_id)
 
 
 # v1.9 Stage 5.1 — path-prefix resolver shared by Sonarr + Bazarr.

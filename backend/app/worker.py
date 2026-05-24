@@ -40,6 +40,13 @@ log = get_logger("auditarr.worker", category="queue")
 # don't implement ``fetch_playback_events`` and would just return [].
 PLAYBACK_KINDS = {"plex", "jellyfin", "tracearr"}
 
+# v1.10 sweep: which integration kinds support tick-based file-change
+# polling. Both Sonarr and Radarr expose ``/api/v3/history``; Bazarr's
+# subtitle-event surface is intentionally left as webhook-only for
+# v1 because Bazarr doesn't publish a comparable monotonic history
+# endpoint.
+FILE_SYNC_KINDS = {"sonarr", "radarr"}
+
 
 # ── Job functions ────────────────────────────────────────────
 async def scan_library(
@@ -884,6 +891,210 @@ async def reap_stale_scans(ctx: dict[str, Any]) -> dict[str, Any]:
     return {"reaped": len(reaped), "run_ids": reaped}
 
 
+# ── v1.10 sweep — tick-based *arr file sync ─────────────────
+async def poll_file_sync(ctx: dict[str, Any]) -> dict[str, Any]:
+    """Cron tick: pull recent ``history`` events from every enabled
+    Sonarr / Radarr integration and dispatch the resulting file
+    changes through the webhook dispatcher.
+
+    Why bother when webhooks already exist? Operators who haven't
+    configured a webhook secret + URL on their *arr integration —
+    the default state on a fresh install — got zero file-event
+    coverage from the upstream. Library scans only catch up on
+    their schedule (and v1.10 disables auto-scan by default). This
+    tick closes the gap: ``/api/v3/history`` is the same source of
+    truth a webhook would have fired from, just polled.
+
+    Cadence: every 5 minutes. Per-integration cursor (last applied
+    ``history.id``) keeps re-polls O(new-events).
+    """
+    from sqlalchemy import select
+
+    from app.models.integration_file_sync_cursor import (
+        IntegrationFileSyncCursor,
+    )
+    from app.services.webhook_dispatcher import dispatch
+
+    db = ctx["db"]
+    registry = ctx["registry"]
+    event_bus = ctx["bus"]
+    secret_box = get_secret_box()
+
+    total_imported = total_deleted = 0
+    per_integration: list[dict[str, Any]] = []
+
+    # Snapshot the set of enabled *arr integrations once. A new
+    # session per integration so a commit in one doesn't bleed.
+    async with db.session() as session:
+        rows = await IntegrationRepository(session).list_all(enabled_only=True)
+        candidates = [r for r in rows if r.kind in FILE_SYNC_KINDS]
+
+    for integration in candidates:
+        async with db.session() as session:
+            manager = IntegrationManager(
+                session=session,
+                registry=registry,
+                secret_box=secret_box,
+                event_bus=event_bus,
+            )
+            provider = manager.provider_for(integration.kind)
+            if provider is None:
+                log.warning(
+                    "worker.file_sync.no_provider",
+                    integration_id=integration.id,
+                    kind=integration.kind,
+                )
+                continue
+            if not hasattr(provider, "poll_file_changes"):
+                # Provider doesn't implement file-sync — skip
+                # rather than fail. Lets the kind stay in
+                # FILE_SYNC_KINDS even when plugin loading is
+                # partial.
+                continue
+
+            # Load or initialise the per-integration cursor.
+            cursor = (
+                await session.execute(
+                    select(IntegrationFileSyncCursor).where(
+                        IntegrationFileSyncCursor.integration_id == integration.id
+                    )
+                )
+            ).scalar_one_or_none()
+            if cursor is None:
+                cursor = IntegrationFileSyncCursor(
+                    integration_id=integration.id,
+                    last_status="idle",
+                )
+                session.add(cursor)
+                await session.flush()
+
+            try:
+                config = manager.build_config(integration)
+                batch = await provider.poll_file_changes(
+                    config, cursor.last_history_id
+                )
+            except Exception as exc:  # noqa: BLE001
+                cursor.last_status = "error"
+                cursor.last_error = str(exc)[:512]
+                cursor.last_synced_at = utcnow()
+                await session.commit()
+                log.warning(
+                    "worker.file_sync.poll_failed",
+                    integration_id=integration.id,
+                    kind=integration.kind,
+                    error=str(exc),
+                )
+                per_integration.append(
+                    {
+                        "id": integration.id[:8],
+                        "kind": integration.kind,
+                        "error": str(exc)[:120],
+                    }
+                )
+                continue
+
+            imported = 0
+            deleted = 0
+            ctx_dispatch = {"bus": event_bus, "registry": registry}
+            for change in batch.changes:
+                payload = _synthesize_arr_payload(integration.kind, change)
+                if payload is None:
+                    continue
+                try:
+                    outcome = await dispatch(
+                        kind=integration.kind,
+                        payload=payload,
+                        integration=integration,
+                        session=session,
+                        ctx=ctx_dispatch,
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    # One bad change shouldn't tank the rest of the
+                    # batch — log and continue. The cursor advances
+                    # to the head id we saw so we don't re-apply the
+                    # same change forever on retry.
+                    log.warning(
+                        "worker.file_sync.dispatch_failed",
+                        integration_id=integration.id,
+                        upstream_id=change.upstream_id,
+                        error=str(exc),
+                    )
+                    continue
+                if outcome.action == "reprobe":
+                    imported += 1
+                elif outcome.action == "remove":
+                    deleted += 1
+
+            if batch.cursor is not None:
+                cursor.last_history_id = batch.cursor
+            cursor.last_status = "ok"
+            cursor.last_error = None
+            cursor.last_synced_at = utcnow()
+            cursor.events_imported = imported
+            cursor.events_deleted = deleted
+            await session.commit()
+            total_imported += imported
+            total_deleted += deleted
+            per_integration.append(
+                {
+                    "id": integration.id[:8],
+                    "kind": integration.kind,
+                    "imported": imported,
+                    "deleted": deleted,
+                    "cursor": batch.cursor,
+                }
+            )
+
+    log.info(
+        "worker.poll_file_sync",
+        integrations=len(per_integration),
+        imported=total_imported,
+        deleted=total_deleted,
+    )
+    return {
+        "imported": total_imported,
+        "deleted": total_deleted,
+        "results": per_integration,
+    }
+
+
+def _synthesize_arr_payload(
+    kind: str, change: "Any"
+) -> dict[str, Any] | None:
+    """Build a fake webhook payload from a polled FileChange so the
+    existing dispatcher can handle it identically to a real webhook.
+
+    Mapping table:
+
+      Sonarr imported  → ``{"eventType": "Download",         "episodeFile": {"path": …}}``
+      Sonarr deleted   → ``{"eventType": "EpisodeFileDelete","episodeFile": {"path": …}}``
+      Sonarr renamed   → ``{"eventType": "Rename",           "episodeFile": {"path": …}}``
+      Radarr imported  → ``{"eventType": "Download",         "movieFile":   {"path": …}}``
+      Radarr deleted   → ``{"eventType": "MovieFileDelete",  "movieFile":   {"path": …}}``
+      Radarr renamed   → ``{"eventType": "Rename",           "movieFile":   {"path": …}}``
+    """
+    if kind == "sonarr":
+        file_key = "episodeFile"
+        delete_event = "EpisodeFileDelete"
+    elif kind == "radarr":
+        file_key = "movieFile"
+        delete_event = "MovieFileDelete"
+    else:
+        return None
+
+    if change.kind == "imported" or change.kind == "renamed":
+        event = "Download" if change.kind == "imported" else "Rename"
+    elif change.kind == "deleted":
+        event = delete_event
+    else:
+        return None
+
+    return {
+        "eventType": event,
+        file_key: {"path": change.path},
+    }
+
+
 # ── ARQ entrypoint ───────────────────────────────────────────
 class WorkerSettings:
     """Configuration consumed by ``arq app.worker.WorkerSettings``."""
@@ -893,6 +1104,7 @@ class WorkerSettings:
         healthcheck_integration,
         poll_integrations,
         poll_playback,
+        poll_file_sync,
         analyze_playback,
         proactive_tick,
         automation_tick,
@@ -916,6 +1128,18 @@ class WorkerSettings:
             # session snapshots are even cheaper. Operators wanting
             # finer resolution can run a separate cron via the API.
             minute={0, 15, 30, 45},
+            run_at_startup=True,
+        ),
+        cron(
+            poll_file_sync,
+            name="poll_file_sync",
+            # v1.10 sweep — every 5 minutes. Sonarr / Radarr
+            # ``/api/v3/history`` is a single bounded GET per
+            # integration, and the cursor keeps the per-tick scan
+            # to the tail of new events. This cadence is close
+            # enough to webhook latency that operators who don't
+            # configure webhooks get a near-real-time experience.
+            minute={0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55},
             run_at_startup=True,
         ),
         cron(
