@@ -58,10 +58,29 @@ async def version(settings: SettingsDep) -> dict[str, Any]:
 
     Distinct from ``/info`` so the sidebar doesn't pull the full app
     metadata block on every poll.
+
+    Sweep follow-up — also returns ``app_commit_sha`` /
+    ``app_commit_date`` so the sidebar can render the same
+    ``v1.9.0 (a1b2c3d)`` format the Updates panel already uses,
+    and the displayed identity stays consistent across the app.
+    Both fields are derived from the installed git checkout at
+    boot time; they default to ``"unknown"`` / ``""`` on
+    source-tarball installs.
     """
+    # ``settings.app_commit_sha`` defaults to the literal string
+    # ``"unknown"`` on installs without a git checkout (source
+    # tarball, certain Docker base images). Treat that as absent so
+    # the sidebar doesn't render ``v1.9.0 (unknown)`` — the
+    # sentinel is meant for internal version-comparison logic, not
+    # UI display.
+    commit_sha = settings.app_commit_sha
+    if commit_sha in (None, "", "unknown"):
+        commit_sha = None
     return {
         "app_version": settings.app_version,
         "sdk_version": __version__,
+        "app_commit_sha": commit_sha,
+        "app_commit_date": settings.app_commit_date or None,
     }
 
 

@@ -34,6 +34,13 @@ export interface SystemInfo {
 export interface SystemVersion {
   app_version: string;
   sdk_version: string;
+  // Sweep follow-up — installed git commit identity. The sidebar
+  // renders ``v1.9.0 (a1b2c3d)`` matching the format the Updates
+  // panel already uses, so the displayed version is consistent
+  // across the app. Both fields are ``null`` on source-tarball
+  // installs where git metadata isn't available.
+  app_commit_sha?: string | null;
+  app_commit_date?: string | null;
 }
 
 export interface PluginSummary {

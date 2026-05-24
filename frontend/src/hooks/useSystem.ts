@@ -32,17 +32,19 @@ export function useSystemInfo() {
  * exact use case — the full /info block carries platform/python/
  * websocket-clients metadata the sidebar has no use for.
  *
- * 5-minute staleTime is plenty: deploys are infrequent and a
- * refresh after the user navigates the route is enough to pick
- * up a new version. We don't poll on an interval — that would
- * keep the tab alive after the user is gone.
+ * Sweep follow-up — switched to a 60-second poll + refetch on
+ * window focus so the displayed ``v1.9.0 (a1b2c3d)`` identity
+ * updates dynamically after an in-place apply. The previous
+ * 5-minute staleTime meant an operator who just applied a new
+ * commit had to navigate away + back to see the new SHA.
  */
 export function useSystemVersion() {
   return useQuery({
     queryKey: queryKeys.systemVersion,
     queryFn: () => apiClient.get<SystemVersion>("/system/version"),
-    staleTime: 5 * 60_000,
-    refetchOnWindowFocus: false,
+    refetchInterval: 60_000,
+    staleTime: 30_000,
+    refetchOnWindowFocus: true,
   });
 }
 

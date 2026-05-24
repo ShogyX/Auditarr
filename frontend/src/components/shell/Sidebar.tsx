@@ -55,14 +55,25 @@ export function Sidebar({ stats }: SidebarProps) {
   const hasUpdate = updaterStatus.data?.has_update === true;
   const liveVersion =
     systemVersion.data?.app_version ?? systemVersion.data?.sdk_version;
+  // Sweep follow-up — render ``v1.9.0 (a1b2c3d)`` so the sidebar
+  // identity matches the Updates panel's CardHead subtitle. The
+  // short SHA disambiguates two boots from the same release tag
+  // (e.g. ``0.0.0-dev`` rebuilt twice in a row).
+  const commitShort = systemVersion.data?.app_commit_sha
+    ? systemVersion.data.app_commit_sha.slice(0, 7)
+    : null;
   // While the version probe is in flight, render an em-dash so the
   // chip never reads a fake version Auditarr never shipped (the
   // old "v2.1.0" hardcoded fallback was misleading on slow boots).
-  const versionLabel = liveVersion
+  const baseVersion = liveVersion
     ? liveVersion.startsWith("v")
       ? liveVersion
       : `v${liveVersion}`
     : "—";
+  const versionLabel =
+    commitShort && liveVersion
+      ? `${baseVersion} (${commitShort})`
+      : baseVersion;
 
   return (
     <aside className="sidebar">
