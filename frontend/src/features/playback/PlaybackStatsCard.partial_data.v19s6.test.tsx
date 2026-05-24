@@ -124,7 +124,14 @@ describe("v1.9 Stage 6.5 — PlaybackStatsCard partial-data hardening", () => {
     await screen.findByText(/no playback yet/i);
   });
 
-  it("renders matrix cells with null device_kind / decision in '(unknown)' buckets", async () => {
+  it("matrix hides cells with null device_kind / decision and surfaces an explanatory empty state", async () => {
+    // Sweep follow-up — the panel previously bucketed these into
+    // a single "(unknown)" row/column. Operators got no
+    // actionable signal from that bucket, so the matrix now
+    // filters them out. When EVERY cell is unresolved the panel
+    // surfaces a distinct empty-state message (different from
+    // "no events at all") so the operator knows telemetry
+    // exists.
     setApi({
       devices: {
         cells: [
@@ -135,17 +142,15 @@ describe("v1.9 Stage 6.5 — PlaybackStatsCard partial-data hardening", () => {
       },
     });
     render(wrap(<PlaybackStatsCard />));
-    // Switch to device matrix tab; the (unknown) row label must
-    // be present and the cells must render with the right counts.
     const devicesTab = await screen.findByRole("tab", {
       name: /device matrix/i,
     });
     devicesTab.click();
-    // (unknown) appears for both the device row and the decision
-    // column. Use a regex with global flag to match either
-    // occurrence at least once.
-    const unknownMatches = await screen.findAllByText(/\(unknown\)/i);
-    expect(unknownMatches.length).toBeGreaterThanOrEqual(2);
+    // The "(unknown)" buckets must NOT be in the DOM anymore.
+    expect(screen.queryByText(/\(unknown\)/i)).not.toBeInTheDocument();
+    // Empty-state copy distinguishes "no events" from "all events
+    // lack telemetry": the latter mentions captured event groups.
+    await screen.findByText(/none carry device\/decision telemetry/i);
   });
 
   it("renders trend points with null fields in '(unknown)' buckets", async () => {
@@ -191,12 +196,13 @@ describe("v1.9 Stage 6.5 — PlaybackStatsCard partial-data hardening", () => {
     expect(list.innerHTML).not.toContain("NaN");
   });
 
-  it("renders multiple unresolved rows with unique keys", async () => {
-    // Two rows with media_file_id=null and the SAME path. Pre-
-    // 1.9 these collided on key=`unresolved-${path}` and React
-    // emitted a duplicate-key warning. Stage 6.5 adds the row
-    // index as a tiebreaker; the test just asserts both rows
-    // render without throwing.
+  it("top-transcoded hides unresolved rows and surfaces an 'unresolvable' empty-state when all are unresolved", async () => {
+    // Sweep follow-up — pre-fix the panel rendered unresolved
+    // rows with a duplicate-key tiebreaker because there was no
+    // drill-in path operators could use. The new behaviour
+    // filters them out entirely. When EVERY row is unresolved
+    // the empty-state copy distinguishes from "no transcodes at
+    // all" so the operator sees telemetry exists.
     setApi({
       transcoded: {
         items: [
@@ -216,8 +222,11 @@ describe("v1.9 Stage 6.5 — PlaybackStatsCard partial-data hardening", () => {
       },
     });
     render(wrap(<PlaybackStatsCard />));
-    const list = await screen.findByTestId("playback-top-transcoded-list");
-    // Both <li>s rendered.
-    expect(list.querySelectorAll("li")).toHaveLength(2);
+    // List is NOT rendered (no resolved rows).
+    expect(
+      screen.queryByTestId("playback-top-transcoded-list"),
+    ).not.toBeInTheDocument();
+    // Empty-state copy reflects "telemetry exists, none resolvable".
+    await screen.findByText(/none resolvable to a library file/i);
   });
 });

@@ -20,7 +20,6 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { Card, CardHead } from "@/components/ui/Card";
 import { Icon } from "@/components/ui/Icon";
-import { Pill } from "@/components/ui/Pill";
 import {
   EmptyState,
   ErrorState,
@@ -226,11 +225,27 @@ function TopTranscodedPanel({ items }: { items: TopTranscodedFile[] }) {
   // ``items`` field (the prop site applies ``?? []`` upstream,
   // but defending here too keeps the component robust if it gets
   // mounted independently in a test or storybook).
-  const safeItems = Array.isArray(items) ? items : [];
+  //
+  // Sweep follow-up — hide rows whose ``media_file_id`` is null.
+  // Those are upstream playback events the reconciler couldn't
+  // tie to a file in the library (Tracearr pseudo-paths that
+  // didn't match, sessions for items the operator since deleted,
+  // etc.). They surface as "(unknown file)" + an ``unresolved``
+  // pill which doesn't give the operator anything actionable;
+  // dropping them keeps the panel scoped to files they can drill
+  // into.
+  const rawItems = Array.isArray(items) ? items : [];
+  const safeItems = rawItems.filter((item) => item.media_file_id !== null);
   if (safeItems.length === 0) {
+    // Review fix — distinguish "no transcodes at all" from "all
+    // transcodes reference files the reconciler couldn't resolve
+    // to a library row". The latter still has signal — operators
+    // see telemetry was captured even though it isn't drillable.
     return (
       <div className="px-3 py-4 text-[12.5px] text-muted italic">
-        No transcodes in the last 30 days.
+        {rawItems.length === 0
+          ? "No transcodes in the last 30 days."
+          : `${rawItems.length} transcode${rawItems.length === 1 ? "" : "s"} in the last 30 days, none resolvable to a library file.`}
       </div>
     );
   }
@@ -290,9 +305,6 @@ function TopTranscodedPanel({ items }: { items: TopTranscodedFile[] }) {
           >
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                {item.media_file_id === null ? (
-                  <Pill>unresolved</Pill>
-                ) : null}
                 <span className="font-mono text-[14px] text-text truncate">
                   {label}
                 </span>
@@ -334,12 +346,27 @@ function TopTranscodedPanel({ items }: { items: TopTranscodedFile[] }) {
 
 function DeviceMatrixPanel({ cells }: { cells: DeviceMatrixCell[] }) {
   // v1.9 Stage 6.5 — accept either an empty array or a missing
-  // cells field. Each cell is also defended against null fields:
-  // a null device_kind or decision lands in a single
-  // "(unknown)" bucket rather than producing a NaN-keyed entry.
-  const safeCells = useMemo(
-    () => (Array.isArray(cells) ? cells : []),
+  // cells field.
+  //
+  // Sweep follow-up — drop cells whose ``device_kind`` or
+  // ``decision`` is null. The previous fallback bucketed those
+  // into an "(unknown)" row/column that gave the operator no
+  // actionable signal — those events are typically sessions
+  // whose telemetry didn't carry the field, or playback rows
+  // whose source file the reconciler couldn't resolve. Hiding
+  // them keeps the matrix focused on what the operator can act
+  // on.
+  const rawCells = useMemo(
+    () => (Array.isArray(cells) ? cells : []).filter(Boolean),
     [cells],
+  );
+  const safeCells = useMemo(
+    () =>
+      rawCells.filter(
+        (c): c is DeviceMatrixCell =>
+          c.device_kind != null && c.decision != null,
+      ),
+    [rawCells],
   );
   const { devices, decisions, cellMap, maxCount } = useMemo(() => {
     const devs = new Set<string>();
@@ -347,9 +374,8 @@ function DeviceMatrixPanel({ cells }: { cells: DeviceMatrixCell[] }) {
     const map = new Map<string, number>();
     let max = 0;
     for (const c of safeCells) {
-      if (!c) continue;
-      const dev = c.device_kind ?? "(unknown)";
-      const dec = c.decision ?? "(unknown)";
+      const dev = c.device_kind as string;
+      const dec = c.decision as string;
       const count = typeof c.count === "number" ? c.count : 0;
       devs.add(dev);
       decs.add(dec);
@@ -365,9 +391,14 @@ function DeviceMatrixPanel({ cells }: { cells: DeviceMatrixCell[] }) {
   }, [safeCells]);
 
   if (safeCells.length === 0) {
+    // Review fix — distinguish "no playback events at all" from
+    // "all events lack device/decision telemetry". The latter has
+    // signal even though the matrix is unrenderable.
     return (
       <div className="px-3 py-4 text-[12.5px] text-muted italic">
-        No playback events recorded yet for the matrix.
+        {rawCells.length === 0
+          ? "No playback events recorded yet for the matrix."
+          : `${rawCells.length} event group${rawCells.length === 1 ? "" : "s"} captured, but none carry device/decision telemetry yet.`}
       </div>
     );
   }

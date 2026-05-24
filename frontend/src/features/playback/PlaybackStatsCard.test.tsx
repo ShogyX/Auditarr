@@ -182,7 +182,11 @@ describe("PlaybackStatsCard Stage 12", () => {
     ).toBeInTheDocument();
   });
 
-  it("Top transcoded tab renders rows including the unresolved bucket", async () => {
+  it("Top transcoded tab hides rows whose media_file_id is null", async () => {
+    // Sweep follow-up — the panel previously rendered a row labeled
+    // "(unknown file)" with an "unresolved" Pill for entries whose
+    // media_file_id was null. Operators couldn't drill into them so
+    // they were just noise; the panel now filters them out.
     mockHappyData();
     render(wrap(<PlaybackStatsCard />));
 
@@ -192,8 +196,9 @@ describe("PlaybackStatsCard Stage 12", () => {
     });
     expect(screen.getByText("x.mkv")).toBeInTheDocument();
     expect(screen.getByText("y.mkv")).toBeInTheDocument();
-    // The unresolved bucket renders as a Pill labeled "unresolved".
-    expect(screen.getByText("unresolved")).toBeInTheDocument();
+    // The unresolved bucket is no longer rendered.
+    expect(screen.queryByText("unresolved")).not.toBeInTheDocument();
+    expect(screen.queryByText("<unresolved>")).not.toBeInTheDocument();
   });
 
   it("Device matrix tab renders the matrix with expected cells", async () => {
