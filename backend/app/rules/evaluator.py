@@ -86,6 +86,37 @@ class EvaluationInput:
     # arrives.
     vt_status: str | None = None
 
+    # v1.10 sweep — extra ffprobe-derived fields the rule catalog
+    # references. All optional / nullable; rules that match against
+    # them should be authored with an ``is null`` check for files
+    # the scanner hasn't re-probed yet, or wait for a rescan.
+    video_profile: str | None = None
+    audio_profile: str | None = None
+    video_level: str | None = None
+    bit_depth: int | None = None
+    pix_fmt: str | None = None
+    color_transfer: str | None = None
+    color_primaries: str | None = None
+    chroma_subsampling: str | None = None
+    field_order: str | None = None
+    framerate_mode: str | None = None
+    sample_aspect_ratio: str | None = None
+    display_aspect_ratio: str | None = None
+    is_hdr10: bool | None = None
+    is_hlg: bool | None = None
+    is_hdr10plus: bool | None = None
+    is_dovi: bool | None = None
+    dovi_profile: int | None = None
+    dovi_bl_compat_id: int | None = None
+    dovi_el_present: bool | None = None
+    dovi_rpu_present: bool | None = None
+    audio_channels: int | None = None
+    audio_channel_layout: str | None = None
+    audio_sample_rate: int | None = None
+    audio_count: int | None = None
+    subtitle_count: int | None = None
+    video_track_count: int | None = None
+
 
 @dataclass(slots=True)
 class EvaluationResult:

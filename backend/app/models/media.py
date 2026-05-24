@@ -151,3 +151,34 @@ class MediaFile(Base, TimestampMixin):
     vt_status: Mapped[str | None] = mapped_column(
         String(16), nullable=True
     )
+
+    # v1.10 sweep — extra ffprobe-derived columns the rule catalog
+    # needs. All nullable: existing rows pre-date these columns; a
+    # rescan / re-probe fills them in. See migration 0039 for the
+    # full rationale and per-column rule counts.
+    video_profile: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    audio_profile: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    video_level: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    bit_depth: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    pix_fmt: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    color_transfer: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    color_primaries: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    chroma_subsampling: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    field_order: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    framerate_mode: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    sample_aspect_ratio: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    display_aspect_ratio: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    is_hdr10: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    is_hlg: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    is_hdr10plus: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    is_dovi: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    dovi_profile: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    dovi_bl_compat_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    dovi_el_present: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    dovi_rpu_present: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    audio_channels: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    audio_channel_layout: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    audio_sample_rate: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    audio_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    subtitle_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    video_track_count: Mapped[int | None] = mapped_column(Integer, nullable=True)

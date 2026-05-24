@@ -87,6 +87,35 @@ SUPPORTED_FIELDS: frozenset[str] = frozenset(
         # adds the field so the built-in "VirusTotal non-clean"
         # rule validates and is available for operator use.
         "vt_status",
+        # v1.10 sweep — extra ffprobe-derived fields the rules
+        # catalog references. See migration 0039 for details on
+        # each column.
+        "video_profile",
+        "audio_profile",
+        "video_level",
+        "bit_depth",
+        "pix_fmt",
+        "color_transfer",
+        "color_primaries",
+        "chroma_subsampling",
+        "field_order",
+        "framerate_mode",
+        "sample_aspect_ratio",
+        "display_aspect_ratio",
+        "is_hdr10",
+        "is_hlg",
+        "is_hdr10plus",
+        "is_dovi",
+        "dovi_profile",
+        "dovi_bl_compat_id",
+        "dovi_el_present",
+        "dovi_rpu_present",
+        "audio_channels",
+        "audio_channel_layout",
+        "audio_sample_rate",
+        "audio_count",
+        "subtitle_count",
+        "video_track_count",
     }
 )
 
@@ -108,10 +137,37 @@ SET_OPS: frozenset[str] = frozenset({"contains", "not_contains", "any_of", "none
 BOOL_OPS: frozenset[str] = frozenset({"eq", "ne"})
 
 NUMERIC_FIELDS: frozenset[str] = frozenset(
-    {"width", "height", "duration_seconds", "bitrate_kbps", "framerate", "size_bytes"}
+    {
+        "width",
+        "height",
+        "duration_seconds",
+        "bitrate_kbps",
+        "framerate",
+        "size_bytes",
+        # v1.10 sweep
+        "bit_depth",
+        "dovi_profile",
+        "dovi_bl_compat_id",
+        "audio_channels",
+        "audio_sample_rate",
+        "audio_count",
+        "subtitle_count",
+        "video_track_count",
+    }
 )
 BOOL_FIELDS: frozenset[str] = frozenset(
-    {"has_subtitles", "is_orphaned", "probe_failed"}
+    {
+        "has_subtitles",
+        "is_orphaned",
+        "probe_failed",
+        # v1.10 sweep
+        "is_hdr10",
+        "is_hlg",
+        "is_hdr10plus",
+        "is_dovi",
+        "dovi_el_present",
+        "dovi_rpu_present",
+    }
 )
 ARRAY_FIELDS: frozenset[str] = frozenset(
     {"subtitle_languages", "audio_languages", "tags"}

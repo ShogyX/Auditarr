@@ -618,6 +618,8 @@ class Scanner:
             media_file.subtitle_languages = probe.subtitle_languages or None
             media_file.audio_languages = probe.audio_languages or None
             media_file.probe = probe.raw
+            # v1.10 sweep — refresh the extra probe fields too.
+            _apply_probe_extras(media_file, probe)
         else:
             media_file.probe_failed = True
             media_file.probe_error = probe.error
@@ -802,10 +804,57 @@ class Scanner:
             mf.subtitle_languages = probe.subtitle_languages or None
             mf.audio_languages = probe.audio_languages or None
             mf.probe = probe.raw
+            # v1.10 sweep — extra probe fields the rule catalog needs.
+            _apply_probe_extras(mf, probe)
         elif probe is not None and not probe.ok:
             mf.probe_failed = True
             mf.probe_error = probe.error
         return mf
+
+
+_PROBE_EXTRA_FIELDS = (
+    "video_profile",
+    "audio_profile",
+    "video_level",
+    "bit_depth",
+    "pix_fmt",
+    "color_transfer",
+    "color_primaries",
+    "chroma_subsampling",
+    "field_order",
+    "framerate_mode",
+    "sample_aspect_ratio",
+    "display_aspect_ratio",
+    "is_hdr10",
+    "is_hlg",
+    "is_hdr10plus",
+    "is_dovi",
+    "dovi_profile",
+    "dovi_bl_compat_id",
+    "dovi_el_present",
+    "dovi_rpu_present",
+    "audio_channels",
+    "audio_channel_layout",
+    "audio_sample_rate",
+    "audio_count",
+    "subtitle_count",
+    "video_track_count",
+)
+
+
+def _apply_probe_extras(mf: MediaFile, probe: FfprobeResult) -> None:
+    """Copy v1.10 sweep extra-probe fields from a successful
+    :class:`FfprobeResult` onto the media row.
+
+    Lives outside :meth:`Scanner._build_media_file` so the
+    reprobe-one path can call the same code without duplicating
+    the field list. Each field is copied via :func:`setattr` —
+    ``FfprobeResult`` and ``MediaFile`` share attribute names by
+    design, and a setattr loop stays correct as new columns get
+    added.
+    """
+    for name in _PROBE_EXTRA_FIELDS:
+        setattr(mf, name, getattr(probe, name, None))
 
 
 def _is_regular_file(mode: int) -> bool:

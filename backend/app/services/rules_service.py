@@ -140,6 +140,35 @@ class RulesService:
             # is distinct from the literal ``not_found``).
             probe_failed=bool(media_file.probe_failed),
             vt_status=media_file.vt_status,
+            # v1.10 sweep — extra ffprobe-derived fields the
+            # rule catalog references. All nullable on the row;
+            # the evaluator handles None values per-condition.
+            video_profile=media_file.video_profile,
+            audio_profile=media_file.audio_profile,
+            video_level=media_file.video_level,
+            bit_depth=media_file.bit_depth,
+            pix_fmt=media_file.pix_fmt,
+            color_transfer=media_file.color_transfer,
+            color_primaries=media_file.color_primaries,
+            chroma_subsampling=media_file.chroma_subsampling,
+            field_order=media_file.field_order,
+            framerate_mode=media_file.framerate_mode,
+            sample_aspect_ratio=media_file.sample_aspect_ratio,
+            display_aspect_ratio=media_file.display_aspect_ratio,
+            is_hdr10=media_file.is_hdr10,
+            is_hlg=media_file.is_hlg,
+            is_hdr10plus=media_file.is_hdr10plus,
+            is_dovi=media_file.is_dovi,
+            dovi_profile=media_file.dovi_profile,
+            dovi_bl_compat_id=media_file.dovi_bl_compat_id,
+            dovi_el_present=media_file.dovi_el_present,
+            dovi_rpu_present=media_file.dovi_rpu_present,
+            audio_channels=media_file.audio_channels,
+            audio_channel_layout=media_file.audio_channel_layout,
+            audio_sample_rate=media_file.audio_sample_rate,
+            audio_count=media_file.audio_count,
+            subtitle_count=media_file.subtitle_count,
+            video_track_count=media_file.video_track_count,
         )
 
     # ── Per-file evaluation ──────────────────────────────────────

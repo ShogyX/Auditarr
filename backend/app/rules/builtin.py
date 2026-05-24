@@ -1289,6 +1289,378 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             ],
         },
     ),
+    # ── v1.10 sweep — catalog rules that depend on ffprobe-
+    # expansion fields (migration 0039). These match against the
+    # new ``video_profile`` / ``bit_depth`` / ``is_hdr10`` / DV /
+    # subtitle-codec / etc. columns. Rules need a re-probe to
+    # populate the new columns; until that runs they simply don't
+    # match (the engine treats ``None != value`` correctly).
+    BuiltinRule(
+        name="Video: H.264 Hi10P (10-bit)",
+        description=(
+            "10-bit H.264 — anime profile that almost no hardware "
+            "decoder accelerates. Always transcodes on direct-play."
+        ),
+        priority=100,
+        definition={
+            "match": {
+                "all": [
+                    {"field": "category", "op": "eq", "value": "media"},
+                    {"field": "video_codec", "op": "eq", "value": "h264"},
+                    {"field": "bit_depth", "op": "gte", "value": 10},
+                ],
+            },
+            "actions": [
+                {"type": "set_severity", "severity": "high"},
+                {"type": "add_tag", "tag": "h264-10bit"},
+            ],
+        },
+    ),
+    BuiltinRule(
+        name="Video: HEVC Main 10",
+        description=(
+            "HEVC Main 10 — 10-bit HEVC. Direct-plays on capable "
+            "hardware; otherwise transcodes on older clients."
+        ),
+        priority=101,
+        definition={
+            "match": {
+                "all": [
+                    {"field": "category", "op": "eq", "value": "media"},
+                    {
+                        "field": "video_codec",
+                        "op": "in",
+                        "value": ["hevc", "h265"],
+                    },
+                    {"field": "bit_depth", "op": "gte", "value": 10},
+                ],
+            },
+            "actions": [
+                {"type": "set_severity", "severity": "warn"},
+                {"type": "add_tag", "tag": "hevc-main10"},
+            ],
+        },
+    ),
+    BuiltinRule(
+        name="Video: HEVC RExt (12-bit / 4:4:4)",
+        description=(
+            "HEVC Range Extensions profile — 12-bit or 4:4:4 chroma. "
+            "Decoders that support Main 10 still transcode RExt."
+        ),
+        priority=102,
+        definition={
+            "match": {
+                "all": [
+                    {"field": "category", "op": "eq", "value": "media"},
+                    {
+                        "field": "video_codec",
+                        "op": "in",
+                        "value": ["hevc", "h265"],
+                    },
+                    {
+                        "any": [
+                            {"field": "bit_depth", "op": "gte", "value": 12},
+                            {
+                                "field": "chroma_subsampling",
+                                "op": "in",
+                                "value": ["4:2:2", "4:4:4"],
+                            },
+                        ],
+                    },
+                ],
+            },
+            "actions": [
+                {"type": "set_severity", "severity": "high"},
+                {"type": "add_tag", "tag": "hevc-rext"},
+            ],
+        },
+    ),
+    BuiltinRule(
+        name="Audio: DTS-HD MA (lossless)",
+        description=(
+            "DTS-HD Master Audio — lossless DTS variant. Always "
+            "transcodes without DTS-HD-capable HDMI passthrough."
+        ),
+        priority=110,
+        definition={
+            "match": {
+                "all": [
+                    {"field": "category", "op": "eq", "value": "media"},
+                    {"field": "audio_codec", "op": "eq", "value": "dts"},
+                    {
+                        "field": "audio_profile",
+                        "op": "in",
+                        "value": ["DTS-HD MA", "DTS-HD Master Audio"],
+                    },
+                ],
+            },
+            "actions": [
+                {"type": "set_severity", "severity": "high"},
+                {"type": "add_tag", "tag": "dts-hd-ma"},
+            ],
+        },
+    ),
+    BuiltinRule(
+        name="Audio: HE-AAC (Plex client)",
+        description=(
+            "AAC HE / HE v2 — Plex transcodes these to AAC-LC on "
+            "many mobile clients; Jellyfin direct-plays."
+        ),
+        priority=111,
+        client_scope="plex",
+        definition={
+            "match": {
+                "all": [
+                    {"field": "category", "op": "eq", "value": "media"},
+                    {"field": "audio_codec", "op": "eq", "value": "aac"},
+                    {
+                        "field": "audio_profile",
+                        "op": "in",
+                        "value": ["HE-AAC", "HE-AAC v2", "AAC HE", "AAC HE v2"],
+                    },
+                ],
+            },
+            "actions": [
+                {"type": "set_severity", "severity": "warn"},
+                {"type": "add_tag", "tag": "he-aac"},
+            ],
+        },
+    ),
+    BuiltinRule(
+        name="Audio: 7.1 surround channel count",
+        description=(
+            "7.1 surround (8 channels) — some clients down-mix when "
+            "the output device doesn't carry 8 channels."
+        ),
+        priority=112,
+        definition={
+            "match": {
+                "all": [
+                    {"field": "category", "op": "eq", "value": "media"},
+                    {"field": "audio_channels", "op": "eq", "value": 8},
+                ],
+            },
+            "actions": [
+                {"type": "add_tag", "tag": "7.1-surround"},
+            ],
+        },
+    ),
+    BuiltinRule(
+        name="HDR: HDR10",
+        description=(
+            "HDR10 — static HDR metadata (SMPTE 2084 + BT.2020). "
+            "Tonemaps on SDR clients; direct-plays on HDR-capable."
+        ),
+        priority=120,
+        definition={
+            "match": {
+                "all": [
+                    {"field": "category", "op": "eq", "value": "media"},
+                    {"field": "is_hdr10", "op": "eq", "value": True},
+                ],
+            },
+            "actions": [
+                {"type": "add_tag", "tag": "hdr10"},
+            ],
+        },
+    ),
+    BuiltinRule(
+        name="HDR: HDR10+",
+        description=(
+            "HDR10+ dynamic metadata. Capable clients use the "
+            "metadata; others fall back to HDR10."
+        ),
+        priority=121,
+        definition={
+            "match": {
+                "all": [
+                    {"field": "category", "op": "eq", "value": "media"},
+                    {"field": "is_hdr10plus", "op": "eq", "value": True},
+                ],
+            },
+            "actions": [
+                {"type": "add_tag", "tag": "hdr10plus"},
+            ],
+        },
+    ),
+    BuiltinRule(
+        name="HDR: HLG (broadcast)",
+        description=(
+            "Hybrid Log-Gamma HDR — BBC / NHK broadcast standard. "
+            "Modern smart TVs and Plex / Jellyfin handle it; some "
+            "browsers tone-map."
+        ),
+        priority=122,
+        definition={
+            "match": {
+                "all": [
+                    {"field": "category", "op": "eq", "value": "media"},
+                    {"field": "is_hlg", "op": "eq", "value": True},
+                ],
+            },
+            "actions": [
+                {"type": "add_tag", "tag": "hlg"},
+            ],
+        },
+    ),
+    BuiltinRule(
+        name="Dolby Vision: Profile 5",
+        description=(
+            "DV profile 5 (DV-only). Plays on DV-capable clients; "
+            "non-DV clients see green-tinted picture without "
+            "tonemapping."
+        ),
+        priority=130,
+        definition={
+            "match": {
+                "all": [
+                    {"field": "is_dovi", "op": "eq", "value": True},
+                    {"field": "dovi_profile", "op": "eq", "value": 5},
+                ],
+            },
+            "actions": [
+                {"type": "set_severity", "severity": "warn"},
+                {"type": "add_tag", "tag": "dv-profile-5"},
+            ],
+        },
+    ),
+    BuiltinRule(
+        name="Dolby Vision: Profile 7 (FEL / MEL)",
+        description=(
+            "DV profile 7 — dual-layer DV (BL+EL+RPU). Plex requires "
+            "Plex Pass + DV-capable HDMI passthrough; Jellyfin "
+            "depends on the client."
+        ),
+        priority=131,
+        definition={
+            "match": {
+                "all": [
+                    {"field": "is_dovi", "op": "eq", "value": True},
+                    {"field": "dovi_profile", "op": "eq", "value": 7},
+                ],
+            },
+            "actions": [
+                {"type": "set_severity", "severity": "high"},
+                {"type": "add_tag", "tag": "dv-profile-7"},
+            ],
+        },
+    ),
+    BuiltinRule(
+        name="Dolby Vision: Profile 8 (single-layer)",
+        description=(
+            "DV profile 8 — single-layer DV with HDR10 fallback. "
+            "Direct-plays on DV-capable clients; falls back to HDR10 "
+            "elsewhere. ``dovi_bl_compat_id`` distinguishes 8.1 / "
+            "8.2 / 8.4 if needed."
+        ),
+        priority=132,
+        definition={
+            "match": {
+                "all": [
+                    {"field": "is_dovi", "op": "eq", "value": True},
+                    {"field": "dovi_profile", "op": "eq", "value": 8},
+                ],
+            },
+            "actions": [
+                {"type": "add_tag", "tag": "dv-profile-8"},
+            ],
+        },
+    ),
+    BuiltinRule(
+        name="Subtitle: PGS / VOBSUB (image-based)",
+        description=(
+            "Image-based subtitles (Blu-ray PGS / DVD VOBSUB). "
+            "Every modern client transcodes the video to burn-in "
+            "the subtitle; impacts bandwidth + CPU."
+        ),
+        priority=140,
+        definition={
+            "match": {
+                "any": [
+                    {
+                        "field": "subtitle_codec",
+                        "op": "in",
+                        "value": ["hdmv_pgs_subtitle", "dvd_subtitle", "dvdsub", "pgssub"],
+                    },
+                ],
+            },
+            "actions": [
+                {"type": "set_severity", "severity": "warn"},
+                {"type": "add_tag", "tag": "image-subs"},
+            ],
+        },
+    ),
+    BuiltinRule(
+        name="Subtitle: ASS / SSA (Plex client)",
+        description=(
+            "ASS / SSA styled subtitles — Plex always transcodes "
+            "the video to burn them in; Jellyfin honours them on "
+            "most clients."
+        ),
+        priority=141,
+        client_scope="plex",
+        definition={
+            "match": {
+                "any": [
+                    {
+                        "field": "subtitle_codec",
+                        "op": "in",
+                        "value": ["ass", "ssa"],
+                    },
+                ],
+            },
+            "actions": [
+                {"type": "set_severity", "severity": "high"},
+                {"type": "add_tag", "tag": "ass-subs"},
+            ],
+        },
+    ),
+    BuiltinRule(
+        name="Interlaced video",
+        description=(
+            "Interlaced content (TT / BB / TB / BT field order). "
+            "Modern Plex / Jellyfin clients deinterlace via the "
+            "transcoder; tag for review since deinterlacing has "
+            "quality + CPU trade-offs."
+        ),
+        priority=150,
+        definition={
+            "match": {
+                "all": [
+                    {"field": "category", "op": "eq", "value": "media"},
+                    {
+                        "field": "field_order",
+                        "op": "in",
+                        "value": ["tt", "bb", "tb", "bt"],
+                    },
+                ],
+            },
+            "actions": [
+                {"type": "set_severity", "severity": "warn"},
+                {"type": "add_tag", "tag": "interlaced"},
+            ],
+        },
+    ),
+    BuiltinRule(
+        name="Variable frame rate (VFR)",
+        description=(
+            "VFR content — some clients struggle with A/V sync on "
+            "variable-rate streams. CFR rips usually direct-play "
+            "more reliably."
+        ),
+        priority=151,
+        definition={
+            "match": {
+                "all": [
+                    {"field": "category", "op": "eq", "value": "media"},
+                    {"field": "framerate_mode", "op": "eq", "value": "vfr"},
+                ],
+            },
+            "actions": [
+                {"type": "add_tag", "tag": "vfr"},
+            ],
+        },
+    ),
 )
 
 
