@@ -327,6 +327,18 @@ export function useFilesPageState(): UseFilesPageState {
 
     const res = sp.get("resolution_bucket") as ResolutionBucket | null;
     if (res) setResolutionBucket(res);
+
+    // Sweep follow-up — dashboard Library-health donuts deep-link
+    // here with ``?category=media`` (left donut) or ``?scope=non-media``
+    // (right donut), optionally combined with ``?severity=…``.
+    const cat = sp.get("category");
+    if (cat) {
+      setCategory(cat);
+    }
+    const sc = sp.get("scope") as ScopeMode | null;
+    if (sc === "media" || sc === "non-media" || sc === "all") {
+      setScope(sc);
+    }
   }, []);
 
   const [page, setPage] = useState<number>(0);

@@ -18,7 +18,12 @@
  * never want to ship — we always render the live count from the
  * dashboard API.
  */
-import { useState, type ComponentProps, type ReactNode } from "react";
+import {
+  useState,
+  type ComponentProps,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import { Link, useNavigate } from "react-router-dom";
 
 import { IconI } from "@/components/ui/IconI";
@@ -582,6 +587,7 @@ export function DashboardPage() {
                 severityByCategory.data?.media ?? sevCounts
               }
               total={(severityByCategory.data?.media?.total ?? totalFiles)}
+              filesScope="media"
             />
             <HealthDonutPanel
               title="Subtitles & metadata"
@@ -590,6 +596,7 @@ export function DashboardPage() {
               total={
                 combineNonMediaCounts(severityByCategory.data)?.total ?? 0
               }
+              filesScope="non-media"
             />
             <div>
               <div
@@ -1070,7 +1077,19 @@ function SeverityDonut({
   );
 }
 
-function SeverityLegend({ counts }: { counts: SeverityCounts | undefined }) {
+function SeverityLegend({
+  counts,
+  filesScope,
+}: {
+  counts: SeverityCounts | undefined;
+  /** Sweep follow-up — when present, each non-zero row becomes a
+   *  link to the Files page scoped to the matching category and
+   *  severity. ``"media"`` jumps to ``/files?category=media``;
+   *  ``"non-media"`` uses the Files-page tri-state scope so
+   *  subtitle / image / metadata / junk / unknown all roll up
+   *  together (matching the right-hand donut). */
+  filesScope?: "media" | "non-media";
+}) {
   const total = counts?.total ?? 0;
   return (
     <div
@@ -1080,20 +1099,11 @@ function SeverityLegend({ counts }: { counts: SeverityCounts | undefined }) {
       {SEV_ORDER.map((key) => {
         const value = counts?.[key] ?? 0;
         const pctVal = total > 0 ? (value / total) * 100 : 0;
-        return (
-          <span
-            key={key}
-            className="it"
-            style={{
-              width: "100%",
-              justifyContent: "space-between",
-              display: "inline-flex",
-              gap: 6,
-              alignItems: "center",
-              fontSize: 12,
-            }}
-          >
-            <span style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
+        const rowContent = (
+          <>
+            <span
+              style={{ display: "inline-flex", gap: 6, alignItems: "center" }}
+            >
               <span
                 className="sw"
                 style={{
@@ -1112,6 +1122,58 @@ function SeverityLegend({ counts }: { counts: SeverityCounts | undefined }) {
                 · {pctVal.toFixed(pctVal < 0.1 ? 2 : 1)}%
               </span>
             </span>
+          </>
+        );
+        const rowStyle: CSSProperties = {
+          width: "100%",
+          justifyContent: "space-between",
+          display: "inline-flex",
+          gap: 6,
+          alignItems: "center",
+          fontSize: 12,
+        };
+        // Clickable only when the panel was given a scope AND the
+        // row has matches — clicking a zero-count row would route
+        // to a guaranteed-empty Files view, which is worse than no
+        // affordance.
+        if (filesScope && value > 0) {
+          const params = new URLSearchParams();
+          if (filesScope === "media") {
+            params.set("category", "media");
+          } else {
+            params.set("scope", "non-media");
+          }
+          params.set("severity", key);
+          return (
+            <Link
+              key={key}
+              to={`/files?${params.toString()}`}
+              className="it"
+              style={{
+                ...rowStyle,
+                textDecoration: "none",
+                color: "inherit",
+                cursor: "pointer",
+                borderRadius: 4,
+                padding: "2px 4px",
+                margin: "-2px -4px",
+              }}
+              title={`Open Files filtered to ${SEV_LABEL[key]} · ${filesScope}`}
+              onMouseEnter={(e) => {
+                (e.currentTarget as HTMLElement).style.background =
+                  "var(--hover)";
+              }}
+              onMouseLeave={(e) => {
+                (e.currentTarget as HTMLElement).style.background = "";
+              }}
+            >
+              {rowContent}
+            </Link>
+          );
+        }
+        return (
+          <span key={key} className="it" style={rowStyle}>
+            {rowContent}
           </span>
         );
       })}
@@ -1160,11 +1222,16 @@ function HealthDonutPanel({
   hint,
   counts,
   total,
+  filesScope,
 }: {
   title: string;
   hint: string;
   counts: SeverityCounts | undefined;
   total: number;
+  /** Sweep follow-up — passed through to ``SeverityLegend`` so each
+   *  non-zero row becomes a link to the Files page filtered to that
+   *  scope + severity. */
+  filesScope?: "media" | "non-media";
 }) {
   return (
     <div>
@@ -1192,7 +1259,7 @@ function HealthDonutPanel({
       >
         <SeverityDonut counts={counts} size={120} />
         <div style={{ flex: 1, minWidth: 0 }}>
-          <SeverityLegend counts={counts} />
+          <SeverityLegend counts={counts} filesScope={filesScope} />
           {total === 0 ? (
             <div style={{ marginTop: 6, fontSize: 11.5, color: "var(--muted-2)" }}>
               No files indexed yet.
