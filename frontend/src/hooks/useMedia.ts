@@ -845,7 +845,9 @@ export function useEnqueueVtLookup() {
 
 /** Sweep follow-up — response shape for the bulk endpoint. Mirrors
  *  the per-bucket counters the backend returns so a single toast
- *  can summarise the outcome ("X queued, Y already looked up, …"). */
+ *  can summarise the outcome ("X queued, Y already looked up, …").
+ *  ``reason`` is non-null when the whole pass short-circuited
+ *  (e.g. ``"no_vt_integration"``) and the counters are zero. */
 export interface BulkVtEnqueueResult {
   enqueued: number;
   already_queued: number;
@@ -853,6 +855,7 @@ export interface BulkVtEnqueueResult {
   hash_computed: number;
   not_found: string[];
   hash_failed: string[];
+  reason: string | null;
 }
 
 /** Sweep follow-up — bulk VT enqueue for the Files selection bar.

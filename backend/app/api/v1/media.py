@@ -866,14 +866,18 @@ async def bulk_reprobe(
 class BulkVtEnqueueRequest(BaseModel):
     """Body for ``POST /media/bulk/vt-enqueue``.
 
-    Same 500-row cap as the other bulk endpoints — selection size
-    is bounded by the Files page max-page, and library-scale
-    enqueue already happens automatically through the scanner
-    when the VT integration is enabled.
+    Review follow-up — capped at 100 (down from the bulk default
+    of 500). Each missing-hash row triggers a chunked SHA-256
+    read off disk and a large media library can easily mean
+    multi-GB files; 500 sequential hashes would hold the request
+    open long enough to hit reverse-proxy idle timeouts
+    (uvicorn / nginx / cloudflare all bite within minutes). 100
+    keeps the worst case bounded while still being a meaningful
+    bulk size for triage workflows.
     """
 
     model_config = ConfigDict(extra="forbid")
-    media_ids: list[str] = Field(min_length=1, max_length=500)
+    media_ids: list[str] = Field(min_length=1, max_length=100)
 
 
 class BulkVtEnqueueResponse(BaseModel):
@@ -886,6 +890,9 @@ class BulkVtEnqueueResponse(BaseModel):
       * ``hash_computed`` — count of inline SHA-256 computations.
       * ``not_found`` — media_ids that didn't resolve.
       * ``hash_failed`` — file vanished from disk or unreadable.
+      * ``reason`` — non-null when the whole pass short-circuited
+        (e.g. ``"no_vt_integration"``); per-bucket counters
+        are zero in that case.
     """
 
     enqueued: int
@@ -894,6 +901,7 @@ class BulkVtEnqueueResponse(BaseModel):
     hash_computed: int
     not_found: list[str]
     hash_failed: list[str]
+    reason: str | None = None
 
 
 @router.post(
@@ -919,6 +927,37 @@ async def bulk_vt_enqueue(
     if len(set(body.media_ids)) != len(body.media_ids):
         raise ValidationError("media_ids must not contain duplicates")
 
+    # Review follow-up — short-circuit when no VT integration is
+    # enabled. Without this guard the endpoint happily inserts
+    # rows into ``vt_queue`` even though the drain worker can
+    # never process them; the operator gets a confident
+    # "N queued" toast for work that silently stalls. Surface
+    # the misconfiguration explicitly via a ``reason`` field so
+    # the UI can render a useful message instead of pretending
+    # success.
+    from sqlalchemy import select as _select
+
+    from app.models.integration import Integration
+
+    vt_enabled = (
+        await session.execute(
+            _select(Integration.id)
+            .where(Integration.kind == "virustotal")
+            .where(Integration.enabled.is_(True))
+            .limit(1)
+        )
+    ).scalar_one_or_none() is not None
+    if not vt_enabled:
+        return BulkVtEnqueueResponse(
+            enqueued=0,
+            already_queued=0,
+            already_looked_up=0,
+            hash_computed=0,
+            not_found=[],
+            hash_failed=[],
+            reason="no_vt_integration",
+        )
+
     from app.services.file_hash import compute_sha256, utcnow
     from plugins.virustotal.backend import enqueue_for_vt_lookup
 
@@ -938,7 +977,14 @@ async def bulk_vt_enqueue(
         if record.hash_sha256 is None:
             try:
                 digest = await compute_sha256(record.path)
-            except (FileNotFoundError, PermissionError):
+            # Review follow-up — broadened from
+            # ``(FileNotFoundError, PermissionError)`` to catch
+            # the long tail of disk I/O failures (NFS stale
+            # handle → OSError, dangling symlink-to-dir →
+            # IsADirectoryError) so one bad row buckets into
+            # ``hash_failed`` instead of bubbling out a 500 and
+            # losing the per-bucket summary for the whole pass.
+            except OSError:
                 hash_failed.append(mid)
                 continue
             record.hash_sha256 = digest
@@ -961,6 +1007,7 @@ async def bulk_vt_enqueue(
         hash_computed=hash_computed,
         not_found=not_found,
         hash_failed=hash_failed,
+        reason=None,
     )
 
 

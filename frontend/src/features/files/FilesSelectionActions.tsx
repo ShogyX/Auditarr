@@ -126,9 +126,21 @@ export function FilesSelectionActions({
   // Sweep follow-up — bulk VirusTotal enqueue handler. Mirrors
   // the per-bucket summary toast the drawer button surfaces but
   // collapses the four outcomes into one line.
+  //
+  // Review follow-up — surface ``reason`` short-circuits
+  // (``no_vt_integration``) explicitly and downgrade the toast
+  // tone to ``info`` when nothing was actually queued.
   async function runVtEnqueue() {
     try {
       const result = await bulkVt.mutateAsync(Array.from(selectedIds));
+      if (result.reason === "no_vt_integration") {
+        toast(
+          "No enabled VirusTotal integration — enable one in Integrations first",
+          "error",
+          5000,
+        );
+        return;
+      }
       const parts: string[] = [];
       if (result.enqueued > 0)
         parts.push(`${fmtNum(result.enqueued)} queued`);
@@ -148,10 +160,10 @@ export function FilesSelectionActions({
         parts.length > 0
           ? parts.join(", ")
           : "Nothing changed";
-      const tone =
-        result.hash_failed.length > 0 || result.not_found.length > 0
-          ? "warn"
-          : "ok";
+      const anyFailure =
+        result.hash_failed.length > 0 || result.not_found.length > 0;
+      const newWork = result.enqueued > 0 || result.hash_computed > 0;
+      const tone = anyFailure ? "warn" : newWork ? "ok" : "info";
       toast(summary, tone);
       onClear();
     } catch (err) {
