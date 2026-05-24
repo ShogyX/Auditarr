@@ -45,7 +45,19 @@ def should_rehash(media_file: MediaFile) -> bool:
     # ``mtime`` is recorded as the filesystem-reported modification
     # time. If the file was modified after we hashed it, the hash
     # is stale.
-    return media_file.mtime > media_file.hash_computed_at
+    #
+    # Sweep follow-up — both columns are declared
+    # ``DateTime(timezone=True)`` but SQLite has no native TZ
+    # storage so values come back naive on that backend. Compare
+    # in UTC after normalising both sides so the scanner doesn't
+    # crash with "can't compare offset-naive and offset-aware".
+    mtime = media_file.mtime
+    hashed = media_file.hash_computed_at
+    if mtime.tzinfo is None:
+        mtime = mtime.replace(tzinfo=UTC)
+    if hashed.tzinfo is None:
+        hashed = hashed.replace(tzinfo=UTC)
+    return mtime > hashed
 
 
 async def compute_sha256(path: str | Path) -> str:
