@@ -19,6 +19,7 @@ from app.integrations.path_mapping import (
 )
 from app.integrations.types import (
     DiscoveredLibrary,
+    FileChangeBatch,
     HealthReport,
     IntegrationConfig,
     IntegrationProvider,
@@ -26,6 +27,10 @@ from app.integrations.types import (
     TagSync,
 )
 from app.plugins import Plugin, PluginContext
+# v1.10 sweep — reuse the *arr history-walk helper shipped with the
+# Sonarr provider. Radarr's ``/api/v3/history`` has the same shape;
+# only the event-type enum names differ.
+from plugins.sonarr.backend import _poll_arr_history
 
 
 class RadarrProvider(IntegrationProvider):
@@ -242,6 +247,26 @@ class RadarrProvider(IntegrationProvider):
             )
         except ValueError as exc:
             return SearchTriggerResult(status="error", detail=str(exc))
+
+    # ── v1.10 sweep — tick-based file-change polling ────────────
+    async def poll_file_changes(
+        self,
+        config: IntegrationConfig,
+        last_history_id: int | None,
+    ) -> FileChangeBatch:
+        """Pull new ``history`` events from Radarr.
+
+        Mirrors the Sonarr implementation — see
+        :func:`plugins.sonarr.backend._poll_arr_history` for the
+        page-walk + cursor-advance contract. Radarr's event-type
+        enum diverges (``movieFileDeleted`` / ``movieFileRenamed``);
+        the helper picks the right mapping from ``kind``.
+        """
+        return await _poll_arr_history(
+            client_factory=lambda: self._client(config),
+            last_history_id=last_history_id,
+            kind="radarr",
+        )
 
 
 def register(context: PluginContext) -> Plugin:

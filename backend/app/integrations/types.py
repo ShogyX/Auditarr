@@ -53,6 +53,47 @@ class TagSync:
     metadata: dict[str, Any] = field(default_factory=dict)
 
 
+# v1.10 sweep — tick-based file change polling.
+@dataclass(slots=True)
+class FileChange:
+    """One file-state change discovered by a polling integration.
+
+    Returned by :meth:`IntegrationProvider.poll_file_changes` so the
+    worker can fan changes into the same dispatcher actions a webhook
+    would have produced. ``upstream_id`` advances the per-integration
+    cursor (typically the upstream's monotonic history-event id).
+    ``path`` is the upstream's reported path BEFORE path mapping —
+    the dispatcher applies the integration's ``path_mappings`` rules
+    when it converts to local paths.
+    """
+
+    #: One of ``"imported"`` (new or replacement file), ``"deleted"``
+    #: (file removed upstream), ``"renamed"`` (path changed in
+    #: place — treated as reprobe on the destination path).
+    kind: str
+    path: str
+    upstream_id: int
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(slots=True)
+class FileChangeBatch:
+    """Result of one :meth:`poll_file_changes` call.
+
+    The poller commits ``cursor`` AFTER successfully applying every
+    change in ``changes``, so a partial failure mid-batch can be
+    retried on the next tick.
+    """
+
+    #: Oldest-first list of changes. Empty when nothing new since the
+    #: last cursor.
+    changes: list[FileChange]
+    #: New high-water-mark to persist. ``None`` means "don't advance
+    #: the cursor" — used when the upstream's history endpoint isn't
+    #: reachable.
+    cursor: int | None
+
+
 # ── Stage 16: playback telemetry ────────────────────────────────
 @dataclass(slots=True)
 class IntegrationConfig:

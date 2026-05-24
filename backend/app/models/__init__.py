@@ -8,6 +8,7 @@ from app.models.audit_log import AuditLogEntry
 from app.models.extension_rule import MediaExtensionRule
 from app.models.housekeeping_run import HousekeepingRun
 from app.models.integration import Integration
+from app.models.integration_file_sync_cursor import IntegrationFileSyncCursor
 from app.models.job_run import JobRun
 from app.models.library import Library
 from app.models.media import MediaFile
@@ -44,6 +45,7 @@ __all__ = [
     "MediaExtensionRule",
     "HousekeepingRun",
     "Integration",
+    "IntegrationFileSyncCursor",
     "IntegrationPollingCursor",
     "JobRun",
     "Library",
