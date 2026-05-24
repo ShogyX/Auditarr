@@ -32,3 +32,23 @@ class MediaTag(Base, TimestampMixin):
     source: Mapped[str] = mapped_column(
         String(32), nullable=False, default="manual", index=True
     )
+
+
+# v1.10 sweep — tag registry (migration 0036). Holds known tag
+# names independently of whether any file currently carries them.
+# ``GET /tags`` unions distinct names from this table with
+# ``media_tags.name``, so an operator can register a tag from the
+# Settings page or the rule builder and have it appear in the
+# autocomplete catalog before any rule has applied it.
+class TagDefinition(Base, TimestampMixin):
+    __tablename__ = "tag_definitions"
+    __table_args__ = (
+        UniqueConstraint("name", name="uq_tag_definitions_name"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    source: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="manual"
+    )
+    description: Mapped[str | None] = mapped_column(String(255), nullable=True)

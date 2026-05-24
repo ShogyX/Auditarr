@@ -21,12 +21,13 @@ carrying it and every rule that matches against it.
 from __future__ import annotations
 
 from fastapi import APIRouter, status
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
 
 from app.api.auth_deps import AdminUser, CurrentUser
 from app.api.dependencies import SessionDep
-from app.models.tag import MediaTag
+from app.models.tag import MediaTag, TagDefinition
 
 router = APIRouter(prefix="/tags", tags=["tags"])
 
@@ -56,28 +57,141 @@ class TagDeleteResponse(BaseModel):
     deleted: int
 
 
+# v1.10 sweep — registry endpoints.
+class TagCreateRequest(BaseModel):
+    """Body for ``POST /tags``. Registers a new tag name in the
+    ``tag_definitions`` registry so it appears in the autocomplete
+    catalog before any rule has applied it to a file.
+
+    Review follow-up — ``source`` is no longer accepted on the
+    wire. Operator-driven registrations always land with
+    ``source="manual"``; allowing arbitrary sources let a caller
+    forge a "synced from sonarr" row in the management table.
+    Integration-owned tags are written directly by their
+    integration's sync writer."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=64)
+    description: str | None = Field(default=None, max_length=255)
+
+    @field_validator("name")
+    @classmethod
+    def _strip_name(cls, v: str) -> str:
+        """Trim incidental whitespace so ``"  4k  "`` and ``"4k"``
+        don't end up as two distinct registry entries — the frontend
+        already trims but a direct curl client would otherwise sneak
+        them through."""
+        stripped = v.strip()
+        if not stripped:
+            raise ValueError("name must not be blank")
+        return stripped
+
+
+class TagDefinitionRead(BaseModel):
+    """Response shape for ``POST /tags`` and the registry slice
+    of ``GET /tags/summary``."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name: str
+    source: str
+    description: str | None
+
+
 @router.get(
     "",
     response_model=list[str],
-    summary="Distinct tag names across every file",
+    summary="Distinct tag names across every file + the registry",
 )
 async def list_tag_names(
     _user: CurrentUser, session: SessionDep
 ) -> list[str]:
-    """Return the sorted, distinct set of every tag name in use.
+    """Return the sorted, distinct set of every known tag name.
 
-    Includes manual tags, rule-applied tags, and tags synced from
-    integrations — the consumer (rule editor / automation form)
-    doesn't care about the source, only the names available for
-    matching. Tag casing is preserved as stored; "4K" and "4k"
-    surface as distinct entries (see Stage 13 guard rail).
+    v1.10 sweep — unions the live ``media_tags.name`` set with the
+    ``tag_definitions`` registry so a tag registered from the
+    Settings page or the rule builder shows up in the autocomplete
+    catalog even before any rule has applied it to a file.
+
+    Includes manual tags, rule-applied tags, registry entries, and
+    tags synced from integrations — the consumer (rule editor /
+    automation form / optimization page) doesn't care about the
+    source, only the names available for matching. Tag casing is
+    preserved as stored; "4K" and "4k" surface as distinct entries
+    (see Stage 13 guard rail).
     """
-    rows = (
-        await session.execute(
-            select(MediaTag.name).distinct().order_by(MediaTag.name)
-        )
+    applied = (
+        await session.execute(select(MediaTag.name).distinct())
     ).scalars().all()
-    return list(rows)
+    registered = (
+        await session.execute(select(TagDefinition.name).distinct())
+    ).scalars().all()
+    return sorted(set(applied) | set(registered))
+
+
+@router.post(
+    "",
+    response_model=TagDefinitionRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Register a tag in the catalog (admin)",
+)
+async def create_tag(
+    body: TagCreateRequest,
+    _admin: AdminUser,
+    session: SessionDep,
+) -> TagDefinitionRead:
+    """Register a new tag name in the ``tag_definitions`` registry.
+
+    Idempotent on ``name``: a duplicate request returns the existing
+    row rather than 409, so the rule builder's "create tag" button
+    is safe to call from a stale tab. Source defaults to ``manual``
+    because operator-driven registrations are the only path that
+    hits this endpoint; integration-synced tags land in
+    ``media_tags`` via the integration's own writer.
+
+    Admin-gated to match the existing delete endpoint — both touch
+    the catalog and a non-admin operator should suggest tag names
+    through a rule rather than mutate the registry directly.
+    """
+    existing = (
+        await session.execute(
+            select(TagDefinition).where(TagDefinition.name == body.name)
+        )
+    ).scalar_one_or_none()
+    if existing is not None:
+        return TagDefinitionRead.model_validate(existing)
+
+    row = TagDefinition(
+        name=body.name,
+        source="manual",
+        description=body.description,
+    )
+    session.add(row)
+    # Review follow-up — race-safe idempotency. The bare
+    # SELECT-then-INSERT above was racy under concurrent
+    # requests for the same name: both saw ``None``, both
+    # inserted, the second tripped the ``uq_tag_definitions_name``
+    # constraint and 500'd. Catch the IntegrityError, roll back,
+    # re-select, and return what's now in the registry — the
+    # contract the docstring promises.
+    try:
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        existing = (
+            await session.execute(
+                select(TagDefinition).where(TagDefinition.name == body.name)
+            )
+        ).scalar_one_or_none()
+        if existing is not None:
+            return TagDefinitionRead.model_validate(existing)
+        # Truly unexpected — surface a real error rather than a
+        # confusing "exists / doesn't exist" loop.
+        raise
+    await session.refresh(row)
+    return TagDefinitionRead.model_validate(row)
 
 
 @router.get(
@@ -104,10 +218,35 @@ async def tag_summary(
         .group_by(MediaTag.name, MediaTag.source)
         .order_by(MediaTag.source, MediaTag.name)
     )
-    return [
+    rows = [
         TagSummaryRow(name=row.name, source=row.source, file_count=row.file_count)
         for row in result.all()
     ]
+    # v1.10 sweep — append registry entries that have no
+    # corresponding media_tags row yet (file_count=0). Operators
+    # who registered a tag for an upcoming rule should still see
+    # it in the management table; the file_count signals "not
+    # applied anywhere yet".
+    #
+    # Review follow-up — dedup by NAME, not by (name, source).
+    # If "4k" is already applied via source=rule, registering it
+    # again with source=manual must not produce a confusing
+    # second row in the management table — the registry entry
+    # is informational, the applied row is canonical.
+    applied_names = {r.name for r in rows}
+    registry = (
+        await session.execute(
+            select(TagDefinition).order_by(TagDefinition.source, TagDefinition.name)
+        )
+    ).scalars().all()
+    for entry in registry:
+        if entry.name in applied_names:
+            continue
+        rows.append(
+            TagSummaryRow(name=entry.name, source=entry.source, file_count=0)
+        )
+    rows.sort(key=lambda r: (r.source, r.name))
+    return rows
 
 
 @router.post(
@@ -155,5 +294,28 @@ async def bulk_delete_tags(
     if body.source is not None:
         stmt = stmt.where(MediaTag.source == body.source)
     result = await session.execute(stmt)
+    media_deleted = int(result.rowcount or 0)
+
+    # Review follow-up — registry rows (``tag_definitions``) were
+    # stranded by the original delete because the statement above
+    # only touched ``media_tags``. An operator who registered
+    # ``"4kk"`` by typo then clicked the trash icon saw the row
+    # disappear from the autocomplete catalog briefly, then
+    # bounce back on the next refetch because the registry was
+    # untouched. Drop matching registry rows alongside the
+    # applied tags so the management table is truly source-of-
+    # truth for the catalog.
+    reg_stmt = delete(TagDefinition)
+    if body.name is not None:
+        reg_stmt = reg_stmt.where(TagDefinition.name == body.name)
+    if body.source is not None:
+        # Registry rows always carry ``source="manual"`` (POST
+        # /tags forces that). When the caller filters by a
+        # non-manual source, the registry never matches — keep
+        # the where so the SQL is honest about that.
+        reg_stmt = reg_stmt.where(TagDefinition.source == body.source)
+    reg_result = await session.execute(reg_stmt)
+    registry_deleted = int(reg_result.rowcount or 0)
+
     await session.commit()
-    return TagDeleteResponse(deleted=int(result.rowcount or 0))
+    return TagDeleteResponse(deleted=media_deleted + registry_deleted)

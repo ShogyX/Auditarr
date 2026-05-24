@@ -102,7 +102,10 @@ def test_full_chain_reaches_head_without_errors(fresh_db: Path) -> None:
     # v1.10 proactive engine bumps to 0034_operator_context
     # (singleton table) and 0035_rule_origin (origin column on
     # rules used by the proactive auto-approval cap counter).
-    assert row[0] == "0035_rule_origin"
+    # v1.10 sweep bumps to 0036_tag_definitions for the new
+    # tag registry table backing the rule builder's tag
+    # combobox + the Settings → Tags "Create tag" affordance.
+    assert row[0] == "0036_tag_definitions"
 
 
 def test_vt_status_column_exists(fresh_db: Path) -> None:
