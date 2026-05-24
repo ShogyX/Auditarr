@@ -160,6 +160,17 @@
   font-size: 13px;
   cursor: pointer;
   transition: border-color 0.12s ease;
+  /* Sweep fix — at narrow viewports the placeholder text used
+     to wrap to 3 lines because the inner ``span`` had no
+     white-space rule. Clip on a single line instead. */
+  white-space: nowrap;
+  min-width: 0;
+}
+.tb-cmd > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 .tb-cmd:hover { border-color: var(--border-strong); color: var(--text-2); }
 .tb-cmd .kbd {

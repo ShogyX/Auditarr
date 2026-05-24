@@ -480,6 +480,14 @@ select.settings-input {
      internally rather than pushing the page. */
   min-height: 0;
 }
+/* Sweep fix — when the category rail is hidden (categoryFilter is
+   set, e.g. on /libraries Scanner card or Settings → Housekeeping)
+   the 200px rail column was still allocated, leaving the fields
+   visibly indented and constrained. ``.runtime-grid--no-rail`` lets
+   the fields claim the full width. */
+.runtime-grid--no-rail {
+  grid-template-columns: 1fr;
+}
 @media (max-width: 720px) {
   .runtime-grid {
     grid-template-columns: 1fr;

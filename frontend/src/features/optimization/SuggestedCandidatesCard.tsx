@@ -127,10 +127,14 @@ export function SuggestedCandidatesCard() {
             }}
           >
             <colgroup>
-              <col style={{ width: "32%" }} />
-              <col style={{ width: 130 }} />
-              <col style={{ width: 180 }} />
-              <col style={{ width: 130 }} />
+              {/* Sweep fix — Title column bumped 32→40% so
+                  movie/show names don't get truncated mid-word
+                  at desktop widths. Numeric + suggested-profile
+                  columns are still compact. */}
+              <col style={{ width: "40%" }} />
+              <col style={{ width: 120 }} />
+              <col style={{ width: 170 }} />
+              <col style={{ width: 110 }} />
               <col style={{ width: "auto" }} />
               <col style={{ width: 120 }} />
             </colgroup>

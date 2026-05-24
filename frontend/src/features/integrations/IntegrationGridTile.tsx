@@ -17,7 +17,7 @@
  * The bottom action bar holds Sync now / Edit / Pause / Delete.
  */
 
-import { Fragment, useState } from "react";
+import { useState } from "react";
 
 import { Icon } from "@/components/ui/Icon";
 import { Pill, Tag } from "@/components/ui/Pill";
@@ -313,40 +313,58 @@ function GenericConfigDrillIn({ integration }: { integration: Integration }) {
       </div>
     );
   }
+  // Sweep fix — at 5-up tile widths (~225px on a 1440 viewport)
+  // a 2-column key/value grid forced both columns to wrap mid-
+  // word and looked terrible (``provider_k`` + ``ollama``
+  // overlapping etc.). Switched to a stacked layout: key on its
+  // own line, value below in a slightly bigger weight. Reads
+  // cleanly at any tile width.
   return (
     <div
       style={{
         borderTop: "1px solid var(--border)",
         background: "var(--surface-sunk)",
         padding: "12px 16px",
-        display: "grid",
-        gridTemplateColumns: "minmax(0, 1fr) minmax(0, 2fr)",
-        gap: "6px 12px",
+        display: "flex",
+        flexDirection: "column",
+        gap: 8,
         fontSize: 12,
       }}
     >
       {entries.map(([k, v]) => (
-        <Fragment key={k}>
+        <div
+          key={k}
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            gap: 2,
+            minWidth: 0,
+          }}
+        >
           <span
             style={{
               color: "var(--muted-2)",
               fontFamily: "var(--font-mono)",
-              textTransform: "lowercase",
+              fontSize: 10.5,
+              textTransform: "uppercase",
+              letterSpacing: "0.04em",
             }}
           >
             {k}
           </span>
           <span
-            className="truncate"
             style={{
               color: "var(--text-2)",
               fontFamily: "var(--font-mono)",
+              fontSize: 12.5,
+              overflowWrap: "anywhere",
+              minWidth: 0,
             }}
             title={String(v)}
           >
             {formatConfigValue(v)}
           </span>
-        </Fragment>
+        </div>
       ))}
     </div>
   );

@@ -71,11 +71,21 @@ export interface RuntimeSettingsPanelProps {
    * into per-integration tiles or promoted to a top-level section.
    */
   hideCategories?: string[];
+
+  /**
+   * Sweep fix — when the panel is embedded inside another card
+   * (e.g. the "Scanner settings" card on /libraries) the panel's
+   * own Card+CardHead would create a double-header. Set this true
+   * to render only the fields + save bar without the surrounding
+   * card chrome.
+   */
+  hideHeader?: boolean;
 }
 
 export function RuntimeSettingsPanel({
   categoryFilter,
   hideCategories,
+  hideHeader,
 }: RuntimeSettingsPanelProps = {}) {
   const rs = useRuntimeSettings();
   const setOverride = useSetRuntimeOverride();
@@ -255,53 +265,83 @@ export function RuntimeSettingsPanel({
     );
   }
 
+  // Sweep fix — the panel body (rail + fields + save bar) is the
+  // same regardless of whether we wrap it in a Card. The Settings
+  // page wants the wrapping Card; the Libraries page embeds this
+  // inside its OWN card and passes ``hideHeader`` to avoid the
+  // double-header.
+  const innerBody = (
+    <>
+      <div
+        className={
+          categoryFilter
+            ? "runtime-grid runtime-grid--no-rail"
+            : "runtime-grid"
+        }
+      >
+        {/* Stage 7 (audit follow-up): hide the category rail when
+            the panel is scoped to a single category — the rail
+            would render a single useless row. */}
+        {categoryFilter ? null : (
+          <RuntimeCategoryRail
+            categories={visibleCategories}
+            activeKey={effectiveCat}
+            onSelect={setActiveCat}
+            fields={rs.fields}
+            dirtyKeys={dirtyKeys}
+          />
+        )}
+        <div className="runtime-fields">
+          {fieldsInCat.map((f) => (
+            <RuntimeFieldRow
+              key={f.key}
+              field={f}
+              proposed={edits[f.key]}
+              isApplied={applied.has(f.key)}
+              onChange={(v) => setVal(f.key, v)}
+              onRevert={() => revertOne(f.key)}
+              onRestoreDefault={() =>
+                setVal(f.key, f.env_default as EditValue)
+              }
+              onOpenHistory={() => setHistoryField(f)}
+            />
+          ))}
+        </div>
+      </div>
+
+      <RuntimeSaveBar
+        pendingCount={dirtyKeys.length}
+        immediateCount={dirtyByImpact.immediate}
+        nextTickCount={dirtyByImpact.nextTick}
+        onDiscardAll={discardAll}
+        onApply={() => setConfirming(true)}
+        busy={setOverride.isPending || clearOverride.isPending}
+      />
+    </>
+  );
+
   return (
     <>
-      <Card>
-        <CardHead
-          title="Runtime settings"
-          subtitle="Schema-driven · DB-backed · audited"
-        />
-        <div className="runtime-grid">
-          {/* Stage 7 (audit follow-up): hide the category rail when
-              the panel is scoped to a single category — the rail
-              would render a single useless row. */}
-          {categoryFilter ? null : (
-            <RuntimeCategoryRail
-              categories={visibleCategories}
-              activeKey={effectiveCat}
-              onSelect={setActiveCat}
-              fields={rs.fields}
-              dirtyKeys={dirtyKeys}
-            />
-          )}
-          <div className="runtime-fields">
-            {fieldsInCat.map((f) => (
-              <RuntimeFieldRow
-                key={f.key}
-                field={f}
-                proposed={edits[f.key]}
-                isApplied={applied.has(f.key)}
-                onChange={(v) => setVal(f.key, v)}
-                onRevert={() => revertOne(f.key)}
-                onRestoreDefault={() =>
-                  setVal(f.key, f.env_default as EditValue)
-                }
-                onOpenHistory={() => setHistoryField(f)}
-              />
-            ))}
-          </div>
-        </div>
-
-        <RuntimeSaveBar
-          pendingCount={dirtyKeys.length}
-          immediateCount={dirtyByImpact.immediate}
-          nextTickCount={dirtyByImpact.nextTick}
-          onDiscardAll={discardAll}
-          onApply={() => setConfirming(true)}
-          busy={setOverride.isPending || clearOverride.isPending}
-        />
-      </Card>
+      {hideHeader ? (
+        innerBody
+      ) : (
+        <Card>
+          {/* Sweep fix — when scoped to a single category, the
+              generic "Runtime settings" title misleads the
+              operator about what's shown. Switch to a
+              category-specific title so the Dashboard / Tags /
+              Housekeeping sub-tabs read coherently. */}
+          <CardHead
+            title={
+              categoryFilter
+                ? categoryFilterLabel(categoryFilter)
+                : "Runtime settings"
+            }
+            subtitle="Schema-driven · DB-backed · audited"
+          />
+          {innerBody}
+        </Card>
+      )}
 
       {confirming ? (
         <RuntimeConfirmApplyDialog
@@ -323,4 +363,36 @@ export function RuntimeSettingsPanel({
       />
     </>
   );
+}
+
+/** Sweep fix — operator-facing label for the category-scoped
+ *  panel header. The category keys themselves are lowercase
+ *  slugs (``housekeeping``, ``dashboard``, ``scanner``); the
+ *  full visible CardHead title looks better with title-case
+ *  prose. Unknown keys fall back to a capitalised slug. */
+function categoryFilterLabel(key: string): string {
+  switch (key) {
+    case "dashboard":
+      return "Dashboard preferences";
+    case "housekeeping":
+      return "Housekeeping settings";
+    case "scanner":
+      return "Scanner settings";
+    case "logging":
+      return "Logging";
+    case "auth":
+      return "Auth";
+    case "optimization":
+      return "Optimization runtime";
+    case "plugins":
+      return "Plugin runtime";
+    case "rate_limiting":
+      return "Rate limiting";
+    case "updater":
+      return "Updater";
+    case "webhooks":
+      return "Webhook runtime";
+    default:
+      return key.charAt(0).toUpperCase() + key.slice(1) + " settings";
+  }
 }
