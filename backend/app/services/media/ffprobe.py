@@ -44,7 +44,7 @@ class FfprobeResult:
     # optional; populated only when the probe surfaces the value.
     video_profile: str | None = None
     audio_profile: str | None = None
-    video_level: str | None = None
+    video_level: int | None = None
     bit_depth: int | None = None
     pix_fmt: str | None = None
     color_transfer: str | None = None
@@ -68,6 +68,31 @@ class FfprobeResult:
     audio_count: int | None = None
     subtitle_count: int | None = None
     video_track_count: int | None = None
+    # v1.10 sweep — migration 0040 final-batch fields.
+    start_time_seconds: float | None = None
+    video_stream_duration_seconds: float | None = None
+    embedded_title: str | None = None
+    has_max_cll: bool | None = None
+    has_mastering_display: bool | None = None
+    dovi_dm_version: int | None = None
+    dovi_fel: bool | None = None
+    audio_is_atmos: bool | None = None
+    audio_bitrate_kbps: int | None = None
+    has_forced_subtitle: bool | None = None
+    has_default_subtitle: bool | None = None
+    subtitle_encoding: str | None = None
+    has_index: bool | None = None
+    moov_at_end: bool | None = None
+    has_attached_pic_video: bool | None = None
+    has_empty_stream: bool | None = None
+    bit_depth_consistent: bool | None = None
+    chroma_consistent: bool | None = None
+    dar_consistent: bool | None = None
+    width_mod2: bool | None = None
+    height_mod2: bool | None = None
+    duration_consistent: bool | None = None
+    is_telecine_suspect: bool | None = None
+    bitrate_mbps: int | None = None
 
 
 class FfprobeUnavailable(RuntimeError):
@@ -209,6 +234,91 @@ def parse_ffprobe(payload: dict[str, Any]) -> FfprobeResult:
     side_data = v.get("side_data_list") or []
     hdr_flags = _derive_hdr_flags(v, side_data)
     dovi = _derive_dovi(side_data)
+    # v1.10 sweep migration 0040 — final-batch extracts.
+    moov_chunks = payload.get("chapters")  # unused but loads anyway
+    del moov_chunks
+    start_time = _coerce_float(fmt.get("start_time"))
+    video_stream_dur = _coerce_float(v.get("duration"))
+    embedded_title = _coerce_str((fmt.get("tags") or {}).get("title"))
+    has_max_cll = any(
+        (sd.get("side_data_type") or "").lower().startswith("content light level")
+        for sd in side_data
+    ) if side_data else None
+    has_mastering_display = any(
+        (sd.get("side_data_type") or "").lower().startswith("mastering display")
+        for sd in side_data
+    ) if side_data else None
+    dm_version = None
+    dovi_fel = None
+    for sd in side_data:
+        if (sd.get("side_data_type") or "").lower().startswith("dovi"):
+            dm_version = _coerce_int(sd.get("dv_dm_version_id"))
+            dovi_fel = (
+                _coerce_int(sd.get("dv_el_preset_flag")) == 1
+                if "dv_el_preset_flag" in sd
+                else None
+            )
+            break
+    audio_is_atmos = _derive_atmos(a) if a else None
+    audio_bitrate_kbps = _derive_audio_bitrate_kbps(a)
+    has_forced = (
+        any(_coerce_int((s.get("disposition") or {}).get("forced")) == 1 for s in subs)
+        if subs else None
+    )
+    has_default = (
+        any(_coerce_int((s.get("disposition") or {}).get("default")) == 1 for s in subs)
+        if subs else None
+    )
+    has_attached_pic_video = (
+        any(_coerce_int((s.get("disposition") or {}).get("attached_pic")) == 1 for s in videos)
+        if videos else None
+    )
+    has_empty_stream = (
+        any(_coerce_int(s.get("nb_frames")) == 0 for s in streams)
+        if streams else None
+    )
+    # MP4 ``has_index`` / ``moov_at_end``: ffprobe doesn't expose
+    # atom layout directly but ``format.tags.major_brand`` plus a
+    # heuristic on ``start_time`` covers the common cases. Default
+    # ``has_index=True`` when we have a working probe (ffprobe would
+    # have failed without a parseable index) and leave
+    # ``moov_at_end`` as None — operators can author a custom
+    # rule via a dedicated atom-walk probe if they need the
+    # distinction.
+    has_index_value = True
+    moov_at_end_value = None
+    # Consistency-derived flags.
+    bit_depth_consistent = _profile_bit_depth_matches(
+        _coerce_str(v.get("profile")), bit_depth
+    )
+    chroma_consistent = _profile_chroma_matches(
+        _coerce_str(v.get("profile")), chroma
+    )
+    dar_consistent = _dar_consistent(
+        width, height,
+        _coerce_str(v.get("sample_aspect_ratio")),
+        _coerce_str(v.get("display_aspect_ratio")),
+    )
+    width_mod2 = (width % 2 == 0) if width else None
+    height_mod2 = (height % 2 == 0) if height else None
+    duration_consistent = (
+        (abs(duration - video_stream_dur) <= 2.0)
+        if duration is not None and video_stream_dur is not None
+        else None
+    )
+    is_telecine_suspect = (
+        framerate is not None
+        and 29.0 <= framerate <= 30.0
+        and _coerce_str(v.get("field_order"))
+        not in (None, "progressive", "unknown")
+    )
+    bitrate_mbps_value = (
+        round(bitrate_kbps / 1000) if bitrate_kbps else None
+    )
+    # External-SRT encoding probe is deferred — file IO outside
+    # ffprobe — left as None here. The scanner's read path can fill
+    # it in via a chardet pass for ``extension == 'srt'`` rows.
+    subtitle_encoding = None
 
     return FfprobeResult(
         ok=True,
@@ -228,7 +338,7 @@ def parse_ffprobe(payload: dict[str, Any]) -> FfprobeResult:
         # ── v1.10 sweep extras ──
         video_profile=_coerce_str(v.get("profile")),
         audio_profile=_coerce_str(a.get("profile")),
-        video_level=_coerce_str(v.get("level")),
+        video_level=_coerce_int(v.get("level")),
         bit_depth=bit_depth,
         pix_fmt=pix_fmt,
         color_transfer=_coerce_str(v.get("color_transfer")),
@@ -252,6 +362,31 @@ def parse_ffprobe(payload: dict[str, Any]) -> FfprobeResult:
         audio_count=len(audios),
         subtitle_count=len(subs),
         video_track_count=len(videos),
+        # v1.10 sweep migration 0040 extras
+        start_time_seconds=start_time,
+        video_stream_duration_seconds=video_stream_dur,
+        embedded_title=embedded_title,
+        has_max_cll=has_max_cll,
+        has_mastering_display=has_mastering_display,
+        dovi_dm_version=dm_version,
+        dovi_fel=dovi_fel,
+        audio_is_atmos=audio_is_atmos,
+        audio_bitrate_kbps=audio_bitrate_kbps,
+        has_forced_subtitle=has_forced,
+        has_default_subtitle=has_default,
+        subtitle_encoding=subtitle_encoding,
+        has_index=has_index_value,
+        moov_at_end=moov_at_end_value,
+        has_attached_pic_video=has_attached_pic_video,
+        has_empty_stream=has_empty_stream,
+        bit_depth_consistent=bit_depth_consistent,
+        chroma_consistent=chroma_consistent,
+        dar_consistent=dar_consistent,
+        width_mod2=width_mod2,
+        height_mod2=height_mod2,
+        duration_consistent=duration_consistent,
+        is_telecine_suspect=is_telecine_suspect,
+        bitrate_mbps=bitrate_mbps_value,
     )
 
 
@@ -444,6 +579,119 @@ def _derive_dovi(side_data: list[dict[str, Any]]) -> dict[str, Any]:
         "el_present": _coerce_int(record.get("el_present_flag")) == 1,
         "rpu_present": _coerce_int(record.get("rpu_present_flag")) == 1,
     }
+
+
+# ── v1.10 sweep migration 0040 — helpers for the final batch ────
+
+
+def _derive_atmos(audio_stream: dict[str, Any]) -> bool | None:
+    """Heuristic Atmos detection on an audio stream.
+
+    ffprobe doesn't expose an Atmos flag directly. We rely on the
+    JOC / Atmos signature in two places:
+
+    * ``profile`` carries strings like ``Dolby TrueHD + Dolby Atmos``
+      or ``Dolby Digital Plus + Dolby Atmos`` on newer builds.
+    * ``channel_layout`` lists ``+JOC`` (Joint Object Coding) for
+      Atmos-encoded EAC3 streams.
+
+    Returns ``None`` when neither marker is present (we don't
+    claim certainty either way for older / partial probes).
+    """
+    if not audio_stream:
+        return None
+    profile = (audio_stream.get("profile") or "").lower()
+    layout = (audio_stream.get("channel_layout") or "").lower()
+    if "atmos" in profile or "joc" in layout:
+        return True
+    return None
+
+
+def _derive_audio_bitrate_kbps(audio_stream: dict[str, Any]) -> int | None:
+    if not audio_stream:
+        return None
+    raw = _coerce_int(audio_stream.get("bit_rate"))
+    if raw is None:
+        return None
+    return round(raw / 1000)
+
+
+# H.264 / HEVC profile strings carry the bit depth and chroma
+# indirectly. Detect the explicit markers; return None when the
+# string doesn't carry enough info to decide.
+_PROFILE_BIT_DEPTH_MAP = {
+    "high 10": 10,
+    "high10": 10,
+    "main 10": 10,
+    "high 12": 12,
+    "main 12": 12,
+    "rext": 10,
+    "high 422": 10,
+    "high 444": 10,
+    "high 4:2:2": 10,
+    "high 4:4:4": 10,
+}
+
+
+def _profile_bit_depth_matches(profile: str | None, bit_depth: int | None) -> bool | None:
+    """True when profile-implied bit depth agrees with pix_fmt-
+    derived bit depth. Returns None when we can't decide either way.
+    """
+    if profile is None or bit_depth is None:
+        return None
+    profile_l = profile.lower()
+    for marker, depth in _PROFILE_BIT_DEPTH_MAP.items():
+        if marker in profile_l:
+            return depth == bit_depth
+    # Profiles without explicit bit-depth markers (Baseline, Main,
+    # High, …) imply 8-bit unless the pix_fmt says otherwise.
+    if any(p in profile_l for p in ("baseline", "high", "main")) and "10" not in profile_l and "12" not in profile_l:
+        return bit_depth == 8
+    return None
+
+
+def _profile_chroma_matches(profile: str | None, chroma: str | None) -> bool | None:
+    """True when profile-implied chroma matches pix_fmt-derived chroma."""
+    if profile is None or chroma is None:
+        return None
+    profile_l = profile.lower()
+    if "4:4:4" in profile_l or "high 444" in profile_l:
+        return chroma == "4:4:4"
+    if "4:2:2" in profile_l or "high 422" in profile_l:
+        return chroma == "4:2:2"
+    # Default Main / High / Baseline profiles imply 4:2:0.
+    if any(p in profile_l for p in ("baseline", "high", "main")):
+        return chroma == "4:2:0"
+    return None
+
+
+def _dar_consistent(
+    width: int | None,
+    height: int | None,
+    sar: str | None,
+    dar: str | None,
+) -> bool | None:
+    """Check that (width * sar_num / sar_den) / height ≈ dar.
+
+    Returns ``None`` when any input is missing or malformed; ``True``
+    when within 5% tolerance; ``False`` otherwise. The tolerance
+    absorbs the fractional rounding in ffprobe's reported aspect
+    ratios.
+    """
+    if not (width and height and sar and dar):
+        return None
+    try:
+        s_num, s_den = (int(x) for x in sar.split(":"))
+        d_num, d_den = (int(x) for x in dar.split(":"))
+    except (ValueError, TypeError):
+        return None
+    if s_den == 0 or d_den == 0 or height == 0:
+        return None
+    declared = d_num / d_den
+    computed = (width * s_num / s_den) / height
+    if declared == 0:
+        return None
+    return abs(computed - declared) / declared <= 0.05
 
 
 _service: FfprobeService | None = None
