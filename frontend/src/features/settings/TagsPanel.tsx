@@ -23,6 +23,7 @@ import { Pill } from "@/components/ui/Pill";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/States";
 import {
   useBulkDeleteTags,
+  useCreateTag,
   useTagSummary,
   type TagSummaryRow,
 } from "@/hooks/useTags";
@@ -36,9 +37,15 @@ export function TagsPanel() {
 
   const summary = useTagSummary();
   const del = useBulkDeleteTags();
+  // v1.10 sweep — operator-driven tag registration. The catalog
+  // previously surfaced only names already applied to a file, so
+  // there was no path to declare a tag *before* a rule applied it.
+  const createTag = useCreateTag();
 
   const [search, setSearch] = useState("");
   const [sourceFilter, setSourceFilter] = useState<string>("");
+  // v1.10 sweep — controlled input for the inline create row.
+  const [newTagName, setNewTagName] = useState("");
 
   const sources = useMemo(() => {
     const set = new Set<string>();
@@ -95,22 +102,82 @@ export function TagsPanel() {
   }
   const rows = summary.data ?? [];
 
+  const runCreate = async () => {
+    const name = newTagName.trim();
+    if (!name) return;
+    try {
+      await createTag.mutateAsync({ name });
+      setNewTagName("");
+      toast(`Tag “${name}” registered`, "ok");
+    } catch (e) {
+      toast(
+        `Create failed: ${(e as Error)?.message ?? "Unknown error"}`,
+        "error",
+      );
+    }
+  };
+
   return (
     <Card>
       <CardHead
         title="Tags"
         subtitle={
           rows.length === 0
-            ? "No tags yet — integrations and rules populate this list."
+            ? "No tags yet — register one below or wait for the first integration sync / rule run."
             : `${fmtNum(rows.length)} distinct tag${rows.length === 1 ? "" : "s"} across ${sources.length} source${sources.length === 1 ? "" : "s"}`
         }
       />
       <CardBody>
+        {/* v1.10 sweep — inline create-tag row. Admin-only because
+            the underlying POST /tags endpoint is admin-gated; the
+            block hides for non-admins so the affordance stays
+            honest about what they can do. */}
+        {isAdmin ? (
+          <div className="flex items-center gap-2 flex-wrap mb-3">
+            <input
+              type="text"
+              placeholder="Name a new tag…"
+              value={newTagName}
+              onChange={(e) => setNewTagName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  void runCreate();
+                }
+              }}
+              className="input min-w-[220px]"
+              aria-label="new tag name"
+              disabled={createTag.isPending}
+              maxLength={64}
+            />
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={() => void runCreate()}
+              disabled={createTag.isPending || !newTagName.trim()}
+              title="Register this tag in the catalog so it appears in the rule builder's autocomplete"
+            >
+              <Icon name="plus" size={11} />
+              <span className="ml-1">
+                {createTag.isPending ? "Creating…" : "Create tag"}
+              </span>
+            </Button>
+            <span className="text-[11.5px] text-muted-2">
+              Registered tags appear with a file count of 0 until a rule or
+              integration applies them.
+            </span>
+          </div>
+        ) : null}
+
         {rows.length === 0 ? (
           <EmptyState
             icon="folder"
-            title="No tags imported yet"
-            description="Tags appear here after the first integration sync or rule run."
+            title="No tags yet"
+            description={
+              isAdmin
+                ? "Register one above, or wait for the first integration sync / rule run."
+                : "Tags appear here after the first integration sync or rule run."
+            }
           />
         ) : (
           <div className="flex flex-col gap-3">

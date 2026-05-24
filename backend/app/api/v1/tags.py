@@ -26,7 +26,7 @@ from sqlalchemy import delete, func, select
 
 from app.api.auth_deps import AdminUser, CurrentUser
 from app.api.dependencies import SessionDep
-from app.models.tag import MediaTag
+from app.models.tag import MediaTag, TagDefinition
 
 router = APIRouter(prefix="/tags", tags=["tags"])
 
@@ -56,28 +56,103 @@ class TagDeleteResponse(BaseModel):
     deleted: int
 
 
+# v1.10 sweep — registry endpoints.
+class TagCreateRequest(BaseModel):
+    """Body for ``POST /tags``. Registers a new tag name in the
+    ``tag_definitions`` registry so it appears in the autocomplete
+    catalog before any rule has applied it to a file."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=64)
+    source: str = Field(default="manual", min_length=1, max_length=32)
+    description: str | None = Field(default=None, max_length=255)
+
+
+class TagDefinitionRead(BaseModel):
+    """Response shape for ``POST /tags`` and the registry slice
+    of ``GET /tags/summary``."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name: str
+    source: str
+    description: str | None
+
+
 @router.get(
     "",
     response_model=list[str],
-    summary="Distinct tag names across every file",
+    summary="Distinct tag names across every file + the registry",
 )
 async def list_tag_names(
     _user: CurrentUser, session: SessionDep
 ) -> list[str]:
-    """Return the sorted, distinct set of every tag name in use.
+    """Return the sorted, distinct set of every known tag name.
 
-    Includes manual tags, rule-applied tags, and tags synced from
-    integrations — the consumer (rule editor / automation form)
-    doesn't care about the source, only the names available for
-    matching. Tag casing is preserved as stored; "4K" and "4k"
-    surface as distinct entries (see Stage 13 guard rail).
+    v1.10 sweep — unions the live ``media_tags.name`` set with the
+    ``tag_definitions`` registry so a tag registered from the
+    Settings page or the rule builder shows up in the autocomplete
+    catalog even before any rule has applied it to a file.
+
+    Includes manual tags, rule-applied tags, registry entries, and
+    tags synced from integrations — the consumer (rule editor /
+    automation form / optimization page) doesn't care about the
+    source, only the names available for matching. Tag casing is
+    preserved as stored; "4K" and "4k" surface as distinct entries
+    (see Stage 13 guard rail).
     """
-    rows = (
-        await session.execute(
-            select(MediaTag.name).distinct().order_by(MediaTag.name)
-        )
+    applied = (
+        await session.execute(select(MediaTag.name).distinct())
     ).scalars().all()
-    return list(rows)
+    registered = (
+        await session.execute(select(TagDefinition.name).distinct())
+    ).scalars().all()
+    return sorted(set(applied) | set(registered))
+
+
+@router.post(
+    "",
+    response_model=TagDefinitionRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Register a tag in the catalog (admin)",
+)
+async def create_tag(
+    body: TagCreateRequest,
+    _admin: AdminUser,
+    session: SessionDep,
+) -> TagDefinitionRead:
+    """Register a new tag name in the ``tag_definitions`` registry.
+
+    Idempotent on ``name``: a duplicate request returns the existing
+    row rather than 409, so the rule builder's "create tag" button
+    is safe to call from a stale tab. Source defaults to ``manual``
+    because operator-driven registrations are the only path that
+    hits this endpoint; integration-synced tags land in
+    ``media_tags`` via the integration's own writer.
+
+    Admin-gated to match the existing delete endpoint — both touch
+    the catalog and a non-admin operator should suggest tag names
+    through a rule rather than mutate the registry directly.
+    """
+    existing = (
+        await session.execute(
+            select(TagDefinition).where(TagDefinition.name == body.name)
+        )
+    ).scalar_one_or_none()
+    if existing is not None:
+        return TagDefinitionRead.model_validate(existing)
+
+    row = TagDefinition(
+        name=body.name,
+        source=body.source,
+        description=body.description,
+    )
+    session.add(row)
+    await session.commit()
+    await session.refresh(row)
+    return TagDefinitionRead.model_validate(row)
 
 
 @router.get(
@@ -104,10 +179,29 @@ async def tag_summary(
         .group_by(MediaTag.name, MediaTag.source)
         .order_by(MediaTag.source, MediaTag.name)
     )
-    return [
+    rows = [
         TagSummaryRow(name=row.name, source=row.source, file_count=row.file_count)
         for row in result.all()
     ]
+    # v1.10 sweep — append registry entries that have no
+    # corresponding media_tags row yet (file_count=0). Operators
+    # who registered a tag for an upcoming rule should still see
+    # it in the management table; the file_count signals "not
+    # applied anywhere yet".
+    applied_pairs = {(r.name, r.source) for r in rows}
+    registry = (
+        await session.execute(
+            select(TagDefinition).order_by(TagDefinition.source, TagDefinition.name)
+        )
+    ).scalars().all()
+    for entry in registry:
+        if (entry.name, entry.source) in applied_pairs:
+            continue
+        rows.append(
+            TagSummaryRow(name=entry.name, source=entry.source, file_count=0)
+        )
+    rows.sort(key=lambda r: (r.source, r.name))
+    return rows
 
 
 @router.post(

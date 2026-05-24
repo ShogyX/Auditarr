@@ -18,11 +18,52 @@ export interface TagDeleteResponse {
   deleted: number;
 }
 
+// v1.10 sweep — registry types
+export interface TagCreateRequest {
+  name: string;
+  source?: string;
+  description?: string | null;
+}
+
+export interface TagDefinitionRead {
+  id: number;
+  name: string;
+  source: string;
+  description: string | null;
+}
+
+/** v1.10 sweep — flat list of known tag names. Unions
+ *  ``media_tags.name`` with the ``tag_definitions`` registry, so
+ *  operator-registered tags surface in the autocomplete catalog
+ *  before any rule has applied them. Used by the rule builder's
+ *  tag combobox and the Settings → Tags management page. */
+export function useTagNames() {
+  return useQuery({
+    queryKey: ["tags", "names"],
+    queryFn: () => apiClient.get<string[]>("/tags"),
+    staleTime: 30_000,
+  });
+}
+
 export function useTagSummary() {
   return useQuery({
     queryKey: ["tags", "summary"],
     queryFn: () => apiClient.get<TagSummaryRow[]>("/tags/summary"),
     staleTime: 30_000,
+  });
+}
+
+/** v1.10 sweep — register a tag in the catalog. Idempotent on name
+ *  (duplicate request returns the existing row), so the combobox's
+ *  "Create" affordance is safe to call from a stale tab. */
+export function useCreateTag() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: TagCreateRequest) =>
+      apiClient.post<TagDefinitionRead>("/tags", body),
+    onSuccess: () => {
+      invalidateRelated(qc, "tags");
+    },
   });
 }
 

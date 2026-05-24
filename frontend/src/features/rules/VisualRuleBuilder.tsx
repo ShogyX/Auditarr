@@ -27,10 +27,14 @@
 import { useMemo, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/Button";
+import { Combobox } from "@/components/ui/Combobox";
 import { Icon } from "@/components/ui/Icon";
 import { useIntegrations } from "@/hooks/useIntegrations";
 import { useMediaVocabulary, type MediaVocabulary } from "@/hooks/useMedia";
+import { useOptimizationProfiles } from "@/hooks/useOptimization";
+import { useCreateTag, useTagNames } from "@/hooks/useTags";
 import { cn } from "@/lib/cn";
+import { toast } from "@/lib/toast";
 import type {
   Action,
   AllOf,
@@ -989,6 +993,22 @@ function ActionArgInput({
       </label>
     );
   }
+
+  // v1.10 sweep — tag / profile action args render through the
+  // Combobox primitive so the operator picks from the live
+  // catalog instead of typing a freestyle string. The tag variant
+  // additionally exposes an inline "Create tag" affordance backed
+  // by ``POST /tags`` — registering a new tag while building the
+  // rule that will first apply it.
+  if (argKey === "tag") {
+    return <TagArgInput value={value} onChange={onChange} hint={argDef.hint} />;
+  }
+  if (argKey === "profile") {
+    return (
+      <ProfileArgInput value={value} onChange={onChange} hint={argDef.hint} />
+    );
+  }
+
   return (
     <label className="flex items-center gap-1.5 text-[11.5px] text-muted-2">
       {argKey}
@@ -997,6 +1017,77 @@ function ActionArgInput({
         value={String(value ?? "")}
         placeholder={argDef.hint}
         onChange={(e) => onChange(e.target.value)}
+      />
+    </label>
+  );
+}
+
+// v1.10 sweep — tag action arg renderer. Pulls the live tag
+// catalog via ``useTagNames``; ``onCreate`` calls ``POST /tags``
+// so an operator can register a new tag mid-rule.
+function TagArgInput({
+  value,
+  onChange,
+  hint,
+}: {
+  value: unknown;
+  onChange: (v: unknown) => void;
+  hint?: string;
+}) {
+  const tagNames = useTagNames();
+  const createTag = useCreateTag();
+  return (
+    <label className="flex items-center gap-1.5 text-[11.5px] text-muted-2">
+      tag
+      <Combobox
+        value={String(value ?? "")}
+        options={tagNames.data ?? []}
+        onChange={onChange}
+        onCreate={async (typed) => {
+          try {
+            await createTag.mutateAsync({ name: typed });
+            onChange(typed);
+            toast(`Tag “${typed}” registered`, "ok");
+          } catch (err) {
+            toast(
+              `Could not register tag: ${(err as Error)?.message ?? "Unknown error"}`,
+              "error",
+            );
+            throw err;
+          }
+        }}
+        placeholder={hint ?? "pick or create a tag"}
+        createNoun="tag"
+        ariaLabel="Tag name"
+      />
+    </label>
+  );
+}
+
+// v1.10 sweep — optimization profile action arg renderer. Pulls
+// the live profile list from ``useOptimizationProfiles``. No
+// inline create (profiles carry settings + integration routing —
+// authored in the Optimization page's profile dialog instead).
+function ProfileArgInput({
+  value,
+  onChange,
+  hint,
+}: {
+  value: unknown;
+  onChange: (v: unknown) => void;
+  hint?: string;
+}) {
+  const profiles = useOptimizationProfiles();
+  const options = (profiles.data ?? []).map((p) => p.name);
+  return (
+    <label className="flex items-center gap-1.5 text-[11.5px] text-muted-2">
+      profile
+      <Combobox
+        value={String(value ?? "")}
+        options={options}
+        onChange={onChange}
+        placeholder={hint ?? "pick an optimization profile"}
+        ariaLabel="Optimization profile"
       />
     </label>
   );
