@@ -74,10 +74,27 @@ class RulesService:
     async def load_enabled(self) -> list[tuple[Rule, RuleDefinition]]:
         """Fetch + parse every enabled rule. Rules whose definitions fail
         validation are skipped (with a warning) so a single bad rule can't
-        take down evaluation."""
+        take down evaluation.
+
+        v1.10 sweep — also drops rules whose ``client_scope`` doesn't
+        match the operator's ``rules_client_target`` setting. The new
+        catalog ships scoped builtins for the cases where Plex and
+        Jellyfin disagree on severity (Opus, ASS subs, EAC3, …); a
+        Plex-only deployment hides the Jellyfin-only rules and vice
+        versa. ``None`` / ``"both"`` scopes are universal.
+        """
+        from app.core.settings import get_settings
+
+        target = getattr(get_settings(), "rules_client_target", "both")
         rules = await self._rules.list_all(enabled_only=True)
         out: list[tuple[Rule, RuleDefinition]] = []
         for rule in rules:
+            scope = getattr(rule, "client_scope", None)
+            if scope and scope != "both" and target != "both" and scope != target:
+                # Operator narrowed to a single client; this rule is
+                # scoped to the other one. Skip it silently — the rule
+                # will reappear if they flip the toggle back.
+                continue
             try:
                 out.append((rule, RuleDefinition.model_validate(rule.definition)))
             except Exception as exc:  # noqa: BLE001

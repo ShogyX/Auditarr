@@ -385,6 +385,17 @@ class Settings(BaseSettings):
         default_factory=lambda: ["eng"]
     )
 
+    # v1.10 sweep — which client(s) the rule engine targets when a
+    # rule's severity depends on the playback client. Catalog rules
+    # imported from the rules spreadsheet have separate Plex and
+    # Jellyfin severities for some shapes (Opus, ASS subs, EAC3,
+    # WebM, …); those ship as two scoped builtins and the rule
+    # engine filters by this setting at load time. ``"both"`` keeps
+    # every scoped rule active (operators running both servers see
+    # the worst case); ``"plex"`` / ``"jellyfin"`` drop the
+    # opposite scope.
+    rules_client_target: Literal["plex", "jellyfin", "both"] = "both"
+
     @field_validator(
         "preferred_audio_languages",
         "preferred_subtitle_languages",

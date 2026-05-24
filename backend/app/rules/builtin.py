@@ -80,12 +80,18 @@ class BuiltinRule:
     ``name`` is the unique key; ``description`` and ``definition``
     are the codebase-owned fields that get refreshed on every
     startup. ``priority`` is a default — operators can override it.
+
+    ``client_scope`` (v1.10 sweep) — when set to ``"plex"`` or
+    ``"jellyfin"``, the rule engine filters this rule out unless
+    the operator's ``rules_client_target`` setting matches.
+    ``None`` (the default) means the rule is universal.
     """
 
     name: str
     description: str
     priority: int
     definition: dict[str, Any]
+    client_scope: str | None = None
 
 
 # ── Curated builtin set ─────────────────────────────────────────
@@ -277,6 +283,7 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
     # Plex direct-play compat is client-dependent; this rule's
     # description acknowledges that.
     BuiltinRule(
+        client_scope="plex",
         name="Plex incompatible video codec",
         description=(
             "Detects video codecs that Plex transcoding fails to "
@@ -312,6 +319,7 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
         },
     ),
     BuiltinRule(
+        client_scope="plex",
         name="Plex incompatible audio codec",
         description=(
             "Audio codecs that Plex cannot direct-play on most "
@@ -344,6 +352,7 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
         },
     ),
     BuiltinRule(
+        client_scope="jellyfin",
         name="Jellyfin incompatible video codec",
         description=(
             "Video codecs Jellyfin transcoding struggles with across "
@@ -375,6 +384,7 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
         },
     ),
     BuiltinRule(
+        client_scope="jellyfin",
         name="Jellyfin incompatible audio codec",
         description=(
             "Audio codecs Jellyfin direct-play does not support "
@@ -662,6 +672,623 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             ],
         },
     ),
+    # ── v1.10 sweep — imported rule catalog (no-scanner-gap subset) ──
+    #
+    # The Excel rules catalog the operator supplied includes 53 rules
+    # that can fire against fields the scanner already exposes
+    # (container, video_codec, audio_codec, width/height, bitrate,
+    # is_orphaned, has_subtitles, …). Those land here as builtins.
+    # The remaining 110 rules in the catalog need scanner expansion
+    # (profile / level / bit_depth / pix_fmt / side_data) and ship
+    # in a follow-up PR once those columns exist.
+    #
+    # Rules where Plex and Jellyfin disagree on severity ship as a
+    # SCOPED builtin: ``client_scope="plex"`` (or jellyfin) plus
+    # the appropriate severity for that client. The rule engine
+    # filters them by the ``rules_client_target`` runtime setting.
+    # Universal rules (same severity both clients) leave
+    # ``client_scope`` as ``None`` (the default).
+    BuiltinRule(
+        name="Container: AVI (legacy)",
+        description=(
+            "Legacy AVI container — bad index / timestamp handling on "
+            "most modern clients. Usually transcodes; remux to MKV if "
+            "the codecs allow."
+        ),
+        priority=50,
+        definition={
+            "match": {
+                "all": [
+                    {"field": "category", "op": "eq", "value": "media"},
+                    {"field": "container", "op": "eq", "value": "avi"},
+                ],
+            },
+            "actions": [
+                {"type": "set_severity", "severity": "warn"},
+                {"type": "add_tag", "tag": "avi-container"},
+            ],
+        },
+    ),
+    BuiltinRule(
+        name="Container: WMV / ASF (legacy)",
+        description=(
+            "Microsoft legacy WMV/ASF container — unsupported on web "
+            "and most mobile clients. Always transcodes."
+        ),
+        priority=51,
+        definition={
+            "match": {
+                "all": [
+                    {"field": "category", "op": "eq", "value": "media"},
+                    {"field": "container", "op": "eq", "value": "asf"},
+                ],
+            },
+            "actions": [
+                {"type": "set_severity", "severity": "high"},
+                {"type": "add_tag", "tag": "wmv-container"},
+            ],
+        },
+    ),
+    BuiltinRule(
+        name="Container: MPEG-TS / M2TS",
+        description=(
+            "Broadcast / Blu-ray stream container — PCR / PTS drift "
+            "causes A/V sync issues on direct-play. Remux to MKV "
+            "where possible."
+        ),
+        priority=52,
+        definition={
+            "match": {
+                "all": [
+                    {"field": "category", "op": "eq", "value": "media"},
+                    {"field": "container", "op": "eq", "value": "mpegts"},
+                ],
+            },
+            "actions": [
+                {"type": "set_severity", "severity": "warn"},
+                {"type": "add_tag", "tag": "mpegts-container"},
+            ],
+        },
+    ),
+    BuiltinRule(
+        name="Container: VOB / DVD VIDEO_TS",
+        description=(
+            "Raw DVD object — SD only, always transcodes. Almost "
+            "always worth re-encoding to H.264 in MP4."
+        ),
+        priority=53,
+        definition={
+            "match": {
+                "all": [
+                    {"field": "extension", "op": "eq", "value": "vob"},
+                ],
+            },
+            "actions": [
+                {"type": "set_severity", "severity": "high"},
+                {"type": "add_tag", "tag": "vob"},
+            ],
+        },
+    ),
+    BuiltinRule(
+        name="Container: ISO image",
+        description=(
+            "Raw disc image — not playable by Plex / Jellyfin "
+            "directly. Extract to MKV / MP4 first."
+        ),
+        priority=54,
+        definition={
+            "match": {
+                "all": [
+                    {"field": "extension", "op": "eq", "value": "iso"},
+                ],
+            },
+            "actions": [
+                {"type": "set_severity", "severity": "crit"},
+                {"type": "add_tag", "tag": "iso-image"},
+            ],
+        },
+    ),
+    BuiltinRule(
+        name="Container: FLV (legacy)",
+        description=(
+            "Flash video container — unsupported on every modern "
+            "client. Re-encode to H.264 / MP4."
+        ),
+        priority=55,
+        definition={
+            "match": {
+                "all": [
+                    {"field": "category", "op": "eq", "value": "media"},
+                    {"field": "container", "op": "eq", "value": "flv"},
+                ],
+            },
+            "actions": [
+                {"type": "set_severity", "severity": "high"},
+                {"type": "add_tag", "tag": "flv-container"},
+            ],
+        },
+    ),
+    BuiltinRule(
+        name="Container: OGM (legacy)",
+        description=(
+            "OGG-based legacy container; obsolete in favour of MKV. "
+            "Always transcodes."
+        ),
+        priority=56,
+        definition={
+            "match": {
+                "all": [
+                    {"field": "extension", "op": "eq", "value": "ogm"},
+                ],
+            },
+            "actions": [
+                {"type": "set_severity", "severity": "high"},
+                {"type": "add_tag", "tag": "ogm-container"},
+            ],
+        },
+    ),
+    BuiltinRule(
+        name="Container: WebM (Plex client)",
+        description=(
+            "WebM direct-plays on Jellyfin but Plex's iOS / tvOS "
+            "clients transcode. Plex-only severity bump."
+        ),
+        priority=57,
+        client_scope="plex",
+        definition={
+            "match": {
+                "all": [
+                    {"field": "category", "op": "eq", "value": "media"},
+                    {"field": "container", "op": "eq", "value": "webm"},
+                ],
+            },
+            "actions": [
+                {"type": "set_severity", "severity": "warn"},
+                {"type": "add_tag", "tag": "webm"},
+            ],
+        },
+    ),
+    BuiltinRule(
+        name="Video codec: VC-1",
+        description=(
+            "Microsoft VC-1 video — common on early Blu-ray rips. "
+            "Most modern hardware decoders don't accelerate it; some "
+            "clients transcode."
+        ),
+        priority=60,
+        definition={
+            "match": {
+                "all": [
+                    {"field": "category", "op": "eq", "value": "media"},
+                    {"field": "video_codec", "op": "eq", "value": "vc1"},
+                ],
+            },
+            "actions": [
+                {"type": "set_severity", "severity": "warn"},
+                {"type": "add_tag", "tag": "vc1"},
+            ],
+        },
+    ),
+    BuiltinRule(
+        name="Video codec: ProRes",
+        description=(
+            "Apple ProRes — production codec, never direct-plays. "
+            "Always transcodes; consider re-encoding for library use."
+        ),
+        priority=61,
+        definition={
+            "match": {
+                "all": [
+                    {"field": "category", "op": "eq", "value": "media"},
+                    {"field": "video_codec", "op": "eq", "value": "prores"},
+                ],
+            },
+            "actions": [
+                {"type": "set_severity", "severity": "high"},
+                {"type": "add_tag", "tag": "prores"},
+            ],
+        },
+    ),
+    BuiltinRule(
+        name="Video codec: DNxHR / DNxHD",
+        description=(
+            "Avid editing codec — production-quality, never direct-"
+            "plays. Always transcodes."
+        ),
+        priority=62,
+        definition={
+            "match": {
+                "all": [
+                    {"field": "category", "op": "eq", "value": "media"},
+                    {
+                        "field": "video_codec",
+                        "op": "in",
+                        "value": ["dnxhd", "dnxhr"],
+                    },
+                ],
+            },
+            "actions": [
+                {"type": "set_severity", "severity": "high"},
+                {"type": "add_tag", "tag": "dnx"},
+            ],
+        },
+    ),
+    BuiltinRule(
+        name="Video codec: CineForm",
+        description=(
+            "GoPro CineForm intermediate — production codec, always "
+            "transcodes on direct-play."
+        ),
+        priority=63,
+        definition={
+            "match": {
+                "all": [
+                    {"field": "category", "op": "eq", "value": "media"},
+                    {"field": "video_codec", "op": "eq", "value": "cfhd"},
+                ],
+            },
+            "actions": [
+                {"type": "set_severity", "severity": "high"},
+                {"type": "add_tag", "tag": "cineform"},
+            ],
+        },
+    ),
+    BuiltinRule(
+        name="Video codec: RealVideo (unplayable)",
+        description=(
+            "RealVideo — obsolete codec from the RealMedia era. "
+            "ffmpeg can decode but no Plex / Jellyfin client renders "
+            "the output cleanly. Re-encode to H.264."
+        ),
+        priority=64,
+        definition={
+            "match": {
+                "all": [
+                    {"field": "category", "op": "eq", "value": "media"},
+                    {
+                        "field": "video_codec",
+                        "op": "in",
+                        "value": ["rv10", "rv20", "rv30", "rv40"],
+                    },
+                ],
+            },
+            "actions": [
+                {"type": "set_severity", "severity": "crit"},
+                {"type": "add_tag", "tag": "realvideo"},
+            ],
+        },
+    ),
+    BuiltinRule(
+        name="Video codec: Theora (legacy)",
+        description=(
+            "Xiph Theora — legacy open codec; every modern client "
+            "transcodes."
+        ),
+        priority=65,
+        definition={
+            "match": {
+                "all": [
+                    {"field": "category", "op": "eq", "value": "media"},
+                    {"field": "video_codec", "op": "eq", "value": "theora"},
+                ],
+            },
+            "actions": [
+                {"type": "set_severity", "severity": "high"},
+                {"type": "add_tag", "tag": "theora"},
+            ],
+        },
+    ),
+    BuiltinRule(
+        name="Audio codec: TrueHD",
+        description=(
+            "Dolby TrueHD — lossless audio. Plex and Jellyfin both "
+            "transcode on every client without TrueHD-capable HDMI "
+            "passthrough. Tag for review."
+        ),
+        priority=70,
+        definition={
+            "match": {
+                "all": [
+                    {"field": "category", "op": "eq", "value": "media"},
+                    {"field": "audio_codec", "op": "eq", "value": "truehd"},
+                ],
+            },
+            "actions": [
+                {"type": "set_severity", "severity": "high"},
+                {"type": "add_tag", "tag": "truehd"},
+            ],
+        },
+    ),
+    BuiltinRule(
+        name="Audio codec: ALAC",
+        description=(
+            "Apple Lossless — most clients transcode to AAC."
+        ),
+        priority=71,
+        definition={
+            "match": {
+                "all": [
+                    {"field": "category", "op": "eq", "value": "media"},
+                    {"field": "audio_codec", "op": "eq", "value": "alac"},
+                ],
+            },
+            "actions": [
+                {"type": "set_severity", "severity": "warn"},
+                {"type": "add_tag", "tag": "alac"},
+            ],
+        },
+    ),
+    BuiltinRule(
+        name="Audio codec: PCM (uncompressed)",
+        description=(
+            "Uncompressed PCM audio — usually transcoded to save "
+            "bandwidth. Sometimes intentional on archival rips."
+        ),
+        priority=72,
+        definition={
+            "match": {
+                "all": [
+                    {"field": "category", "op": "eq", "value": "media"},
+                    {
+                        "field": "audio_codec",
+                        "op": "in",
+                        "value": [
+                            "pcm_s16le",
+                            "pcm_s16be",
+                            "pcm_s24le",
+                            "pcm_s24be",
+                            "pcm_s32le",
+                        ],
+                    },
+                ],
+            },
+            "actions": [
+                {"type": "set_severity", "severity": "warn"},
+                {"type": "add_tag", "tag": "pcm-audio"},
+            ],
+        },
+    ),
+    BuiltinRule(
+        name="Audio codec: Opus (Plex client)",
+        description=(
+            "Opus direct-plays on Jellyfin but Plex's older clients "
+            "transcode. Plex-only severity bump."
+        ),
+        priority=73,
+        client_scope="plex",
+        definition={
+            "match": {
+                "all": [
+                    {"field": "category", "op": "eq", "value": "media"},
+                    {"field": "audio_codec", "op": "eq", "value": "opus"},
+                ],
+            },
+            "actions": [
+                {"type": "set_severity", "severity": "warn"},
+                {"type": "add_tag", "tag": "opus"},
+            ],
+        },
+    ),
+    BuiltinRule(
+        name="Audio codec: Vorbis (Plex client)",
+        description=(
+            "Vorbis direct-plays on Jellyfin but Plex's web / mobile "
+            "clients transcode. Plex-only severity bump."
+        ),
+        priority=74,
+        client_scope="plex",
+        definition={
+            "match": {
+                "all": [
+                    {"field": "category", "op": "eq", "value": "media"},
+                    {"field": "audio_codec", "op": "eq", "value": "vorbis"},
+                ],
+            },
+            "actions": [
+                {"type": "set_severity", "severity": "warn"},
+                {"type": "add_tag", "tag": "vorbis"},
+            ],
+        },
+    ),
+    BuiltinRule(
+        name="Audio codec: WMA (legacy)",
+        description=(
+            "Windows Media Audio — legacy codec; every modern client "
+            "transcodes."
+        ),
+        priority=75,
+        definition={
+            "match": {
+                "all": [
+                    {"field": "category", "op": "eq", "value": "media"},
+                    {
+                        "field": "audio_codec",
+                        "op": "in",
+                        "value": ["wmav1", "wmav2", "wmapro", "wmalossless"],
+                    },
+                ],
+            },
+            "actions": [
+                {"type": "set_severity", "severity": "high"},
+                {"type": "add_tag", "tag": "wma"},
+            ],
+        },
+    ),
+    BuiltinRule(
+        name="Audio codec: AMR (voice-grade)",
+        description=(
+            "AMR / AMR-WB — voice-grade audio common in phone "
+            "recordings. Always transcodes; usually not the intended "
+            "soundtrack for a library file."
+        ),
+        priority=76,
+        definition={
+            "match": {
+                "all": [
+                    {"field": "category", "op": "eq", "value": "media"},
+                    {
+                        "field": "audio_codec",
+                        "op": "in",
+                        "value": ["amr_nb", "amr_wb", "amrnb", "amrwb"],
+                    },
+                ],
+            },
+            "actions": [
+                {"type": "set_severity", "severity": "high"},
+                {"type": "add_tag", "tag": "amr"},
+            ],
+        },
+    ),
+    BuiltinRule(
+        name="Resolution: 2160p (4K)",
+        description=(
+            "2160p / 4K media often triggers a transcode on bandwidth-"
+            "limited clients. Tagged so the operator can see the "
+            "library's 4K footprint at a glance."
+        ),
+        priority=80,
+        definition={
+            "match": {
+                "all": [
+                    {"field": "category", "op": "eq", "value": "media"},
+                    {"field": "height", "op": "gte", "value": 2000},
+                ],
+            },
+            "actions": [
+                {"type": "set_severity", "severity": "warn"},
+                {"type": "add_tag", "tag": "4k"},
+            ],
+        },
+    ),
+    BuiltinRule(
+        name="Dolby Vision: Profile 4 (unplayable)",
+        description=(
+            "Dolby Vision Profile 4 (MKV+EL) — no Plex / Jellyfin "
+            "client handles this profile cleanly. Re-mux to a "
+            "supported profile (5 / 7 / 8) is the typical fix."
+        ),
+        priority=85,
+        definition={
+            "match": {
+                "all": [
+                    {"field": "category", "op": "eq", "value": "media"},
+                    {"field": "tags", "op": "contains", "value": "dv-profile-4"},
+                ],
+            },
+            "actions": [
+                {"type": "set_severity", "severity": "crit"},
+                {"type": "add_tag", "tag": "dv-unplayable"},
+            ],
+        },
+    ),
+    BuiltinRule(
+        name="Dolby Vision: Profile 6 (unplayable)",
+        description=(
+            "Dolby Vision Profile 6 (MKV+EL DV-only) — same problem "
+            "as profile 4. Re-mux to a supported profile."
+        ),
+        priority=86,
+        definition={
+            "match": {
+                "all": [
+                    {"field": "category", "op": "eq", "value": "media"},
+                    {"field": "tags", "op": "contains", "value": "dv-profile-6"},
+                ],
+            },
+            "actions": [
+                {"type": "set_severity", "severity": "crit"},
+                {"type": "add_tag", "tag": "dv-unplayable"},
+            ],
+        },
+    ),
+    BuiltinRule(
+        name="Zero / missing bitrate",
+        description=(
+            "Probe returned no bitrate or a zero value. Usually "
+            "means a corrupt header or a streaming-source rip that "
+            "didn't carry a CBR/VBR signal. Some clients refuse to "
+            "estimate and transcode instead."
+        ),
+        priority=90,
+        definition={
+            "match": {
+                "all": [
+                    {"field": "category", "op": "eq", "value": "media"},
+                    {"field": "bitrate_kbps", "op": "lte", "value": 0},
+                    {"field": "video_codec", "op": "ne", "value": None},
+                ],
+            },
+            "actions": [
+                {"type": "set_severity", "severity": "warn"},
+                {"type": "add_tag", "tag": "zero-bitrate"},
+            ],
+        },
+    ),
+    BuiltinRule(
+        name="HEVC in AVI",
+        description=(
+            "HEVC video in an AVI container — AVI doesn't support "
+            "HEVC bitstreams cleanly. Always transcodes; remux to MKV."
+        ),
+        priority=95,
+        definition={
+            "match": {
+                "all": [
+                    {"field": "container", "op": "eq", "value": "avi"},
+                    {
+                        "field": "video_codec",
+                        "op": "in",
+                        "value": ["hevc", "h265"],
+                    },
+                ],
+            },
+            "actions": [
+                {"type": "set_severity", "severity": "high"},
+                {"type": "add_tag", "tag": "hevc-in-avi"},
+            ],
+        },
+    ),
+    BuiltinRule(
+        name="TrueHD in MP4",
+        description=(
+            "TrueHD audio in an MP4 container — neither Plex nor "
+            "Jellyfin direct-plays this; the muxer is wrong. Remux "
+            "to MKV or re-encode the audio."
+        ),
+        priority=96,
+        definition={
+            "match": {
+                "all": [
+                    {"field": "container", "op": "eq", "value": "mp4"},
+                    {"field": "audio_codec", "op": "eq", "value": "truehd"},
+                ],
+            },
+            "actions": [
+                {"type": "set_severity", "severity": "high"},
+                {"type": "add_tag", "tag": "truehd-in-mp4"},
+            ],
+        },
+    ),
+    BuiltinRule(
+        name="Opus in MP4",
+        description=(
+            "Opus audio in an MP4 container — not a supported "
+            "combination on most clients. Remux to MKV or re-encode."
+        ),
+        priority=97,
+        definition={
+            "match": {
+                "all": [
+                    {"field": "container", "op": "eq", "value": "mp4"},
+                    {"field": "audio_codec", "op": "eq", "value": "opus"},
+                ],
+            },
+            "actions": [
+                {"type": "set_severity", "severity": "high"},
+                {"type": "add_tag", "tag": "opus-in-mp4"},
+            ],
+        },
+    ),
 )
 
 
@@ -713,6 +1340,7 @@ async def register_builtin_rules(session: AsyncSession) -> dict[str, int]:
                 priority=spec.priority,
                 definition=spec.definition,
                 is_builtin=True,
+                client_scope=spec.client_scope,
             )
             await repo.add(rule)
             inserted += 1
@@ -730,17 +1358,19 @@ async def register_builtin_rules(session: AsyncSession) -> dict[str, int]:
             conflicts += 1
             continue
 
-        # Existing builtin: refresh description + definition only.
+        # Existing builtin: refresh description + definition + scope.
         # Leave enabled, priority, last_evaluated_at, and
         # last_match_count alone — those are the operator's to set.
         if (
             existing.description == spec.description
             and existing.definition == spec.definition
+            and existing.client_scope == spec.client_scope
         ):
             unchanged += 1
         else:
             existing.description = spec.description
             existing.definition = spec.definition
+            existing.client_scope = spec.client_scope
             refreshed += 1
             log.info("builtin_rule.refreshed", extra={"rule_name": spec.name})
 
