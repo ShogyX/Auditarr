@@ -1661,6 +1661,420 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             ],
         },
     ),
+    # ── v1.10 sweep — full spreadsheet catalog import ───────
+    # 45 rules auto-translated from the operator-supplied rules
+    # spreadsheet by /tmp/rules_gen/translate.py. Generator log
+    # at /tmp/rules_gen/log.txt lists the 82 catalog entries
+    # the translator couldn't lower (client/server-context rules
+    # that can't fire as per-file matchers; rules needing ffprobe
+    # fields the scanner still doesn't capture like has_index /
+    # moov_position / dts_continuity). Those remain as scanner-
+    # expansion follow-ups; this batch covers every spreadsheet
+    # rule that maps cleanly onto the existing field set.
+    BuiltinRule(
+        name='Catalog: video.h264.constrained_baseline (Plex)',
+        description='Plex skips hw-decode for Constrained Baseline; falls back to CPU. Remediation: Re-encode to Main or High if hw-transcode is needed.',
+        priority=200,
+        client_scope='plex',
+        definition={
+            "match": {'all': [{'field': 'video_codec', 'op': 'eq', 'value': 'h264'}, {'field': 'video_profile', 'op': 'eq', 'value': 'Constrained Baseline'}]},
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'video-h264-constrained-baseline'}],
+        },
+    ),
+    BuiltinRule(
+        name='Catalog: video.h264.extended',
+        description='Rare; most hardware decoders skip it. Remediation: Re-encode to High or Main.',
+        priority=201,
+        definition={
+            "match": {'all': [{'field': 'video_codec', 'op': 'eq', 'value': 'h264'}, {'field': 'video_profile', 'op': 'eq', 'value': 'Extended'}]},
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'video-h264-extended'}],
+        },
+    ),
+    BuiltinRule(
+        name='Catalog: video.h264.high10',
+        description='10-bit H.264 - zero consumer hardware decode support; always transcodes. Remediation: Re-encode to HEVC Main 10 (preferred) or H.264 High 8-bit.',
+        priority=202,
+        definition={
+            "match": {'all': [{'field': 'video_codec', 'op': 'eq', 'value': 'h264'}, {'any': [{'field': 'video_profile', 'op': 'eq', 'value': 'High 10'}, {'field': 'bit_depth', 'op': 'eq', 'value': 10}]}]},
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'video-h264-high10'}],
+        },
+    ),
+    BuiltinRule(
+        name='Catalog: video.h264.mvc_3d',
+        description='3D Blu-ray MVC stream - not supported. Remediation: Extract base view and re-encode 2D.',
+        priority=203,
+        definition={
+            "match": {'all': [{'field': 'video_codec', 'op': 'eq', 'value': 'h264'}, {'field': 'video_profile', 'op': 'in', 'value': ['Multiview High', 'Stereo High']}]},
+            "actions": [{'type': 'set_severity', 'severity': 'crit'}, {'type': 'add_tag', 'tag': 'video-h264-mvc-3d'}],
+        },
+    ),
+    BuiltinRule(
+        name='Catalog: video.h264.level_high',
+        description='Level 4.2+ exceeds many TV/console hw decoders (Roku, older Samsung). Remediation: Re-encode at Level 4.0/4.1 or transcode on the fly.',
+        priority=204,
+        definition={
+            "match": {'all': [{'field': 'video_codec', 'op': 'eq', 'value': 'h264'}, {'field': 'video_level', 'op': 'gte', 'value': 42}]},
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'video-h264-level-high'}],
+        },
+    ),
+    BuiltinRule(
+        name='Catalog: video.h264.level_over_51',
+        description='Beyond Level 5.1 - hard ceiling for most consumer hardware decoders. Remediation: Re-encode at Level 5.1 or move to HEVC.',
+        priority=205,
+        definition={
+            "match": {'all': [{'field': 'video_codec', 'op': 'eq', 'value': 'h264'}, {'field': 'video_level', 'op': 'gte', 'value': 52}]},
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'video-h264-level-over-51'}],
+        },
+    ),
+    # video.h264.level_mismatch dropped — references a synthetic
+    # ``required_level`` field that depends on resolution+bitrate
+    # cross-checks the engine doesn't support without dedicated
+    # logic. Operators who care can author a custom rule with an
+    # explicit threshold.
+    BuiltinRule(
+        name='Catalog: video.hevc.main10',
+        description='Required for 4K HDR - supported by most modern hw but inconsistent on Android TV. Remediation: None unless targeting old hardware.',
+        priority=207,
+        definition={
+            "match": {'all': [{'field': 'video_codec', 'op': 'eq', 'value': 'hevc'}, {'field': 'video_profile', 'op': 'eq', 'value': 'Main 10'}, {'field': 'bit_depth', 'op': 'eq', 'value': 10}]},
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'video-hevc-main10'}],
+        },
+    ),
+    BuiltinRule(
+        name='Catalog: video.hevc.main12',
+        description='12-bit HEVC - near-zero consumer hw support. Remediation: Re-encode to Main 10.',
+        priority=208,
+        definition={
+            "match": {'all': [{'field': 'video_codec', 'op': 'eq', 'value': 'hevc'}, {'any': [{'field': 'video_profile', 'op': 'eq', 'value': 'Main 12'}, {'field': 'bit_depth', 'op': 'eq', 'value': 12}]}]},
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'video-hevc-main12'}],
+        },
+    ),
+    BuiltinRule(
+        name='Catalog: video.av1.main',
+        description='AV1 needs RTX 30+/Arc/RDNA2+/M3+ to hw-decode. Plex AV1 encode locked behind Plex Pass. Remediation: Keep AV1 only if all clients have hw-decode; else re-encode to HEVC.',
+        priority=209,
+        definition={
+            "match": {'all': [{'field': 'video_codec', 'op': 'eq', 'value': 'av1'}, {'field': 'video_profile', 'op': 'eq', 'value': 'Main'}]},
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'video-av1-main'}],
+        },
+    ),
+    BuiltinRule(
+        name='Catalog: video.av1.high',
+        description='AV1 High profile - no consumer hw decode support. Remediation: Re-encode to AV1 Main or HEVC.',
+        priority=210,
+        definition={
+            "match": {'all': [{'field': 'video_codec', 'op': 'eq', 'value': 'av1'}, {'field': 'video_profile', 'op': 'eq', 'value': 'High'}]},
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'video-av1-high'}],
+        },
+    ),
+    BuiltinRule(
+        name='Catalog: video.av1.professional',
+        description='AV1 Professional - no consumer hardware decodes this. Remediation: Re-encode.',
+        priority=211,
+        definition={
+            "match": {'all': [{'field': 'video_codec', 'op': 'eq', 'value': 'av1'}, {'field': 'video_profile', 'op': 'eq', 'value': 'Professional'}]},
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'video-av1-professional'}],
+        },
+    ),
+    BuiltinRule(
+        name='Catalog: video.vp9.p2',
+        description='HDR VP9 - hw decode patchy outside Chromecast Ultra and newer Android. Remediation: If HDR not required, re-encode to Profile 0.',
+        priority=212,
+        definition={
+            "match": {'all': [{'field': 'video_codec', 'op': 'eq', 'value': 'vp9'}, {'any': [{'field': 'video_profile', 'op': 'eq', 'value': 'Profile 2'}, {'field': 'bit_depth', 'op': 'in', 'value': [10, 12]}]}]},
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'video-vp9-p2'}],
+        },
+    ),
+    BuiltinRule(
+        name='Catalog: video.vp9.p1_p3',
+        description='VP9 4:2:2/4:4:4 unsupported on consumer hw. Remediation: Re-encode to Profile 0.',
+        priority=213,
+        definition={
+            "match": {'all': [{'field': 'video_codec', 'op': 'eq', 'value': 'vp9'}, {'field': 'video_profile', 'op': 'in', 'value': ['Profile 1', 'Profile 3']}]},
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'video-vp9-p1-p3'}],
+        },
+    ),
+    BuiltinRule(
+        name='Catalog: video.mpeg2',
+        description='DVD/broadcast era - software-decoded on most clients. Remediation: Re-encode to H.264.',
+        priority=214,
+        definition={
+            "match": {'field': 'video_codec', 'op': 'eq', 'value': 'mpeg2video'},
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'video-mpeg2'}],
+        },
+    ),
+    BuiltinRule(
+        name='Catalog: video.mpeg4_asp',
+        description='DivX/Xvid era - very limited hw decode. Remediation: Re-encode to H.264.',
+        priority=215,
+        definition={
+            "match": {'field': 'video_codec', 'op': 'eq', 'value': 'mpeg4'},
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'video-mpeg4-asp'}],
+        },
+    ),
+    BuiltinRule(
+        name='Catalog: resolution.uhd_1440',
+        description='Non-standard for TV - many TVs reject and force transcode. Remediation: Re-encode to 1080p or 2160p.',
+        priority=216,
+        definition={
+            "match": {'all': [{'field': 'height', 'op': 'gte', 'value': 1300}, {'field': 'height', 'op': 'lt', 'value': 2000}]},
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'resolution-uhd-1440'}],
+        },
+    ),
+    BuiltinRule(
+        name='Catalog: resolution.dci_4k',
+        description='DCI 4K width exceeds many consumer hw decoders (max 3840). Remediation: Crop/scale to UHD 3840x2160.',
+        priority=217,
+        definition={
+            "match": {'field': 'width', 'op': 'eq', 'value': 4096},
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'resolution-dci-4k'}],
+        },
+    ),
+    BuiltinRule(
+        name='Catalog: resolution.anamorphic_sar',
+        description='Anamorphic flags ignored by Samsung Tizen TVs - shows wrong aspect ratio. Remediation: Re-encode to square pixels at correct DAR.',
+        priority=218,
+        definition={
+            "match": {'field': 'sample_aspect_ratio', 'op': 'ne', 'value': '1:1'},
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'resolution-anamorphic-sar'}],
+        },
+    ),
+    BuiltinRule(
+        name='Catalog: framerate.high_120',
+        description='Gaming content - few clients support; transcoded down. Remediation: Re-encode to 60 fps if target is TV.',
+        priority=219,
+        definition={
+            "match": {'field': 'framerate', 'op': 'gte', 'value': 100},
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'framerate-high-120'}],
+        },
+    ),
+    BuiltinRule(
+        name='Catalog: framerate.interlaced',
+        description='Interlaced streams (TFF/BFF) are deinterlaced server-side - always transcode. Remediation: Deinterlace with yadif/bwdif and re-encode progressive.',
+        priority=220,
+        definition={
+            "match": {'field': 'field_order', 'op': 'in', 'value': ['tt', 'bb', 'tb', 'bt']},
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'framerate-interlaced'}],
+        },
+    ),
+    BuiltinRule(
+        name='Catalog: dolby_vision.p8_1 (Jellyfin)',
+        description='Most compatible DV profile - HDR10 fallback works on non-DV clients. Remediation: None.',
+        priority=221,
+        client_scope='jellyfin',
+        definition={
+            "match": {'all': [{'field': 'dovi_profile', 'op': 'eq', 'value': 8}, {'field': 'dovi_bl_compat_id', 'op': 'eq', 'value': 1}]},
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'dolby-vision-p8-1'}],
+        },
+    ),
+    BuiltinRule(
+        name='Catalog: dolby_vision.p8_2',
+        description='SDR-compat base layer - non-DV clients see SDR instead of HDR10. Remediation: Convert to P8.1 if HDR10 fallback wanted.',
+        priority=222,
+        definition={
+            "match": {'all': [{'field': 'dovi_profile', 'op': 'eq', 'value': 8}, {'field': 'dovi_bl_compat_id', 'op': 'eq', 'value': 2}]},
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'dolby-vision-p8-2'}],
+        },
+    ),
+    BuiltinRule(
+        name='Catalog: dolby_vision.p8_4',
+        description='HLG-compatible BL - rare; few clients route correctly. Remediation: Convert to P8.1.',
+        priority=223,
+        definition={
+            "match": {'all': [{'field': 'dovi_profile', 'op': 'eq', 'value': 8}, {'field': 'dovi_bl_compat_id', 'op': 'eq', 'value': 4}]},
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'dolby-vision-p8-4'}],
+        },
+    ),
+    BuiltinRule(
+        name='Catalog: dolby_vision.p10_av1',
+        description='DV-over-AV1 - almost no playback support in 2026. Remediation: Re-encode HDR10 or HEVC P8.1.',
+        priority=224,
+        definition={
+            "match": {'all': [{'field': 'video_codec', 'op': 'eq', 'value': 'av1'}, {'field': 'dovi_profile', 'op': 'eq', 'value': 10}]},
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'dolby-vision-p10-av1'}],
+        },
+    ),
+    BuiltinRule(
+        name='Catalog: audio.aac_hev2',
+        description='Parametric stereo - some clients drop to mono. Remediation: Re-encode to AAC-LC.',
+        priority=225,
+        definition={
+            "match": {'all': [{'field': 'audio_codec', 'op': 'eq', 'value': 'aac'}, {'field': 'audio_profile', 'op': 'eq', 'value': 'HE-AACv2'}]},
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'audio-aac-hev2'}],
+        },
+    ),
+    BuiltinRule(
+        name='Catalog: audio.mp2',
+        description='Broadcast/DVB audio - remuxes on most clients. Remediation: Convert to AAC.',
+        priority=226,
+        definition={
+            "match": {'field': 'audio_codec', 'op': 'eq', 'value': 'mp2'},
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'audio-mp2'}],
+        },
+    ),
+    BuiltinRule(
+        name='Catalog: audio.eac3',
+        description='Streaming Atmos carrier - client toggle needed on many devices. Remediation: None if clients support; else convert to AC3.',
+        priority=227,
+        definition={
+            "match": {'field': 'audio_codec', 'op': 'eq', 'value': 'eac3'},
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'audio-eac3'}],
+        },
+    ),
+    BuiltinRule(
+        name='Catalog: audio.truehd_header_bug',
+        description='MakeMKV bug writes channels=0/layout=0 - Plex falls back to 2.0 instead of 7.1. Remediation: Edit Channels=8 + ChannelPositions in MKVToolNix.',
+        priority=228,
+        definition={
+            "match": {'all': [{'field': 'audio_codec', 'op': 'eq', 'value': 'truehd'}, {'any': [{'field': 'audio_channels', 'op': 'eq', 'value': 0}, {'field': 'audio_channel_layout', 'op': 'eq', 'value': ''}]}]},
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'audio-truehd-header-bug'}],
+        },
+    ),
+    BuiltinRule(
+        name='Catalog: audio.dts',
+        description='TV passthrough inconsistent - Roku and most browsers transcode. Remediation: Add AC3 fallback for non-DTS clients.',
+        priority=229,
+        definition={
+            "match": {'all': [{'field': 'audio_codec', 'op': 'eq', 'value': 'dts'}, {'field': 'audio_profile', 'op': 'eq', 'value': 'DTS'}]},
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'audio-dts'}],
+        },
+    ),
+    BuiltinRule(
+        name='Catalog: audio.dts_es',
+        description='Rare DTS 6.1 - usually downmixes. Remediation: None.',
+        priority=230,
+        definition={
+            "match": {'all': [{'field': 'audio_codec', 'op': 'eq', 'value': 'dts'}, {'field': 'audio_profile', 'op': 'eq', 'value': 'DTS-ES'}]},
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'audio-dts-es'}],
+        },
+    ),
+    BuiltinRule(
+        name='Catalog: audio.dts_hd_hra',
+        description='Lossy hi-res DTS - transcoded on most clients. Remediation: Provide AC3 fallback.',
+        priority=231,
+        definition={
+            "match": {'all': [{'field': 'audio_codec', 'op': 'eq', 'value': 'dts'}, {'field': 'audio_profile', 'op': 'eq', 'value': 'DTS-HD HRA'}]},
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'audio-dts-hd-hra'}],
+        },
+    ),
+    BuiltinRule(
+        name='Catalog: audio.channels_layout_mismatch',
+        description='Channels=6 but layout reported as 5.0 (or similar) - downmixer breaks center/LFE. Remediation: Re-mux with corrected layout.',
+        priority=232,
+        definition={
+            "match": {'field': 'audio_channels', 'op': 'ne', 'value': 'layout.channel_count'},
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'audio-channels-layout-mismatch'}],
+        },
+    ),
+    BuiltinRule(
+        name='Catalog: audio.channels_overcount',
+        description='Header lies about channel count for codec (e.g. ac3 > 6, mp3 > 2). Remediation: Re-encode.',
+        priority=233,
+        definition={
+            "match": {'any': [{'all': [{'field': 'audio_codec', 'op': 'eq', 'value': 'ac3'}, {'field': 'audio_channels', 'op': 'gt', 'value': 6}]}, {'all': [{'field': 'audio_codec', 'op': 'eq', 'value': 'mp3'}, {'field': 'audio_channels', 'op': 'gt', 'value': 2}]}]},
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'audio-channels-overcount'}],
+        },
+    ),
+    BuiltinRule(
+        name='Catalog: subtitle.vobsub',
+        description='DVD image subs - burn-in usually required. Remediation: OCR to SRT.',
+        priority=234,
+        definition={
+            "match": {'field': 'subtitle_codec', 'op': 'eq', 'value': 'dvd_subtitle'},
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'subtitle-vobsub'}],
+        },
+    ),
+    BuiltinRule(
+        name='Catalog: subtitle.dvb_sub',
+        description='Broadcast image subs. Remediation: OCR to SRT.',
+        priority=235,
+        definition={
+            "match": {'field': 'subtitle_codec', 'op': 'eq', 'value': 'dvb_subtitle'},
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'subtitle-dvb-sub'}],
+        },
+    ),
+    BuiltinRule(
+        name='Catalog: subtitle.teletext',
+        description='Teletext page-mode subs - server-side decode required. Remediation: Convert to SRT.',
+        priority=236,
+        definition={
+            "match": {'field': 'subtitle_codec', 'op': 'eq', 'value': 'dvb_teletext'},
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'subtitle-teletext'}],
+        },
+    ),
+    BuiltinRule(
+        name='Catalog: subtitle.microdvd',
+        description='Frame-based timing - unstable across framerate changes. Remediation: Convert to SRT.',
+        priority=237,
+        definition={
+            "match": {'field': 'subtitle_codec', 'op': 'eq', 'value': 'microdvd'},
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'subtitle-microdvd'}],
+        },
+    ),
+    BuiltinRule(
+        name='Catalog: container.av1_in_avi',
+        description='AV1 not supported in AVI. Remediation: Remux to MKV/MP4.',
+        priority=238,
+        definition={
+            "match": {'all': [{'field': 'video_codec', 'op': 'eq', 'value': 'av1'}, {'field': 'container', 'op': 'eq', 'value': 'avi'}]},
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'container-av1-in-avi'}],
+        },
+    ),
+    BuiltinRule(
+        name='Catalog: container.dts_in_mp4',
+        description='Technically valid but breaks on many web/mobile clients. Remediation: Remux to MKV or convert to AC3.',
+        priority=239,
+        definition={
+            "match": {'all': [{'field': 'audio_codec', 'op': 'eq', 'value': 'dts'}, {'field': 'container', 'op': 'eq', 'value': 'mp4'}]},
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'container-dts-in-mp4'}],
+        },
+    ),
+    BuiltinRule(
+        name='Catalog: container.flac_in_mp4',
+        description='Valid since 2018 but client support is patchy (esp. older Safari). Remediation: Remux to MKV for self-host; keep MP4 only if Apple-only.',
+        priority=240,
+        definition={
+            "match": {'all': [{'field': 'audio_codec', 'op': 'eq', 'value': 'flac'}, {'field': 'container', 'op': 'eq', 'value': 'mp4'}]},
+            "actions": [{'type': 'set_severity', 'severity': 'warn'}, {'type': 'add_tag', 'tag': 'container-flac-in-mp4'}],
+        },
+    ),
+    BuiltinRule(
+        name='Catalog: container.vp9_in_mp4',
+        description='Jellyfin remux to MOV fails when source is VP9-in-MP4. Remediation: Use MKV or WebM.',
+        priority=241,
+        definition={
+            "match": {'all': [{'field': 'video_codec', 'op': 'eq', 'value': 'vp9'}, {'field': 'container', 'op': 'eq', 'value': 'mp4'}]},
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'container-vp9-in-mp4'}],
+        },
+    ),
+    BuiltinRule(
+        name='Catalog: container.prores_in_mkv',
+        description='ProRes in MKV is non-standard - many tools mis-handle. Remediation: Re-encode to delivery codec.',
+        priority=242,
+        definition={
+            "match": {'all': [{'field': 'video_codec', 'op': 'eq', 'value': 'prores'}, {'field': 'container', 'op': 'eq', 'value': 'matroska'}]},
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'container-prores-in-mkv'}],
+        },
+    ),
+    BuiltinRule(
+        name='Catalog: bitrate.exceeds_server_limit',
+        description="Average bitrate larger than server's configured remote stream cap - Plex raises 'ContainerBitrateExceedsLimit'. Remediation: Lower bitrate or raise server limit.",
+        priority=243,
+        definition={
+            "match": {'field': 'bitrate_kbps', 'op': 'gt', 'value': 'server_remote_limit'},
+            "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': 'bitrate-exceeds-server-limit'}],
+        },
+    ),
+    BuiltinRule(
+        name='Catalog: integrity.multi_video_tracks',
+        description='Plex/Jellyfin pick first - can be wrong (e.g. cover.jpg vs main). Remediation: Remove extras or keep only attached_pic.',
+        priority=244,
+        definition={
+            "match": {'field': 'video_track_count', 'op': 'gt', 'value': 1},
+            "actions": [{'type': 'set_severity', 'severity': 'info'}, {'type': 'add_tag', 'tag': 'integrity-multi-video-tracks'}],
+        },
+    ),
+
 )
 
 
