@@ -199,6 +199,7 @@ export function FilesPage() {
                 hasSubtitles: s.hasSubtitles,
                 resolutionBucket: s.resolutionBucket,
                 filenameSearch: s.perColumnFilters.filename ?? "",
+                scope: s.scope,
               }}
               filterActions={{
                 cycleSeverity: s.cycleSeverity,

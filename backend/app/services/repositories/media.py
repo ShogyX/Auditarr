@@ -11,7 +11,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Literal
 
-from sqlalchemy import and_, func, select, update
+from sqlalchemy import and_, func, nullslast, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.media import MediaFile
@@ -597,6 +597,16 @@ class MediaRepository:
             effective = _SORT_COLUMN_ALIASES.get(filt.sort, filt.sort)
             column = getattr(MediaFile, effective)
             direction = column.desc() if filt.sort_dir == "desc" else column.asc()
+            # Wrap in ``nullslast`` so nullable columns (vt_status,
+            # video_codec, container, extension, …) put unscanned /
+            # missing rows at the bottom regardless of direction or
+            # database engine. SQLite and Postgres disagree on the
+            # default NULL collation; the SORTABLE_COLUMNS comment
+            # for ``vt_status`` promises this and operators rely on
+            # it to keep "no verdict yet" rows out of the way.
+            # No-op for non-nullable columns since there are no NULLs
+            # to place.
+            direction = nullslast(direction)
             # Always include a stable secondary sort by ``path`` so two
             # rows with identical primary values come back in a
             # deterministic order — critical for keyset-free offset

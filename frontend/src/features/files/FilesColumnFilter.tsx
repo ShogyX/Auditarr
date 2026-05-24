@@ -39,7 +39,10 @@ import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { EmptyState, LoadingState } from "@/components/ui/States";
-import { useMediaDistinct } from "@/hooks/useMediaDistinct";
+import {
+  useMediaDistinct,
+  type DistinctScope,
+} from "@/hooks/useMediaDistinct";
 import { cn } from "@/lib/cn";
 
 // ── Tri-state per-value selection ────────────────────────────
@@ -101,6 +104,15 @@ export interface FilesColumnFilterProps {
   values?: FixedValueOption[];
   /** Optional library scope for the distinct fetch. */
   libraryId?: string | null;
+  /** Mirrors the Files page scope tri-state. Forwarded to
+   *  ``useMediaDistinct`` so the popover's available values
+   *  reflect the same scope the table is showing — switching to
+   *  non-media reveals subtitle / nfo / jpg extensions instead
+   *  of just the media set. */
+  distinctScope?: DistinctScope | null;
+  /** Comma-separated category list to scope the popover by
+   *  (overrides ``distinctScope``). */
+  distinctCategory?: string | null;
   /** Current state per value. The popover walks each option's
    *  ``value`` through this map; missing entries are treated as
    *  ``"off"``. */
@@ -415,6 +427,8 @@ function ValuesInner({
   field,
   values,
   libraryId = null,
+  distinctScope = null,
+  distinctCategory = null,
   valueState,
   onCycleValue,
   allowExclude = true,
@@ -433,6 +447,8 @@ function ValuesInner({
     libraryId,
     prefix: debounced || null,
     enabled: !!field,
+    scope: distinctScope,
+    category: distinctCategory,
   });
 
   // Resolve the value list for the rows. Either backend-distinct

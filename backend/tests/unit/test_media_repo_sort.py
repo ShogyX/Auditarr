@@ -85,6 +85,7 @@ async def _add_file(
     severity_rank: int = 10,
     video_codec: str | None = "hevc",
     container: str | None = "matroska",
+    vt_status: str | None = None,
 ) -> MediaFile:
     mf = MediaFile(
         id=file_id,
@@ -100,6 +101,7 @@ async def _add_file(
         severity_rank=severity_rank,
         video_codec=video_codec,
         container=container,
+        vt_status=vt_status,
     )
     session.add(mf)
     await session.flush()
@@ -215,6 +217,67 @@ async def test_sort_path_tiebreak_is_stable(session: AsyncSession) -> None:
         "/srv/media/b.mkv",
         "/srv/media/c.mkv",
     ]
+
+
+# ── nullable column sorting (vt_status) ──────────────────────────
+@pytest.mark.asyncio
+async def test_sort_by_vt_status_keeps_nulls_last_asc(
+    session: AsyncSession,
+) -> None:
+    """``vt_status`` is nullable — NULL means "never scanned". The
+    SORTABLE_COLUMNS comment promises the order_by builder pins
+    unscanned rows at the bottom regardless of direction. SQLite's
+    default puts NULLs first, so this asserts the explicit
+    ``nullslast`` wrap is doing its job."""
+    await _seed_library(session)
+    await _add_file(
+        session, file_id="f1", path="/srv/media/1.mkv", vt_status="clean"
+    )
+    await _add_file(
+        session, file_id="f2", path="/srv/media/2.mkv", vt_status=None
+    )
+    await _add_file(
+        session,
+        file_id="f3",
+        path="/srv/media/3.mkv",
+        vt_status="malicious",
+    )
+
+    page = await MediaRepository(session).list(
+        filt=MediaFilter(sort="vt_status", sort_dir="asc"),
+    )
+    statuses = [m.vt_status for m in page.items]
+    # Non-null values sorted ascending; NULL (unscanned) at the end.
+    assert statuses == ["clean", "malicious", None]
+
+
+@pytest.mark.asyncio
+async def test_sort_by_vt_status_keeps_nulls_last_desc(
+    session: AsyncSession,
+) -> None:
+    """Same contract in descending order — operators want unscanned
+    rows out of the way regardless of direction, otherwise flipping
+    the sort puts every unscanned file at the top."""
+    await _seed_library(session)
+    await _add_file(
+        session, file_id="f1", path="/srv/media/1.mkv", vt_status="clean"
+    )
+    await _add_file(
+        session, file_id="f2", path="/srv/media/2.mkv", vt_status=None
+    )
+    await _add_file(
+        session,
+        file_id="f3",
+        path="/srv/media/3.mkv",
+        vt_status="malicious",
+    )
+
+    page = await MediaRepository(session).list(
+        filt=MediaFilter(sort="vt_status", sort_dir="desc"),
+    )
+    statuses = [m.vt_status for m in page.items]
+    # Non-null values sorted descending; NULL still at the end.
+    assert statuses == ["malicious", "clean", None]
 
 
 # ── scope tri-state ──────────────────────────────────────────────
