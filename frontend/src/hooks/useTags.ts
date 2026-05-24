@@ -18,10 +18,13 @@ export interface TagDeleteResponse {
   deleted: number;
 }
 
-// v1.10 sweep — registry types
+// v1.10 sweep — registry types.
+// Review follow-up — ``source`` is owned server-side and locked
+// to ``"manual"`` for this endpoint (the backend rejects callers
+// who try to set it). Dropping the optional field from the
+// request type keeps the call site honest.
 export interface TagCreateRequest {
   name: string;
-  source?: string;
   description?: string | null;
 }
 

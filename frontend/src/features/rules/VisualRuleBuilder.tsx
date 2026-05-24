@@ -35,6 +35,7 @@ import { useOptimizationProfiles } from "@/hooks/useOptimization";
 import { useCreateTag, useTagNames } from "@/hooks/useTags";
 import { cn } from "@/lib/cn";
 import { toast } from "@/lib/toast";
+import { useAuthStore } from "@/stores/authStore";
 import type {
   Action,
   AllOf,
@@ -1025,6 +1026,12 @@ function ActionArgInput({
 // v1.10 sweep — tag action arg renderer. Pulls the live tag
 // catalog via ``useTagNames``; ``onCreate`` calls ``POST /tags``
 // so an operator can register a new tag mid-rule.
+//
+// Review follow-up — ``POST /tags`` is admin-only. Showing the
+// "+ Create tag: X" affordance to non-admins lets them click it,
+// hit a 403, and re-open the dropdown for another retry that
+// will hit the same 403. Hide the affordance for non-admins
+// (they can still pick from the existing catalog).
 function TagArgInput({
   value,
   onChange,
@@ -1036,6 +1043,7 @@ function TagArgInput({
 }) {
   const tagNames = useTagNames();
   const createTag = useCreateTag();
+  const isAdmin = useAuthStore((s) => s.user?.role === "admin");
   return (
     <label className="flex items-center gap-1.5 text-[11.5px] text-muted-2">
       tag
@@ -1043,20 +1051,26 @@ function TagArgInput({
         value={String(value ?? "")}
         options={tagNames.data ?? []}
         onChange={onChange}
-        onCreate={async (typed) => {
-          try {
-            await createTag.mutateAsync({ name: typed });
-            onChange(typed);
-            toast(`Tag “${typed}” registered`, "ok");
-          } catch (err) {
-            toast(
-              `Could not register tag: ${(err as Error)?.message ?? "Unknown error"}`,
-              "error",
-            );
-            throw err;
-          }
-        }}
-        placeholder={hint ?? "pick or create a tag"}
+        onCreate={
+          isAdmin
+            ? async (typed) => {
+                try {
+                  await createTag.mutateAsync({ name: typed });
+                  onChange(typed);
+                  toast(`Tag “${typed}” registered`, "ok");
+                } catch (err) {
+                  toast(
+                    `Could not register tag: ${(err as Error)?.message ?? "Unknown error"}`,
+                    "error",
+                  );
+                  throw err;
+                }
+              }
+            : undefined
+        }
+        placeholder={
+          hint ?? (isAdmin ? "pick or create a tag" : "pick a tag")
+        }
         createNoun="tag"
         ariaLabel="Tag name"
       />
@@ -1068,6 +1082,12 @@ function TagArgInput({
 // the live profile list from ``useOptimizationProfiles``. No
 // inline create (profiles carry settings + integration routing —
 // authored in the Optimization page's profile dialog instead).
+//
+// Review follow-up — Combobox is "free text with suggestions";
+// nothing blocks the operator from saving a typo'd profile name
+// the runtime worker won't recognise. Surface that mismatch as a
+// visible warning chip next to the input so the operator notices
+// before they click Save.
 function ProfileArgInput({
   value,
   onChange,
@@ -1079,6 +1099,10 @@ function ProfileArgInput({
 }) {
   const profiles = useOptimizationProfiles();
   const options = (profiles.data ?? []).map((p) => p.name);
+  const typed = String(value ?? "").trim();
+  const known = options.some((o) => o === typed);
+  const showWarning =
+    typed.length > 0 && !known && !profiles.isLoading && options.length > 0;
   return (
     <label className="flex items-center gap-1.5 text-[11.5px] text-muted-2">
       profile
@@ -1089,6 +1113,14 @@ function ProfileArgInput({
         placeholder={hint ?? "pick an optimization profile"}
         ariaLabel="Optimization profile"
       />
+      {showWarning ? (
+        <span
+          className="text-[11px] text-sev-warn"
+          title="No optimization profile by this name exists. The worker will fail to pick a profile for this action."
+        >
+          unknown profile
+        </span>
+      ) : null}
     </label>
   );
 }
