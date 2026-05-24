@@ -214,6 +214,10 @@ SORTABLE_COLUMNS: tuple[str, ...] = (
     "severity",
     "video_codec",
     "container",
+    # Sweep follow-up — VirusTotal verdict. Nullable column; the
+    # null-collation flag in the repository's order_by builder
+    # keeps unscanned rows at the end.
+    "vt_status",
 )
 
 

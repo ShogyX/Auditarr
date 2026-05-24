@@ -906,6 +906,99 @@ async def reprobe_media(
     return MediaFileDetail.model_validate(record)
 
 
+# ── Manual VirusTotal enqueue ────────────────────────────────
+
+
+class VtEnqueueResult(BaseModel):
+    """Response for ``POST /media/{media_id}/vt-enqueue``."""
+
+    media_id: str
+    enqueued: bool
+    hash_computed: bool
+    hash_sha256: str | None
+    reason: str | None
+
+
+@router.post(
+    "/{media_id}/vt-enqueue",
+    response_model=VtEnqueueResult,
+    summary="Manually queue this file for a VirusTotal lookup",
+)
+async def vt_enqueue_one(
+    media_id: str,
+    _admin: AdminUser,
+    session: SessionDep,
+) -> VtEnqueueResult:
+    """Add a single file to ``vt_queue``.
+
+    The drain worker (or the manual ``Run drain now`` action on
+    the Integrations page) does the actual VirusTotal call; this
+    endpoint just makes the work visible.
+
+    Behaviour:
+    * If the file has no ``hash_sha256``, this endpoint computes
+      it inline (chunked SHA-256 read off disk). The drain
+      worker needs a hash to call VT — pre-computing here means
+      the operator's queue insertion always lands on a
+      lookupable row instead of getting dropped by the
+      ``skipped_missing_hash`` branch.
+    * Idempotent: a second enqueue on the same file is a no-op
+      (the queue's ``media_file_id`` is the primary key, ON
+      CONFLICT DO NOTHING).
+    * Returns ``enqueued=False`` when the row already had a
+      ``vt_status`` (already looked up — no need to re-queue).
+    """
+    record = await MediaRepository(session).get(media_id)
+    if record is None:
+        raise NotFoundError("Media file not found")
+
+    if record.vt_status is not None:
+        return VtEnqueueResult(
+            media_id=media_id,
+            enqueued=False,
+            hash_computed=False,
+            hash_sha256=record.hash_sha256,
+            reason="already_looked_up",
+        )
+
+    hash_computed = False
+    if record.hash_sha256 is None:
+        # Compute the hash now so the drain worker can act on
+        # the row immediately. Files that don't exist on disk
+        # (deleted / network mount gone) bubble up the
+        # FileNotFoundError as a ValidationError.
+        from app.services.file_hash import compute_sha256, utcnow
+
+        try:
+            digest = await compute_sha256(record.path)
+        except FileNotFoundError:
+            raise ValidationError(
+                f"File not on disk: {record.path}"
+            ) from None
+        except PermissionError:
+            raise ValidationError(
+                f"Permission denied reading {record.path}"
+            ) from None
+        record.hash_sha256 = digest
+        record.hash_computed_at = utcnow()
+        hash_computed = True
+        await session.commit()
+        await session.refresh(record)
+
+    from plugins.virustotal.backend import enqueue_for_vt_lookup
+
+    inserted = await enqueue_for_vt_lookup(
+        session, media_file_id=media_id
+    )
+    return VtEnqueueResult(
+        media_id=media_id,
+        enqueued=inserted,
+        hash_computed=hash_computed,
+        hash_sha256=record.hash_sha256,
+        reason=None if inserted else "already_queued",
+    )
+
+
 # Stage 27 had per-file ``POST /media/{media_id}/quarantine`` and
 # ``POST /media/{media_id}/unquarantine`` endpoints here. Stage 05
 # (v1.7) removed both alongside the rest of the quarantine

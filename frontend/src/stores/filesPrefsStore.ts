@@ -60,6 +60,12 @@ export const FILES_COLUMNS = [
   // defined operation; operators sort by severity or filename when
   // triaging by tag and then scan visually.
   { key: "tags", label: "Tags" },
+  // Sweep follow-up — VirusTotal verdict column. Off by default
+  // because most operators don't have VT configured + the column
+  // is mostly empty pills otherwise. When the integration is
+  // turned on, operators can flip this on via the Columns menu
+  // to see clean / suspicious / malicious / etc per row.
+  { key: "vt_status", label: "VT", sortKey: "vt_status" as const },
 ] as const;
 
 export type FilesColumnKey = (typeof FILES_COLUMNS)[number]["key"];
@@ -101,6 +107,7 @@ const DEFAULT_COLUMN_WIDTHS: Record<FilesColumnKey, number> = {
   extension: 80,
   matched_rules: 220,
   tags: 180,
+  vt_status: 110,
 };
 
 // Stage 02 — minimum column width. Below this the resize handle

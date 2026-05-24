@@ -126,6 +126,13 @@ class MediaFileSummary(BaseModel):
     # Files API turns on ``include_tags`` when the optional tags
     # column is enabled; everywhere else the field is empty.
     tags: list[str] = []
+    # Sweep follow-up: surface the VirusTotal verdict on the
+    # list endpoint so the Files-table column can paint a per-
+    # row pill without round-tripping through the detail
+    # endpoint. ``None`` means "never looked up"; concrete values
+    # are the canonical addendum-B.4 strings (clean / suspicious
+    # / malicious / not_found / error).
+    vt_status: str | None = None
 
 
 class MediaTagRead(BaseModel):
