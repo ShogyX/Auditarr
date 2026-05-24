@@ -29,10 +29,12 @@ import {
   LoadingState,
 } from "@/components/ui/States";
 import {
+  useVirustotalDrain,
   useVirustotalQueue,
   type VirustotalQueueItem,
 } from "@/hooks/useIntegrations";
 import { fmtAgo, fmtBytes, fmtNum } from "@/lib/format";
+import { toast } from "@/lib/toast";
 
 type Tab = "pending" | "done";
 
@@ -53,6 +55,7 @@ export function VirustotalQueueDrawer({
   const [tab, setTab] = useState<Tab>(initialTab);
   const pending = useVirustotalQueue("pending", open && tab === "pending");
   const done = useVirustotalQueue("done", open && tab === "done");
+  const drain = useVirustotalDrain();
 
   const active = tab === "pending" ? pending : done;
   const items = active.data?.items ?? [];
@@ -130,6 +133,42 @@ export function VirustotalQueueDrawer({
         <span style={{ marginRight: "auto", fontSize: 12, color: "var(--muted)" }}>
           {active.data ? `${fmtNum(active.data.count)} shown` : ""}
         </span>
+        {/* Sweep fix — operators previously had no way to flush
+            pending VT lookups without setting up an Automation
+            schedule for the ``drain_vt_queue`` job. The button
+            below triggers the drain immediately via a new admin
+            endpoint and toasts the result. */}
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm"
+          onClick={() =>
+            drain.mutate(undefined, {
+              onSuccess: (counters) => {
+                if (counters.reason === "no_vt_integration") {
+                  toast("No enabled VirusTotal integration", "error");
+                } else if (counters.reason === "missing_api_key") {
+                  toast("VirusTotal integration has no API key", "error");
+                } else {
+                  toast(
+                    `Drain ran — ${fmtNum(counters.persisted)} verdicts recorded, ${fmtNum(counters.examined)} examined`,
+                    "ok",
+                  );
+                }
+                active.refetch();
+              },
+              onError: (err) =>
+                toast(
+                  `Drain failed: ${(err as Error).message}`,
+                  "error",
+                  5000,
+                ),
+            })
+          }
+          disabled={drain.isPending}
+          title="Trigger the VirusTotal drain worker right now"
+        >
+          {drain.isPending ? "Draining…" : "Run drain now"}
+        </button>
         <button
           type="button"
           className="btn btn-ghost btn-sm"

@@ -332,6 +332,43 @@ export function useVirustotalQueue(
   });
 }
 
+/** Drain counters returned by ``POST /integrations/virustotal/drain``. */
+export interface VirustotalDrainCounters {
+  reason?: string;
+  examined: number;
+  looked_up: number;
+  persisted: number;
+  skipped_missing_file?: number;
+  skipped_missing_hash?: number;
+  skipped_quota_exhausted?: number;
+  attempts_incremented?: number;
+  rows_abandoned_max_attempts?: number;
+  rows_deleted_after_lookup?: number;
+}
+
+/** Trigger the VT drain worker right now. Admin-only on the
+ *  backend; the integration tile only renders the button when
+ *  the operator can hit it. Invalidates the queue + status
+ *  caches on success so the drawer shows fresh data. */
+export function useVirustotalDrain() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      apiClient.post<VirustotalDrainCounters>(
+        "/integrations/virustotal/drain",
+        {},
+      ),
+    onSuccess: () => {
+      qc.invalidateQueries({
+        queryKey: ["integrations", "virustotal", "status"],
+      });
+      qc.invalidateQueries({
+        queryKey: ["integrations", "virustotal", "queue"],
+      });
+    },
+  });
+}
+
 
 // ── v1.9 Stage 7.1 — discovery hooks ───────────────────────────
 

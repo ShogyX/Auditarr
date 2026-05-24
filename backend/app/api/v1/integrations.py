@@ -746,6 +746,12 @@ async def virustotal_queue(
     so an operator can see exactly which files are waiting.
     """
     limit = max(1, min(200, limit))
+    # Sweep fix — ``select`` was imported only inside
+    # ``virustotal_status``; this handler used it but never
+    # imported it, causing a NameError on every call. Same
+    # local-import pattern used by other handlers in this file.
+    from sqlalchemy import select
+
     from app.models.media import MediaFile
     from app.models.vt_queue import VtQueueItem
 
@@ -822,6 +828,100 @@ async def virustotal_queue(
         ]
 
     return {"status": status, "items": items, "count": len(items)}
+
+
+# ── Manual VirusTotal drain trigger ──────────────────────────
+
+
+@router.post(
+    "/virustotal/drain",
+    summary="Drain the VirusTotal lookup queue right now",
+)
+async def virustotal_drain(
+    _admin: AdminUser,
+    session: SessionDep,
+    registry: RegistryDep,
+    bus: EventBusDep,
+    batch_size: int = 20,
+) -> dict[str, Any]:
+    """Manually trigger the VT drain worker.
+
+    Wraps the same job runner the Automation page schedules, so
+    an operator can flush the queue immediately instead of
+    waiting for the next scheduled tick. Admin-only because it
+    consumes VT quota (and may surface alerts).
+
+    Returns the per-row counters from
+    :func:`plugins.virustotal.backend.drain_vt_queue`. The
+    response also carries a ``reason`` field when the integration
+    isn't configured or the API key is missing, mirroring the
+    automation-job return shape.
+    """
+    from sqlalchemy import select
+
+    from app.models.integration import Integration
+    from plugins.virustotal.backend import (
+        VT_DAILY_CEILING_DEFAULT,
+        VT_DRAIN_DEFAULT_BATCH_SIZE,
+        VT_MONTHLY_CEILING_DEFAULT,
+        drain_vt_queue,
+    )
+
+    integration = (
+        await session.execute(
+            select(Integration)
+            .where(Integration.kind == "virustotal")
+            .where(Integration.enabled.is_(True))
+            .order_by(Integration.created_at.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if integration is None:
+        return {
+            "reason": "no_vt_integration",
+            "examined": 0,
+            "looked_up": 0,
+            "persisted": 0,
+        }
+
+    # We need an integration manager to decrypt the API key. The
+    # automation runner uses the registry + secret box; we mirror
+    # that here using the FastAPI dependency.
+    manager = IntegrationManager(
+        session=session,
+        registry=registry,
+        secret_box=get_secret_box(),
+        event_bus=bus,
+    )
+    config = manager.build_config(integration)
+    api_key = str(config.secrets.get("api_key", "")).strip()
+    if not api_key:
+        return {
+            "reason": "missing_api_key",
+            "examined": 0,
+            "looked_up": 0,
+            "persisted": 0,
+        }
+
+    options = config.options or {}
+    daily_quota = int(options.get("daily_quota") or VT_DAILY_CEILING_DEFAULT)
+    monthly_quota = int(
+        options.get("monthly_quota") or VT_MONTHLY_CEILING_DEFAULT
+    )
+    timeout = float(options.get("timeout_seconds") or 10)
+    effective_batch = max(1, min(200, batch_size or VT_DRAIN_DEFAULT_BATCH_SIZE))
+
+    counters = await drain_vt_queue(
+        session,
+        integration_id=integration.id,
+        api_key=api_key,
+        daily_quota=daily_quota,
+        monthly_quota=monthly_quota,
+        timeout=timeout,
+        batch_size=effective_batch,
+        event_bus=bus,
+    )
+    return counters
 
 
 # ── v1.9 Stage 7.1 — path mapping + webhook whitelist discovery ──
