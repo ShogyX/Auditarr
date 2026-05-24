@@ -209,6 +209,52 @@ async def dispatch(
 
 
 # ── Default handlers ───────────────────────────────────────────
+async def _evaluate_rules_for_path(
+    *,
+    session,
+    ctx: dict[str, Any],
+    path: str,
+) -> None:
+    """Sweep follow-up — run the rule engine against the single
+    media file at ``path`` after a webhook-driven state change.
+
+    Wraps :class:`RulesService.evaluate_files`. Failure is logged
+    and swallowed: a rule-eval mishap must not 500 the webhook
+    response — the upstream's only contract is "I told you, do
+    your thing"; the indexing succeeded, severity stays at the
+    pre-eval value until the next pass.
+
+    Before this helper existed, the dispatcher's reprobe and
+    remove branches both committed metadata + orphan changes but
+    never re-evaluated rules. Operators with rules like "if file
+    orphaned for >0d, notify" or "if new file with crit severity,
+    queue VT lookup" saw nothing happen until the next full
+    library scan (which v1.10 no longer auto-fires per
+    ``library.auto_scan_enabled``).
+    """
+    from app.services.repositories.media import MediaRepository
+    from app.services.rules_service import RulesService
+
+    repo = MediaRepository(session)
+    media_file = await repo.get_by_path(path)
+    if media_file is None:
+        return
+
+    try:
+        service = RulesService(
+            session=session,
+            event_bus=ctx["bus"],
+            registry=ctx.get("registry"),
+        )
+        await service.evaluate_files([media_file])
+    except Exception as exc:  # noqa: BLE001
+        log.warning(
+            "webhook.rule_eval_failed",
+            path=path,
+            error=str(exc),
+        )
+
+
 async def _noop_reprobe(*, session, path: str, ctx: dict[str, Any]) -> None:
     """Default ``reprobe`` handler.
 
@@ -226,6 +272,14 @@ async def _noop_reprobe(*, session, path: str, ctx: dict[str, Any]) -> None:
       unknown-path webhooks logged + returned, leaving the new file
       unindexed until a future full scan (which we no longer
       auto-fire — see ``library.auto_scan_enabled``).
+
+    Sweep follow-up — after either branch, run the rule engine
+    against the single file we just touched. Previously the
+    handler trusted a "per-file rules pass inside ``scan()``" that
+    in fact didn't exist; the scanner only evaluates rules at the
+    library level (and only when ``run_rules=True``), so newly-
+    imported / upgraded files never picked up their severity from
+    a webhook-driven scan.
 
     Hashing + VT lookup are deferred — the actual work is plugged
     in by the route handler so the dispatcher stays storage-clean.
@@ -255,6 +309,9 @@ async def _noop_reprobe(*, session, path: str, ctx: dict[str, Any]) -> None:
             # Fire-and-forget. We deliberately do NOT await — the
             # goal is to keep the webhook response fast.
             asyncio.create_task(on_reprobed(media_file_id=media_file.id))
+        # Sweep follow-up — re-evaluate rules now that probe data
+        # may have changed (codec swap on in-place upgrade, etc.).
+        await _evaluate_rules_for_path(session=session, ctx=ctx, path=path)
         return
 
     # Unknown path — find the library this path lives under and
@@ -297,13 +354,18 @@ async def _noop_reprobe(*, session, path: str, ctx: dict[str, Any]) -> None:
         options=ScanOptions(
             mode="targeted",
             scope_path=parent_dir,
-            # Webhook fan-in shouldn't trigger a full rules-eval
-            # pass on the whole library; the per-file rules pass
-            # inside ``scan()`` already runs on each newly-seen
-            # row.
+            # Webhook fan-in deliberately skips the library-wide
+            # ``RulesService.evaluate_library`` pass — that would
+            # re-scan thousands of rows on every Sonarr Download.
+            # Per-file evaluation against the exact webhook path
+            # fires in the follow-up call below.
             run_rules=False,
         ),
     )
+    # Sweep follow-up — evaluate the one row the webhook actually
+    # targeted. The folder-scoped scan above committed it; this
+    # call computes severity + dispatches any matching actions.
+    await _evaluate_rules_for_path(session=session, ctx=ctx, path=path)
 
 
 async def _noop_remove(*, session, path: str, ctx: dict[str, Any]) -> None:
@@ -312,6 +374,13 @@ async def _noop_remove(*, session, path: str, ctx: dict[str, Any]) -> None:
     operation reserved for the housekeeping job or explicit operator
     action. ``is_orphaned=True`` is the same shape a scan would
     apply if it noticed the file missing.
+
+    Sweep follow-up — re-evaluate rules after the orphan mark so
+    rules that match on ``is_orphaned`` (notify-on-orphan,
+    queue-for-cleanup, etc.) actually fire from the webhook
+    path. Without this, an ``EpisodeFileDelete`` from Sonarr
+    silently shuffles the row to orphaned but never triggers any
+    downstream action until the next library scan.
     """
     from app.services.repositories.media import MediaRepository
 
@@ -336,3 +405,7 @@ async def _noop_remove(*, session, path: str, ctx: dict[str, Any]) -> None:
                 source="webhooks",
             )
         )
+    # Sweep follow-up — re-evaluate rules now that the row is
+    # orphaned. Operator rules keyed on ``is_orphaned`` rely on
+    # this firing per-webhook.
+    await _evaluate_rules_for_path(session=session, ctx=ctx, path=path)
