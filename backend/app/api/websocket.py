@@ -8,6 +8,7 @@ fanned out to every connection whose filter matches.
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Iterable
 from typing import Any
 from uuid import uuid4
@@ -16,7 +17,12 @@ from fastapi import WebSocket
 from starlette.websockets import WebSocketState
 
 from app.core.logging import get_logger
-from app.events.bus import EventBus, get_event_bus
+from app.events.bus import (
+    EVENTS_BROADCAST_CHANNEL,
+    PROCESS_ID,
+    EventBus,
+    get_event_bus,
+)
 from app.events.types import DomainEvent
 
 log = get_logger("auditarr.ws", category="api")
@@ -50,6 +56,7 @@ class WebSocketManager:
         self._lock = asyncio.Lock()
         self._bus = event_bus
         self._unsubscribe: Any = None
+        self._redis_task: asyncio.Task[None] | None = None
 
     async def start(self) -> None:
         if self._unsubscribe is None:
@@ -57,11 +64,24 @@ class WebSocketManager:
                 EventBus.WILDCARD, self._on_event
             )
             log.info("ws.bus_bridge_started")
+        if self._redis_task is None:
+            self._redis_task = asyncio.create_task(
+                self._listen_redis(),
+                name="ws-redis-bridge",
+            )
+            log.info("ws.redis_bridge_started")
 
     async def stop(self) -> None:
         if self._unsubscribe is not None:
             self._unsubscribe()
             self._unsubscribe = None
+        if self._redis_task is not None:
+            self._redis_task.cancel()
+            try:
+                await self._redis_task
+            except (asyncio.CancelledError, Exception):  # noqa: BLE001
+                pass
+            self._redis_task = None
         async with self._lock:
             for conn in list(self._connections.values()):
                 try:
@@ -69,6 +89,64 @@ class WebSocketManager:
                 except Exception:  # noqa: BLE001
                     pass
             self._connections.clear()
+
+    async def _listen_redis(self) -> None:
+        """Forward events published by OTHER processes (the worker)
+        into connected WS clients. Self-originated messages are
+        filtered by the per-process ``PROCESS_ID`` marker so the
+        API doesn't double-deliver events it already fanned out via
+        the in-process bus."""
+        try:
+            from app.storage.cache import get_redis
+
+            client = get_redis().client
+            pubsub = client.pubsub()
+            await pubsub.subscribe(EVENTS_BROADCAST_CHANNEL)
+            try:
+                async for raw in pubsub.listen():
+                    if raw.get("type") != "message":
+                        continue
+                    try:
+                        data = json.loads(raw["data"])
+                    except (ValueError, TypeError):
+                        continue
+                    if data.get("pid") == PROCESS_ID:
+                        # Own publish — already delivered locally.
+                        continue
+                    name = data.get("name")
+                    if not isinstance(name, str):
+                        continue
+                    message = {
+                        "type": "event",
+                        "name": name,
+                        "source": data.get("source", "remote"),
+                        "payload": data.get("payload") or {},
+                        "occurred_at": data.get("occurred_at"),
+                        "event_id": data.get("event_id"),
+                    }
+                    async with self._lock:
+                        targets = [
+                            c for c in self._connections.values() if c.matches(name)
+                        ]
+                    for c in targets:
+                        try:
+                            await c.send(message)
+                        except Exception as exc:  # noqa: BLE001
+                            log.warning(
+                                "ws.redis_bridge_send_failed",
+                                id=c.id,
+                                error=str(exc),
+                            )
+            finally:
+                try:
+                    await pubsub.unsubscribe(EVENTS_BROADCAST_CHANNEL)
+                    await pubsub.aclose()
+                except Exception:  # noqa: BLE001
+                    pass
+        except asyncio.CancelledError:
+            return
+        except Exception as exc:  # noqa: BLE001
+            log.warning("ws.redis_bridge_failed", error=str(exc))
 
     async def connect(
         self, websocket: WebSocket, topics: Iterable[str] | None = None

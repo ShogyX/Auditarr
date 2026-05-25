@@ -39,6 +39,7 @@ import {
   type Library,
 } from "@/hooks/useMedia";
 import { fmtAgo, fmtNum } from "@/lib/format";
+import { useScanProgressStore } from "@/stores/scanProgressStore";
 
 import { LibraryEditDialog } from "@/features/settings/LibraryEditDialog";
 import { RuntimeSettingsPanel } from "@/features/settings/RuntimeSettingsPanel";
@@ -50,6 +51,14 @@ export function LibrariesPage() {
   const dashLibs = useDashboardLibraries();
   const create = useCreateLibrary();
   const scan = useTriggerScan();
+  // ID of the library currently being scanned (or null when idle).
+  // Drives the per-row "Scanning…" indicator below — read from the
+  // shared scan-progress store fed by ``useScanProgressWs`` mounted
+  // at the AppShell. The store updates immediately on ``scan.started``
+  // WS events, so the indicator appears as soon as the scan is
+  // queued by the worker, not when the polled libraries list refreshes.
+  const scanningLibraryId = useScanProgressStore((s) => s.libraryId);
+  const scanRunId = useScanProgressStore((s) => s.runId);
 
   const [editing, setEditing] = useState<Library | null>(null);
   const [adding, setAdding] = useState(false);
@@ -130,11 +139,14 @@ export function LibrariesPage() {
                     {rows.map((lib) => {
                       const count =
                         fileCounts.get(lib.id) ?? lib.last_scan_file_count ?? 0;
+                      const isScanning =
+                        scanRunId !== null && scanningLibraryId === lib.id;
                       return (
                         <tr
                           key={lib.id}
                           onClick={() => setEditing(lib)}
                           title="Click to edit"
+                          data-scanning={isScanning ? "true" : undefined}
                         >
                           <td>
                             <div className="flex items-center gap-2 min-w-0">
@@ -143,6 +155,20 @@ export function LibrariesPage() {
                               </span>
                               <Pill>{lib.kind}</Pill>
                               {!lib.enabled ? <Pill>off</Pill> : null}
+                              {isScanning ? (
+                                <span
+                                  className="lib-scanning"
+                                  role="status"
+                                  aria-label="Scanning"
+                                >
+                                  <Icon
+                                    name="refresh"
+                                    size={12}
+                                    className="lib-scanning-spin"
+                                  />
+                                  Scanning
+                                </span>
+                              ) : null}
                             </div>
                           </td>
                           <td className="mono truncate" title={lib.root_path}>
