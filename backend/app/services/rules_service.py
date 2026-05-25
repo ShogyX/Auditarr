@@ -76,25 +76,20 @@ class RulesService:
         validation are skipped (with a warning) so a single bad rule can't
         take down evaluation.
 
-        v1.10 sweep — also drops rules whose ``client_scope`` doesn't
-        match the operator's ``rules_client_target`` setting. The new
-        catalog ships scoped builtins for the cases where Plex and
-        Jellyfin disagree on severity (Opus, ASS subs, EAC3, …); a
-        Plex-only deployment hides the Jellyfin-only rules and vice
-        versa. ``None`` / ``"both"`` scopes are universal.
+        v1.11 — ``client_scope`` is no longer a gating filter. The
+        previous behaviour silently dropped rules whose scope didn't
+        match the ``rules_client_target`` setting, which left the
+        operator with no way to tell why "Evaluate all" reported
+        zero matches for those rules (their ``last_evaluated_at``
+        was still bumped by :meth:`evaluate_library`, hiding the
+        skip). Every enabled rule now actually runs; ``client_scope``
+        remains as a UI-presentation field (badge on the rule card).
+        Operators who want to suppress a scoped rule can disable it
+        explicitly.
         """
-        from app.core.settings import get_settings
-
-        target = getattr(get_settings(), "rules_client_target", "both")
         rules = await self._rules.list_all(enabled_only=True)
         out: list[tuple[Rule, RuleDefinition]] = []
         for rule in rules:
-            scope = getattr(rule, "client_scope", None)
-            if scope and scope != "both" and target != "both" and scope != target:
-                # Operator narrowed to a single client; this rule is
-                # scoped to the other one. Skip it silently — the rule
-                # will reappear if they flip the toggle back.
-                continue
             try:
                 out.append((rule, RuleDefinition.model_validate(rule.definition)))
             except Exception as exc:  # noqa: BLE001
