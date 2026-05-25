@@ -750,7 +750,7 @@ async def virustotal_queue(
     # ``virustotal_status``; this handler used it but never
     # imported it, causing a NameError on every call. Same
     # local-import pattern used by other handlers in this file.
-    from sqlalchemy import select
+    from sqlalchemy import func, select
 
     from app.models.media import MediaFile
     from app.models.vt_queue import VtQueueItem
@@ -759,6 +759,18 @@ async def virustotal_queue(
         raise ValidationError("status must be 'pending' or 'done'")
 
     if status == "pending":
+        # v1.11 — separate ``total`` COUNT(*) so the drawer tab
+        # badge reflects the real pending-queue size, not the
+        # ``limit``-capped page. Pre-fix the badge stuck at 100
+        # (or whatever ``limit`` the client passed) once the queue
+        # grew past it, leading operators to think the auto-drain
+        # had stalled.
+        total = int(
+            await session.scalar(
+                select(func.count()).select_from(VtQueueItem)
+            )
+            or 0
+        )
         stmt = (
             select(
                 MediaFile.id,
@@ -797,6 +809,20 @@ async def virustotal_queue(
         # ``done`` = rows that have a vt_status. Order by mtime
         # desc as a proxy for "most-recently looked up" since the
         # MediaFile model doesn't track the lookup timestamp.
+        # v1.11 — separate ``total`` COUNT(*) — see the
+        # ``pending`` branch for the rationale. Without this the
+        # "Looked up" tab badge sticks at the page cap once the
+        # operator's library accumulates more than ``limit``
+        # verdict rows, which is most installs after a single
+        # drain pass.
+        total = int(
+            await session.scalar(
+                select(func.count())
+                .select_from(MediaFile)
+                .where(MediaFile.vt_status.is_not(None))
+            )
+            or 0
+        )
         stmt = (
             select(
                 MediaFile.id,
@@ -827,7 +853,17 @@ async def virustotal_queue(
             for r in rows
         ]
 
-    return {"status": status, "items": items, "count": len(items)}
+    return {
+        "status": status,
+        "items": items,
+        # ``count`` retained for backwards compatibility — equals
+        # the number of items in this page response.
+        "count": len(items),
+        # ``total`` is the true row count regardless of page size.
+        # The drawer tab badge reads this so it doesn't lie when
+        # the queue / verdict set grows past the page limit.
+        "total": total,
+    }
 
 
 # ── Manual VirusTotal drain trigger ──────────────────────────
