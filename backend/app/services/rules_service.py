@@ -211,15 +211,50 @@ class RulesService:
         if rules is None:
             rules = await self.load_enabled()
 
-        # v1.11 — capture the id BEFORE any mutation. ``_hard_delete_media``
-        # (rule action ``delete``) removes the row from the session;
-        # accessing ``media_file.id`` after that triggers a lazy-load
-        # against the DB which fails under the async dialect with
-        # ``MissingGreenlet`` because the pool's pre-ping is sync. The
-        # ``evaluate_all_libraries`` walk would then 500 mid-library
-        # and skip every subsequent file. Caching the id up-front
-        # sidesteps the load entirely.
-        media_file_id = media_file.id
+        # v1.11 — capture the id BEFORE any attribute access. Reading
+        # ``InstanceState.identity`` bypasses the lazy-load (which
+        # fails under async asyncpg with ``MissingGreenlet`` when the
+        # row's session binding has been lost — see below).
+        from sqlalchemy import inspect as _sa_inspect
+
+        _identity = _sa_inspect(media_file).identity
+        media_file_id = _identity[0] if _identity else None
+        if media_file_id is None:
+            # Pending (not-yet-flushed) instance — tests exercise this
+            # path by handing in a freshly-constructed row. The
+            # attribute is safe because nothing has detached it.
+            media_file_id = media_file.id
+
+        # v1.11 — under a large evaluate-all walk the MediaFile
+        # instances returned by the earlier ``_media.list`` page query
+        # lose their session binding by the time we reach this loop
+        # (an early transaction-state failure detaches every object
+        # bound to the connection). The first attribute access on a
+        # detached row triggers SQLAlchemy's sync lazy-load, which
+        # under the async asyncpg dialect fails with
+        # ``MissingGreenlet`` — every subsequent file in the loop
+        # then 500s in turn and the operator sees evaluate-all return
+        # a partial answer or a 500. Re-fetching the row by PK here
+        # restores a session-bound, fully-populated instance for the
+        # rest of this function so attribute reads (in
+        # :meth:`build_input`, the persist branch, etc.) work
+        # normally. The extra query is cheap relative to the rule
+        # evaluation it gates and only fires on the targeted-eval +
+        # evaluate-all paths.
+        from sqlalchemy import inspect as _sa_inspect2
+
+        if not _sa_inspect2(media_file).persistent:
+            refetched = await self._session.get(MediaFile, media_file_id)
+            if refetched is None:
+                # Row was deleted out from under us — skip cleanly.
+                return FileOutcome(
+                    media_file_id=media_file_id,
+                    severity="ok",
+                    severity_rank=SEVERITY_LEVELS["ok"],
+                    add_tags=[],
+                    matched_rule_ids=[],
+                )
+            media_file = refetched
         eval_input = await self.build_input(media_file)
         aggregate = EvaluationResult(
             matched=False, severity="ok", severity_rank=SEVERITY_LEVELS["ok"]
@@ -1148,8 +1183,60 @@ class RulesService:
     ) -> list[FileOutcome]:
         rules = await self.load_enabled()
         out: list[FileOutcome] = []
+        # v1.11 — isolate per-file failures so one bad row doesn't
+        # 500 the entire ``evaluate_all_libraries`` walk and leave
+        # the remaining files unevaluated. Per-file exceptions are
+        # logged with structured context; the walk continues.
+        #
+        # Critical: rollback the session inside the except clause.
+        # asyncpg's transaction enters an aborted state on the
+        # first error and every subsequent statement raises
+        # ``InFailedSqlTransaction``. The eventual ``commit()`` the
+        # session dependency runs after the endpoint returns also
+        # fails, and Starlette wraps that in an ``ExceptionGroup``
+        # via its anyio TaskGroup so the outer ``except Exception``
+        # in the dependency never sees the underlying error — the
+        # request 500s even though every per-file outcome was
+        # accounted for. Rolling back here puts the session back
+        # into a usable state so the next file's evaluation (and
+        # the endpoint's final commit) work normally.
         for media_file in media_files:
-            out.append(await self.evaluate_file(media_file, rules))
+            # Capture the id WITHOUT relying on attribute access —
+            # ``media_file.id`` (and ``getattr(media_file, "id")``)
+            # would re-trigger the same MissingGreenlet inside the
+            # except handler if the row is detached, leaving the
+            # exception unhandled and 500ing the request. Read the
+            # PK off the SQLAlchemy instance state instead, which
+            # is always available regardless of attachment.
+            try:
+                from sqlalchemy import inspect as _sa_inspect
+
+                state = _sa_inspect(media_file)
+                ident = state.identity
+                mf_id = ident[0] if ident else "<unknown>"
+            except Exception:  # noqa: BLE001
+                mf_id = "<unknown>"
+            try:
+                out.append(await self.evaluate_file(media_file, rules))
+            except Exception as exc:  # noqa: BLE001
+                log.error(
+                    "rules.evaluate_file_failed",
+                    media_file_id=mf_id,
+                    error=str(exc),
+                    error_type=type(exc).__name__,
+                )
+                try:
+                    await self._session.rollback()
+                except Exception as rb_exc:  # noqa: BLE001
+                    # If the rollback itself fails the session is
+                    # past saving — bail rather than churning
+                    # through every remaining file with broken
+                    # state.
+                    log.error(
+                        "rules.evaluate_files.rollback_failed",
+                        error=str(rb_exc),
+                    )
+                    break
         return out
 
     async def evaluate_library(
