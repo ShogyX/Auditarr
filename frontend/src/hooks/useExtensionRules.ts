@@ -30,15 +30,28 @@ export interface ExtensionRule {
   disposition: string;
   enabled: boolean;
   probe_override: string | null;
+  category_override: string | null;
 }
+
+export type ClassifierCategory =
+  | "media"
+  | "subtitle"
+  | "image"
+  | "metadata"
+  | "junk"
+  | "unknown";
+
+export type CategoryOverride = "subtitle" | "image" | "metadata" | "junk";
 
 export interface ClassifierExtensionRow {
   extension: string;
-  default_category: string;
+  default_category: ClassifierCategory;
   default_probed: boolean;
   rule_id: string | null;
   user_disposition: string | null;
   user_probe_override: string | null;
+  user_category_override: string | null;
+  effective_category: ClassifierCategory;
   effective_probed: boolean;
 }
 
@@ -75,6 +88,7 @@ interface UpsertInput {
   ruleId: string | null;
   disposition?: string;
   probeOverride?: "force" | "skip" | "clear" | null;
+  categoryOverride?: CategoryOverride | "clear" | null;
   enabled?: boolean;
 }
 
@@ -86,6 +100,7 @@ export function useUpsertExtensionRule() {
       ruleId,
       disposition,
       probeOverride,
+      categoryOverride,
       enabled,
     }: UpsertInput) => {
       if (ruleId) {
@@ -94,6 +109,8 @@ export function useUpsertExtensionRule() {
         if (disposition !== undefined) patch.disposition = disposition;
         if (probeOverride !== undefined)
           patch.probe_override = probeOverride;
+        if (categoryOverride !== undefined)
+          patch.category_override = categoryOverride;
         if (enabled !== undefined) patch.enabled = enabled;
         return apiClient.patch<ExtensionRule>(
           `/system/extension-rules/${ruleId}`,
@@ -112,6 +129,10 @@ export function useUpsertExtensionRule() {
           probeOverride === "clear" || probeOverride === undefined
             ? null
             : probeOverride,
+        category_override:
+          categoryOverride === "clear" || categoryOverride === undefined
+            ? null
+            : categoryOverride,
       });
     },
     onSuccess: () => {

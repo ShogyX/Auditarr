@@ -126,7 +126,11 @@ def test_full_chain_reaches_head_without_errors(fresh_db: Path) -> None:
     # ``media_extension_rules`` so operators can force-probe or
     # force-skip ffprobe on specific extensions independent of the
     # static classifier's media/non-media split.
-    assert row[0] == "0042_extension_probe_override"
+    # v1.11 migration 0043 adds ``category_override`` to the same
+    # table so operators can pin extensions to subtitle / image /
+    # metadata / junk; the static classifier still resolves
+    # unrecognised extensions to ``unknown`` when no override is set.
+    assert row[0] == "0043_extension_category_override"
 
 
 def test_vt_status_column_exists(fresh_db: Path) -> None:

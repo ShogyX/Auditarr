@@ -118,19 +118,13 @@ export function ExtensionFilterCard() {
     next: string,
   ) {
     if (next === "auto") {
-      // No existing rule — already auto.
       if (!row.rule_id) return;
-      // The PATCH API doesn't let us "clear" the disposition (it's
-      // NOT NULL on the model). So "auto" is implemented by deleting
-      // the row entirely if probe_override is also clear.
-      if (
-        !row.user_probe_override ||
-        row.user_probe_override === null
-      ) {
+      // The PATCH API doesn't let us "clear" the disposition (NOT NULL
+      // on the model). So "auto" is implemented by deleting the row
+      // when nothing else is customised; otherwise just relax it.
+      if (!row.user_probe_override && !row.user_category_override) {
         del.mutate(row.rule_id);
       } else {
-        // Keep the probe override; just flip the disposition to the
-        // most permissive value.
         upsert.mutate({
           extension: row.extension,
           ruleId: row.rule_id,
@@ -143,6 +137,49 @@ export function ExtensionFilterCard() {
       extension: row.extension,
       ruleId: row.rule_id,
       disposition: next,
+    });
+  }
+
+  function handleCategoryChange(
+    row: ClassifierExtensionRow,
+    next: "auto" | "subtitle" | "image" | "metadata" | "junk",
+  ) {
+    if (next === "auto") {
+      // No remaining override → delete the row so the static
+      // classifier takes over again.
+      if (
+        row.rule_id &&
+        !row.user_probe_override &&
+        (row.user_disposition === "stats_only" || row.user_disposition === null)
+      ) {
+        del.mutate(row.rule_id);
+        return;
+      }
+      if (!row.rule_id) return;
+      upsert.mutate({
+        extension: row.extension,
+        ruleId: row.rule_id,
+        categoryOverride: "clear",
+      });
+      return;
+    }
+    upsert.mutate({
+      extension: row.extension,
+      ruleId: row.rule_id,
+      categoryOverride: next,
+    });
+  }
+
+  function handleAddExtension(
+    category: "subtitle" | "image" | "metadata" | "junk",
+    rawExt: string,
+  ) {
+    const ext = rawExt.trim().replace(/^\./, "").toLowerCase();
+    if (!ext) return;
+    upsert.mutate({
+      extension: ext,
+      ruleId: null,
+      categoryOverride: category,
     });
   }
 
@@ -200,6 +237,8 @@ export function ExtensionFilterCard() {
                   pending={upsert.isPending || del.isPending}
                   onProbe={handleProbeChange}
                   onDisposition={handleDispositionChange}
+                  onCategory={handleCategoryChange}
+                  onAddExtension={handleAddExtension}
                 />
               ) : null,
             )}
@@ -216,6 +255,8 @@ function ExtensionGroup({
   pending,
   onProbe,
   onDisposition,
+  onCategory,
+  onAddExtension,
 }: {
   category: string;
   extensions: ClassifierExtensionRow[];
@@ -225,8 +266,23 @@ function ExtensionGroup({
     next: "auto" | "force" | "skip",
   ) => void;
   onDisposition: (row: ClassifierExtensionRow, next: string) => void;
+  onCategory: (
+    row: ClassifierExtensionRow,
+    next: "auto" | "subtitle" | "image" | "metadata" | "junk",
+  ) => void;
+  onAddExtension: (
+    category: "subtitle" | "image" | "metadata" | "junk",
+    raw: string,
+  ) => void;
 }) {
   const probedCount = extensions.filter((e) => e.effective_probed).length;
+  // Only categories where the API accepts a category_override can take
+  // a user-added extension; media + unknown stay read-only.
+  const canAdd =
+    category === "subtitle" ||
+    category === "image" ||
+    category === "metadata" ||
+    category === "junk";
   return (
     <section>
       <header className="flex items-center justify-between mb-2">
@@ -255,11 +311,66 @@ function ExtensionGroup({
               pending={pending}
               onProbe={onProbe}
               onDisposition={onDisposition}
+              onCategory={onCategory}
             />
           ))}
         </div>
       )}
+      {canAdd ? (
+        <AddExtensionForm
+          category={category as "subtitle" | "image" | "metadata" | "junk"}
+          pending={pending}
+          onAdd={onAddExtension}
+        />
+      ) : null}
     </section>
+  );
+}
+
+function AddExtensionForm({
+  category,
+  pending,
+  onAdd,
+}: {
+  category: "subtitle" | "image" | "metadata" | "junk";
+  pending: boolean;
+  onAdd: (
+    category: "subtitle" | "image" | "metadata" | "junk",
+    raw: string,
+  ) => void;
+}) {
+  const [value, setValue] = useState("");
+  return (
+    <form
+      className="ext-add-row"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!value.trim()) return;
+        onAdd(category, value);
+        setValue("");
+      }}
+      data-testid={`ext-add-${category}`}
+    >
+      <input
+        type="text"
+        className="input"
+        placeholder={`Add extension to ${CATEGORY_LABEL[category]} (e.g. .ttml)`}
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        disabled={pending}
+        spellCheck={false}
+        autoComplete="off"
+        maxLength={32}
+      />
+      <button
+        type="submit"
+        className="btn btn-ghost btn-sm"
+        disabled={pending || !value.trim()}
+      >
+        <Icon name="plus" size={12} />
+        <span className="ml-1">Add</span>
+      </button>
+    </form>
   );
 }
 
@@ -268,6 +379,7 @@ function ExtensionChip({
   pending,
   onProbe,
   onDisposition,
+  onCategory,
 }: {
   row: ClassifierExtensionRow;
   pending: boolean;
@@ -276,13 +388,18 @@ function ExtensionChip({
     next: "auto" | "force" | "skip",
   ) => void;
   onDisposition: (row: ClassifierExtensionRow, next: string) => void;
+  onCategory: (
+    row: ClassifierExtensionRow,
+    next: "auto" | "subtitle" | "image" | "metadata" | "junk",
+  ) => void;
 }) {
   const [open, setOpen] = useState(false);
   const probedVisual = row.effective_probed;
   const customised =
     row.rule_id !== null &&
     (row.user_probe_override !== null ||
-      row.user_disposition !== null);
+      row.user_disposition !== null ||
+      row.user_category_override !== null);
 
   return (
     <div
@@ -297,8 +414,8 @@ function ExtensionChip({
         aria-expanded={open}
         title={
           customised
-            ? `Override: probe=${row.user_probe_override ?? "auto"} · disposition=${row.user_disposition ?? "auto"}`
-            : `Default: probe=${row.default_probed ? "auto-yes" : "auto-no"}`
+            ? `Override: probe=${row.user_probe_override ?? "auto"} · category=${row.user_category_override ?? "auto"} · disposition=${row.user_disposition ?? "auto"}`
+            : `Default: ${row.default_category} · ${row.default_probed ? "probed" : "not probed"}`
         }
       >
         <Icon
@@ -329,6 +446,36 @@ function ExtensionChip({
             </select>
           </div>
           <div className="ext-chip-row">
+            <span className="ext-chip-label">category</span>
+            <select
+              className="select"
+              disabled={pending || row.default_category === "media"}
+              value={row.user_category_override ?? "auto"}
+              onChange={(e) =>
+                onCategory(
+                  row,
+                  e.target.value as
+                    | "auto"
+                    | "subtitle"
+                    | "image"
+                    | "metadata"
+                    | "junk",
+                )
+              }
+              title={
+                row.default_category === "media"
+                  ? "Media-classified extensions can't be re-categorised — would skip ffprobe."
+                  : undefined
+              }
+            >
+              <option value="auto">auto ({row.default_category})</option>
+              <option value="subtitle">subtitle</option>
+              <option value="image">image</option>
+              <option value="metadata">metadata</option>
+              <option value="junk">junk</option>
+            </select>
+          </div>
+          <div className="ext-chip-row">
             <span className="ext-chip-label">disposition</span>
             <select
               className="select"
@@ -343,7 +490,10 @@ function ExtensionChip({
               <option value="malicious">malicious</option>
             </select>
           </div>
-          <Pill>{row.default_category}</Pill>
+          <Pill>
+            {row.effective_category}
+            {row.user_category_override ? " (override)" : ""}
+          </Pill>
         </div>
       ) : null}
     </div>

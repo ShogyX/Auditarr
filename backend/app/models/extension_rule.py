@@ -76,3 +76,13 @@ class MediaExtensionRule(Base, TimestampMixin):
     probe_override: Mapped[str | None] = mapped_column(
         String(8), nullable=True
     )
+    # v1.11 — per-extension category override. ``NULL`` = let the
+    # static classifier decide (extensions not in any classifier
+    # set land under ``unknown`` by default). Allowed values when
+    # set: ``subtitle`` / ``image`` / ``metadata`` / ``junk``. The
+    # API rejects ``media`` (would require a probe pipeline) and
+    # ``unknown`` (use NULL instead) so the column either pins
+    # the file to a non-media bucket or doesn't.
+    category_override: Mapped[str | None] = mapped_column(
+        String(16), nullable=True
+    )

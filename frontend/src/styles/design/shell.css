@@ -330,6 +330,28 @@ tr[data-scanning="true"] {
   color: var(--muted);
   font-family: var(--font-mono);
 }
+.ext-add-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  max-width: 420px;
+}
+.ext-add-row .input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 12px;
+  font-family: var(--font-mono);
+}
+.ext-add-row .input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
 
 /* ── stack pulse strip ──────────────────────────────────── */
 .pulse-strip {
