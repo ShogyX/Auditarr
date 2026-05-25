@@ -89,12 +89,15 @@ def test_virustotal_rule_has_no_destructive_action() -> None:
 
 def test_virustotal_rule_matches_malicious() -> None:
     """Plan §375: a fixture row with ``vt_status="malicious"``
-    matches and the rule produces a crit severity."""
+    matches and the rule produces a crit severity. v1.10 — the tag
+    was consolidated from the per-rule ``virustotal-non-clean`` to
+    the broad ``security`` bucket shared with the
+    executable-in-library rule."""
     defn = _vt_rule_definition()
     result = evaluate(defn, _input(vt_status="malicious"))
     assert result.matched is True
     assert result.severity == "crit"
-    assert "virustotal-non-clean" in result.add_tags
+    assert "security" in result.add_tags
 
 
 def test_virustotal_rule_matches_suspicious() -> None:

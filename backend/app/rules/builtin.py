@@ -125,7 +125,11 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             },
             "actions": [
                 {"type": "set_severity", "severity": "warn"},
-                {"type": "add_tag", "tag": "orphaned"},
+                # v1.10 — collapsed into the broad ``integrity`` bucket
+                # (was ``orphaned``). Operators filter by integrity
+                # concerns generally; the rule name "Orphaned files"
+                # already conveys what specifically matched.
+                {"type": "add_tag", "tag": "integrity"},
             ],
         },
     ),
@@ -147,7 +151,10 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             },
             "actions": [
                 {"type": "set_severity", "severity": "info"},
-                {"type": "add_tag", "tag": "no-video-codec"},
+                # v1.10 — collapsed into the broad ``video`` bucket
+                # (was ``no-video-codec``). All video-codec issues
+                # share one filter chip on the Files page now.
+                {"type": "add_tag", "tag": "video"},
             ],
         },
     ),
@@ -169,7 +176,10 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             },
             "actions": [
                 {"type": "set_severity", "severity": "info"},
-                {"type": "add_tag", "tag": "very-high-bitrate"},
+                # v1.10 — use the broad ``bitrate`` bucket so this
+                # joins the other bitrate-related rules under one
+                # filter chip (was ``very-high-bitrate``).
+                {"type": "add_tag", "tag": "bitrate"},
             ],
         },
     ),
@@ -195,7 +205,10 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             },
             "actions": [
                 {"type": "set_severity", "severity": "info"},
-                {"type": "add_tag", "tag": "no-subtitles"},
+                # v1.10 — collapsed into ``subtitle`` (was
+                # ``no-subtitles``) so this lands in the same filter
+                # chip as other subtitle-related concerns.
+                {"type": "add_tag", "tag": "subtitle"},
             ],
         },
     ),
@@ -217,7 +230,11 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             },
             "actions": [
                 {"type": "set_severity", "severity": "info"},
-                {"type": "add_tag", "tag": "tiny-file"},
+                # v1.10 — collapsed into ``integrity`` (was
+                # ``tiny-file``). Suspicious file size = data
+                # integrity concern; shares a chip with orphaned
+                # files and other data-shape issues.
+                {"type": "add_tag", "tag": "integrity"},
             ],
         },
     ),
@@ -266,7 +283,12 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             },
             "actions": [
                 {"type": "set_severity", "severity": "crit"},
-                {"type": "add_tag", "tag": "executable-in-library"},
+                # v1.10 — new broad ``security`` bucket (was
+                # ``executable-in-library``). Joins VirusTotal
+                # verdicts and any future malware / stray-binary
+                # rules under one filter chip operators can use to
+                # find security concerns at a glance.
+                {"type": "add_tag", "tag": "security"},
             ],
         },
     ),
@@ -297,7 +319,12 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
             },
             "actions": [
                 {"type": "set_severity", "severity": "crit"},
-                {"type": "add_tag", "tag": "virustotal-non-clean"},
+                # v1.10 — broad ``security`` bucket (was
+                # ``virustotal-non-clean``). Shared with the
+                # executable-in-library rule so operators can
+                # surface every security concern with one filter
+                # toggle on the Files page.
+                {"type": "add_tag", "tag": "security"},
             ],
         },
     ),
