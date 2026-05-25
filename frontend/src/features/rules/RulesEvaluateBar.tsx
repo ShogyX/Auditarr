@@ -9,6 +9,7 @@
 
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
+import type { RulesClientTarget } from "@/hooks/useRules";
 import { cn } from "@/lib/cn";
 
 export interface RulesEvaluateBarProps {
@@ -28,7 +29,32 @@ export interface RulesEvaluateBarProps {
    *  switching tabs. */
   onRerunRecommendations: () => void;
   isRerunningRecommendations: boolean;
+  /** v1.10 — current `rules_client_target` setting. Drives the
+   *  Plex / Jellyfin / Both segmented toggle. ``undefined`` while
+   *  the setting query is in flight; the toggle renders a
+   *  disabled "Loading…" affordance in that state. */
+  clientTarget: RulesClientTarget | undefined;
+  onChangeClientTarget: (value: RulesClientTarget) => void;
+  isClientTargetPending: boolean;
 }
+
+const CLIENT_TARGETS: { value: RulesClientTarget; label: string; title: string }[] = [
+  {
+    value: "both",
+    label: "Both",
+    title: "Evaluate every scoped rule (operator runs both servers).",
+  },
+  {
+    value: "plex",
+    label: "Plex",
+    title: "Skip Jellyfin-only rules.",
+  },
+  {
+    value: "jellyfin",
+    label: "Jellyfin",
+    title: "Skip Plex-only rules.",
+  },
+];
 
 export function RulesEvaluateBar({
   libraries,
@@ -40,11 +66,58 @@ export function RulesEvaluateBar({
   isEvaluatingAll,
   onRerunRecommendations,
   isRerunningRecommendations,
+  clientTarget,
+  onChangeClientTarget,
+  isClientTargetPending,
 }: RulesEvaluateBarProps) {
   const busy =
     isEvaluating || isEvaluatingAll || isRerunningRecommendations;
   return (
     <>
+      <div
+        role="radiogroup"
+        aria-label="Rule client target"
+        className="rules-client-target-toggle"
+        style={{
+          display: "inline-flex",
+          alignItems: "center",
+          gap: 0,
+          border: "1px solid var(--border)",
+          borderRadius: 6,
+          overflow: "hidden",
+          marginRight: 4,
+        }}
+      >
+        {CLIENT_TARGETS.map((opt) => {
+          const active = clientTarget === opt.value;
+          return (
+            <button
+              key={opt.value}
+              type="button"
+              role="radio"
+              aria-checked={active}
+              aria-label={`Set rule client target to ${opt.label}`}
+              title={opt.title}
+              onClick={() => onChangeClientTarget(opt.value)}
+              disabled={isClientTargetPending || busy}
+              style={{
+                padding: "4px 10px",
+                fontSize: 12,
+                background: active ? "var(--accent-soft)" : "transparent",
+                color: active ? "var(--accent)" : "var(--muted)",
+                border: "none",
+                cursor:
+                  isClientTargetPending || busy
+                    ? "not-allowed"
+                    : "pointer",
+                fontWeight: active ? 600 : 400,
+              }}
+            >
+              {opt.label}
+            </button>
+          );
+        })}
+      </div>
       <select
         value={selectedLibrary}
         onChange={(e) => onSelectLibrary(e.target.value)}

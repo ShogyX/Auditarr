@@ -2220,11 +2220,41 @@ async def register_builtin_templates(session: AsyncSession) -> dict[str, int]:
                 extra={"template_name": spec.name},
             )
 
+    # v1.10 sweep — drop template rows whose names no longer appear
+    # in BUILTIN_RULES. Mirrors the equivalent sweep on the rules
+    # table (see register_builtin_rules above). Without this step
+    # the templates table accumulates stale entries from every prior
+    # catalog version (renames, retired rules, splits, merges), so
+    # operators end up seeing a Templates tab count that's larger
+    # than the current catalog — the exact 284-vs-137 discrepancy
+    # the v1.10 audit surfaced. The docstring's "operator deletes a
+    # template" gesture isn't broken by this: operator-deleted
+    # templates are by definition still in current BUILTIN_RULES,
+    # so the insert branch above re-seeds them on the next startup.
+    from sqlalchemy import delete
+
+    current_names = {spec.name for spec in BUILTIN_RULES}
+    stale = (
+        await session.execute(
+            select(RuleTemplate).where(RuleTemplate.name.notin_(current_names))
+        )
+    ).scalars().all()
+    removed = 0
+    for tmpl in stale:
+        await session.execute(
+            delete(RuleTemplate).where(RuleTemplate.id == tmpl.id)
+        )
+        removed += 1
+        log.info(
+            "builtin_template.retired", extra={"template_name": tmpl.name}
+        )
+
     await session.commit()
     return {
         "inserted": inserted,
         "refreshed": refreshed,
         "unchanged": unchanged,
+        "removed": removed,
     }
 
 
