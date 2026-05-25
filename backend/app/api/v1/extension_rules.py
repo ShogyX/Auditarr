@@ -17,6 +17,7 @@ from typing import Literal
 
 from fastapi import APIRouter, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy import select
 
 from app.api.auth_deps import AdminUser, CurrentUser
 from app.api.dependencies import SessionDep
@@ -346,3 +347,117 @@ async def delete_extension_rule(
         raise NotFoundError(f"Extension rule {rule_id!r} not found")
     await repo.delete(rule)
     await session.commit()
+
+
+# ── v1.11 — hash-worker status ──────────────────────────────────
+
+
+class HashStatus(BaseModel):
+    """Surface for the Libraries-page "Hash status" card.
+
+    All counters are computed off ``media_files`` with the policy
+    applied (so ``pending`` reflects "files the worker would
+    actually hash" rather than "files without a hash, period").
+
+    * ``hashed``     — rows whose ``hash_sha256`` is populated.
+    * ``pending``    — unhashed + not orphaned + policy says eligible.
+                       This is how many files the worker still needs
+                       to walk.
+    * ``omitted``    — unhashed + not orphaned + policy says NOT
+                       eligible (media-default, no operator override).
+                       Surfaced separately so operators can see how
+                       many files are intentionally skipped without
+                       interpreting "no hash" as a bug.
+    * ``orphaned``   — unhashed + flagged orphan. Background worker
+                       skips these because the file isn't on disk.
+    * ``total``      — convenience: count of media_files.
+    * ``configured_extensions`` — current effective auto-hash list.
+    """
+
+    hashed: int
+    pending: int
+    omitted: int
+    orphaned: int
+    total: int
+    configured_extensions: list[str]
+
+
+@router.get(
+    "/hash-status",
+    response_model=HashStatus,
+    summary="Hash worker progress + omission counters (v1.11)",
+)
+async def hash_status(
+    _user: CurrentUser,
+    session: SessionDep,
+) -> HashStatus:
+    """v1.11 — drives the Libraries page's "Hash status" card.
+
+    Issues four COUNT queries (cheap thanks to the ``hash_sha256``
+    index) and applies the operator's configured policy in Python
+    so the "omitted" bucket is computed identically to what the
+    worker would skip on the next tick.
+    """
+    from sqlalchemy import func
+
+    from app.core.settings import get_settings as _get_settings
+    from app.models.media import MediaFile
+    from app.services.file_hash import (
+        parse_hash_extension_csv,
+        should_auto_hash,
+    )
+
+    settings = _get_settings()
+    configured = parse_hash_extension_csv(
+        getattr(settings, "hash_auto_extensions", "") or ""
+    )
+
+    total = await session.scalar(
+        select(func.count()).select_from(MediaFile)
+    ) or 0
+    hashed = await session.scalar(
+        select(func.count())
+        .select_from(MediaFile)
+        .where(MediaFile.hash_sha256.is_not(None))
+    ) or 0
+    orphaned_unhashed = await session.scalar(
+        select(func.count())
+        .select_from(MediaFile)
+        .where(
+            MediaFile.hash_sha256.is_(None),
+            MediaFile.is_orphaned.is_(True),
+        )
+    ) or 0
+
+    # For pending vs omitted we pull (extension, category) tuples
+    # for unhashed-non-orphan rows and apply the policy in Python.
+    # The query stays cheap because ``hash_sha256 IS NULL`` is
+    # selective and we only fetch two columns per row.
+    rows = await session.execute(
+        select(MediaFile.extension, MediaFile.category)
+        .where(
+            MediaFile.hash_sha256.is_(None),
+            MediaFile.is_orphaned.is_(False),
+        )
+    )
+    pending = 0
+    omitted = 0
+    for ext, cat in rows.all():
+        if should_auto_hash(
+            extension=ext,
+            category=cat,
+            is_orphaned=False,
+            configured_extensions=configured,
+        ):
+            pending += 1
+        else:
+            omitted += 1
+
+    return HashStatus(
+        hashed=int(hashed),
+        pending=pending,
+        omitted=omitted,
+        orphaned=int(orphaned_unhashed),
+        total=int(total),
+        configured_extensions=sorted(configured),
+    )

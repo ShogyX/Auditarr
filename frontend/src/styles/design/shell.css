@@ -337,6 +337,67 @@ tr[data-scanning="true"] {
   margin-top: 8px;
   max-width: 420px;
 }
+
+/* ── Libraries → Hash status card ──────────────────────────── */
+.hash-status-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 10px;
+  margin-bottom: 16px;
+}
+.hash-tile {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.hash-tile[data-tone="ok"] {
+  border-color: color-mix(in srgb, var(--sev-ok, var(--accent)) 25%, var(--border));
+}
+.hash-tile[data-tone="info"] {
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+}
+.hash-tile-value {
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  font-feature-settings: "tnum";
+}
+.hash-tile-label {
+  font-size: 11.5px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-family: var(--font-mono);
+}
+.hash-status-bar-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 12px;
+}
+.hash-status-bar-label {
+  font-size: 11.5px;
+  color: var(--muted);
+  font-family: var(--font-mono);
+}
+.hash-status-bar {
+  width: 100%;
+  height: 6px;
+  background: var(--surface-sunk);
+  border-radius: 99px;
+  overflow: hidden;
+}
+.hash-status-bar-fill {
+  height: 100%;
+  background: var(--accent);
+  border-radius: 99px;
+  transition: width 0.3s ease;
+}
 .ext-add-row .input {
   flex: 1 1 auto;
   min-width: 0;

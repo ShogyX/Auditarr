@@ -941,6 +941,34 @@ async def hash_pending_files_tick(ctx: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+# ── v1.11: automatic VT queue drain ──────────────────────────
+async def drain_vt_queue_tick(ctx: dict[str, Any]) -> dict[str, Any]:
+    """Drain the VT queue once per minute, respecting integration
+    quotas.
+
+    The drain function itself enforces per-minute / daily / monthly
+    quotas, so calling it every minute is safe: it'll do as many
+    lookups as the quotas allow and then return. Idempotent when
+    the queue is empty (returns immediately) and when the VT
+    integration is disabled or missing an API key.
+
+    Pre-1.11 the drain was scheduled-only — the operator had to set
+    up an Automation row to run it, and otherwise nothing consumed
+    the queue. The auto-tick removes that footgun.
+    """
+    db = ctx["db"]
+    async with db.session() as session:
+        from app.automation.jobs import _run_drain_vt_queue
+
+        report = await _run_drain_vt_queue(
+            session=session,
+            args={},
+            ctx={"registry": ctx["registry"], "bus": ctx["bus"]},
+        )
+    log.info("worker.drain_vt_queue_tick", **report)
+    return report
+
+
 # ── v1.8.1: stale-scan reaper ────────────────────────────────
 async def reap_stale_scans(ctx: dict[str, Any]) -> dict[str, Any]:
     """Mark stuck ``queued``/``running`` ScanRun rows as ``failed``.
@@ -1302,6 +1330,7 @@ class WorkerSettings:
         housekeeping_tick,
         reap_stale_scans,
         hash_pending_files_tick,
+        drain_vt_queue_tick,
     ]
     cron_jobs = [
         cron(
@@ -1410,6 +1439,19 @@ class WorkerSettings:
             # ~N minutes. Eligibility is narrow (unknown-category +
             # configured executables) so on a real media library
             # the steady-state batch is usually <10.
+            minute=set(range(60)),
+            run_at_startup=True,
+        ),
+        cron(
+            drain_vt_queue_tick,
+            name="drain_vt_queue_tick",
+            # v1.11: every minute. The drain function itself
+            # enforces per-minute / daily / monthly VT quotas, so
+            # calling it on every minute is safe — it'll do as
+            # many lookups as the quotas allow and then return.
+            # Pre-1.11 this was Automation-page-only, meaning
+            # nothing consumed the queue unless the operator
+            # explicitly scheduled it.
             minute=set(range(60)),
             run_at_startup=True,
         ),

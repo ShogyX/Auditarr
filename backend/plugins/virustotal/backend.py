@@ -680,23 +680,38 @@ async def enqueue_for_vt_lookup(
     outside this helper keeps the helper trivially testable
     and avoids per-file SQL for the enablement state.
 
+    v1.11 — refuses to insert files without a ``hash_sha256``.
+    VT's only lookup primitive is the SHA-256 hash; queueing a
+    row without one just guarantees the drain worker will drop
+    it the next time the tick runs. Tightening the guard at the
+    insert site means the queue's row count is now a meaningful
+    "files waiting on VT" gauge for the operator UI.
+
     Idempotent: inserts ON CONFLICT DO NOTHING so the same
     file can be enqueued multiple times across re-scans
     without violating the (media_file_id PK) constraint. The
     helper commits the insertion when it succeeds.
 
     Returns ``True`` when a new row was inserted, ``False``
-    when the file was already in the queue or insertion
-    failed (e.g. the media_file_id doesn't exist — FK
-    violation). The bool is informational for the caller's
-    metrics; failures don't raise.
+    when the file was already in the queue OR has no hash yet
+    OR insertion failed (e.g. the media_file_id doesn't exist
+    — FK violation). The bool is informational for the
+    caller's metrics; failures don't raise.
     """
     from sqlalchemy import insert
     from sqlalchemy.dialects.sqlite import insert as sqlite_insert
     from sqlalchemy.exc import IntegrityError
 
+    from app.models.media import MediaFile
     from app.models.vt_queue import VtQueueItem
     from app.utils.datetime import utcnow
+
+    # Hash-required guard. The hash background tick populates
+    # ``hash_sha256`` for files in scope; until it does, we just
+    # don't queue.
+    media = await session.get(MediaFile, media_file_id)
+    if media is None or not media.hash_sha256:
+        return False
 
     now = utcnow()
 
