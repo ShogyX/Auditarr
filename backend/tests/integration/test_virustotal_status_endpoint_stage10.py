@@ -247,6 +247,98 @@ async def test_status_endpoint_requires_auth(env) -> None:
     assert response.status_code in (401, 403)
 
 
+# ── Test 4b — Queue endpoint reports true total, not page size ─
+
+
+@pytest.mark.asyncio
+async def test_queue_endpoint_returns_true_total_separate_from_page(env) -> None:
+    """v1.11 regression guard. Pre-fix ``/queue`` returned
+    ``count = len(items)`` which capped at the ``limit`` param
+    (50 default, 100 from the drawer hook, 200 max). Once an
+    operator's library accumulated >100 pending or looked-up
+    rows the drawer tab badge stuck at the page cap and they
+    assumed the drain had stalled.
+
+    Contract: the response now carries both ``count`` (page
+    size) and ``total`` (true row count). The drawer reads
+    ``total``.
+    """
+    import datetime as _dt
+
+    from app.models.vt_queue import VtQueueItem
+
+    db = env["db"]
+    async with db.session() as session:
+        lib = Library(
+            name="Movies", root_path="/mnt/media/Movies", kind="movies"
+        )
+        session.add(lib)
+        await session.flush()
+
+        media_ids: list[str] = []
+        for i in range(3):
+            mf = MediaFile(
+                library_id=lib.id,
+                path=f"/mnt/media/Movies/total-{i}.mkv",
+                relative_path=f"total-{i}.mkv",
+                filename=f"total-{i}.mkv",
+                extension="mkv",
+                size_bytes=1024 * 1024,
+                mtime=_dt.datetime.now(_dt.UTC),
+                category="media",
+                severity="ok",
+                severity_rank=10,
+                has_subtitles=False,
+                seen_at=_dt.datetime.now(_dt.UTC),
+                is_orphaned=False,
+            )
+            session.add(mf)
+            await session.flush()
+            media_ids.append(mf.id)
+            session.add(
+                VtQueueItem(
+                    media_file_id=mf.id,
+                    enqueued_at=_dt.datetime.now(_dt.UTC),
+                    attempt_count=0,
+                )
+            )
+        await session.commit()
+
+    client = env["client"]
+    response = await client.get(
+        "/api/v1/integrations/virustotal/queue?status=pending&limit=2",
+        headers=env["headers"],
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["count"] == 2, "page cap honored"
+    assert body["total"] == 3, "true row count regardless of page"
+    assert len(body["items"]) == 2
+
+    # ``done`` branch — flip two of three to a verdict so the
+    # MediaFile-based COUNT(*) path is exercised.
+    async with db.session() as session:
+        from sqlalchemy import update as sa_update
+
+        await session.execute(
+            sa_update(MediaFile)
+            .where(MediaFile.id.in_(media_ids[:2]))
+            .values(vt_status="clean")
+        )
+        await session.commit()
+
+    done = await client.get(
+        "/api/v1/integrations/virustotal/queue?status=done&limit=1",
+        headers=env["headers"],
+    )
+    assert done.status_code == 200, done.text
+    done_body = done.json()
+    assert done_body["count"] == 1, "page cap honored"
+    assert done_body["total"] == 2, (
+        "true verdict-row count regardless of page"
+    )
+
+
 # ── Test 5 — Last-check timestamp surfaces after a lookup ──────
 
 

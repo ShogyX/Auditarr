@@ -88,13 +88,13 @@ export function VirustotalQueueDrawer({
           active={tab === "pending"}
           onClick={() => setTab("pending")}
           label="Pending"
-          count={pending.data?.count}
+          count={pending.data?.total}
         />
         <TabButton
           active={tab === "done"}
           onClick={() => setTab("done")}
           label="Looked up"
-          count={done.data?.count}
+          count={done.data?.total}
         />
       </div>
 
@@ -131,7 +131,11 @@ export function VirustotalQueueDrawer({
 
       <DrawerFoot>
         <span style={{ marginRight: "auto", fontSize: 12, color: "var(--muted)" }}>
-          {active.data ? `${fmtNum(active.data.count)} shown` : ""}
+          {active.data
+            ? active.data.total > active.data.count
+              ? `${fmtNum(active.data.count)} shown of ${fmtNum(active.data.total)}`
+              : `${fmtNum(active.data.count)} shown`
+            : ""}
         </span>
         {/* Sweep fix — operators previously had no way to flush
             pending VT lookups without setting up an Automation

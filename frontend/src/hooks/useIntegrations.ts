@@ -307,7 +307,12 @@ export interface VirustotalQueueItem {
 export interface VirustotalQueueResponse {
   status: "pending" | "done";
   items: VirustotalQueueItem[];
+  /** Number of items in this page response (≤ ``limit``). */
   count: number;
+  /** True row count regardless of page size. v1.11 — drives the
+   *  drawer tab badge so it doesn't stick at the page cap once
+   *  the queue or verdict set grows past it. */
+  total: number;
 }
 
 /** Stage 32 — listing of files in the VT pipeline. Powers the
