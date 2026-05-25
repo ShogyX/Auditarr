@@ -9,6 +9,7 @@ emits structured events for live progress in the UI.
 
 from __future__ import annotations
 
+import asyncio
 import datetime as _dt
 import os
 from dataclasses import dataclass
@@ -219,6 +220,7 @@ class Scanner:
         # returns enabled rows only — disabled rules are ignored.
         ext_rules_repo = MediaExtensionRuleRepository(self._session)
         disposition_map = await ext_rules_repo.load_disposition_map()
+        heartbeat_task: asyncio.Task[None] | None = None
         try:
             paths = self._enumerate(Path(library_root_path), opts)
             # Stage 8: emit the initial progress event with the total
@@ -237,6 +239,35 @@ class Scanner:
                 },
                 source="scanner",
             )
+
+            # v1.11 — concurrent heartbeat task. The pre-existing
+            # "emit every N files / every 5s after a loop iter"
+            # check below only fires after ``await self._ffprobe.probe``
+            # returns. Probing a large MKV over an NFS share can
+            # block for tens of seconds, during which the UI's
+            # progress bar appears frozen. A background task driven
+            # by ``asyncio.sleep`` runs independently of the loop
+            # body and emits the current ``seen`` counter every
+            # 2 s, so the bar always reflects forward motion even
+            # when a single file's probe is slow.
+            async def _heartbeat() -> None:
+                try:
+                    while True:
+                        await asyncio.sleep(2.0)
+                        await self._bus.emit(
+                            "scan.progress",
+                            {
+                                "run_id": run_id_local,
+                                "library_id": library_id_local,
+                                "files_seen": seen,
+                                "files_total_estimate": files_total_estimate,
+                            },
+                            source="scanner",
+                        )
+                except asyncio.CancelledError:
+                    return
+
+            heartbeat_task = asyncio.create_task(_heartbeat())
             # Classify everything first; only probe true media candidates.
             for relative, abs_path, st in paths:
                 seen += 1
@@ -558,6 +589,16 @@ class Scanner:
                 status="failed",
                 error=str(exc),
             )
+        finally:
+            # Stop the heartbeat task in every exit path (success,
+            # failure, cancellation). Without this it would keep
+            # emitting against the now-completed run id.
+            if heartbeat_task is not None:
+                heartbeat_task.cancel()
+                try:
+                    await heartbeat_task
+                except (asyncio.CancelledError, Exception):  # noqa: BLE001
+                    pass
 
     # ── Stage 27: per-file re-probe ──────────────────────────
     async def reprobe_one(self, media_file: MediaFile) -> MediaFile:

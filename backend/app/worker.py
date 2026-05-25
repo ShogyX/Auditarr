@@ -440,6 +440,16 @@ async def startup(ctx: dict[str, Any]) -> None:
     db = get_database()
     await db.connect()
 
+    # Connect the storage-side Redis client so any code path that
+    # reaches for ``get_redis()`` finds a live connection. Without
+    # this the worker's event bus could not push events to the
+    # ``auditarr.events.broadcast`` channel that the API's WS
+    # manager bridges to browser clients — meaning the live scan
+    # progress bar never updates while a scan runs in the worker.
+    from app.storage.cache import get_redis as _get_redis
+
+    await _get_redis().connect()
+
     # Load integration plugins so providers are registered. The worker
     # needs the same provider registry the API uses.
     from app.plugins.loader import get_plugin_loader
