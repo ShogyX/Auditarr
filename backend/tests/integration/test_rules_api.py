@@ -921,6 +921,101 @@ async def test_evaluate_all_libraries_requires_admin(
     assert response.status_code == 401
 
 
+@pytest.mark.asyncio
+async def test_evaluate_all_fires_scoped_rules_regardless_of_target(
+    client: AsyncClient,
+) -> None:
+    """v1.11 — ``client_scope`` no longer gates evaluation.
+
+    Pre-fix: setting ``rules_client_target = "plex"`` silently
+    dropped every ``client_scope = "jellyfin"`` rule at
+    :meth:`load_enabled`, but :meth:`evaluate_library` still
+    bumped their ``last_evaluated_at`` so the UI lied about which
+    rules actually ran. Operators reported "Evaluate all" missing
+    rules even after the run was over.
+
+    Post-fix: every enabled rule fires regardless of the
+    ``client_scope`` / ``rules_client_target`` combination. The
+    scope field remains as a UI badge.
+    """
+    from app.models.rule import Rule
+
+    headers = await _admin_headers(client)
+
+    # One library, one matching file.
+    async with get_database().session() as sess:
+        lib = Library(
+            name="Movies", root_path="/data/movies", kind="movies"
+        )
+        sess.add(lib)
+        await sess.flush()
+        sess.add(
+            MediaFile(
+                library_id=lib.id,
+                path="/data/movies/file.mkv",
+                relative_path="file.mkv",
+                filename="file.mkv",
+                extension="mkv",
+                size_bytes=1_000_000,
+                mtime=utcnow(),
+                category="media",
+                severity="ok",
+                severity_rank=10,
+                container="matroska",
+                audio_codec="opus",
+                seen_at=utcnow(),
+                is_orphaned=False,
+            )
+        )
+        await sess.commit()
+
+    # Create a rule whose ``client_scope`` opposes the target we'll
+    # set below — pre-fix this combination would silently drop the
+    # rule from evaluation.
+    create = await client.post(
+        "/api/v1/rules",
+        headers=headers,
+        json={
+            "name": "Opus on Jellyfin",
+            "definition": {
+                "match": {"field": "audio_codec", "op": "eq", "value": "opus"},
+                "actions": [{"type": "add_tag", "tag": "opus-flagged"}],
+            },
+        },
+    )
+    assert create.status_code == 201, create.text
+    rule_id = create.json()["id"]
+
+    # Tag the rule as Jellyfin-only and set the runtime target to Plex.
+    async with get_database().session() as sess:
+        rule = await sess.get(Rule, rule_id)
+        assert rule is not None
+        rule.client_scope = "jellyfin"
+        await sess.commit()
+
+    from app.core.settings import get_settings
+
+    get_settings().rules_client_target = "plex"
+    try:
+        response = await client.post(
+            "/api/v1/rules/libraries/evaluate-all", headers=headers
+        )
+        assert response.status_code == 200, response.text
+
+        # The rule must have produced a matching evaluation row even
+        # though its scope opposes the target.
+        evals = await client.get(
+            f"/api/v1/rules/{rule_id}/evaluations", headers=headers
+        )
+        assert evals.status_code == 200
+        assert len(evals.json()) == 1, (
+            "Scoped rule was silently skipped during evaluate-all; "
+            "client_scope must NOT gate evaluation anymore."
+        )
+    finally:
+        get_settings().rules_client_target = "both"
+
+
 # ── DELETE /rules/{id} removes the rule cleanly.
 
 

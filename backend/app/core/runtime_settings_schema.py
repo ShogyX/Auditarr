@@ -597,17 +597,22 @@ RUNTIME_EDITABLE: tuple[RuntimeFieldSpec, ...] = (
         group="language_preferences",
     ),
     # v1.10 sweep — Plex / Jellyfin scoping for built-in rules.
+    # v1.11 — informational only. Setting this no longer gates
+    # evaluation (every enabled rule fires regardless of scope);
+    # the catalog's ``client_scope`` field stays as a UI badge so
+    # the operator can tell which rules were authored for which
+    # client. Operators who want a scoped rule disabled should
+    # toggle the rule explicitly.
     RuntimeFieldSpec(
         key="rules_client_target",
-        label="Rule client target",
+        label="Preferred client (display only)",
         description=(
-            "Which media-server client(s) the built-in rule catalog "
-            "evaluates against. ``both`` (the default) fires every "
-            "scoped rule so an operator running both servers sees "
-            "the worst-case severity. ``plex`` skips Jellyfin-"
-            "specific rules; ``jellyfin`` skips Plex-specific. Rules "
-            "with no client scope (universal rules like 'missing "
-            "subtitles' or 'orphaned files') always fire."
+            "UI-only preference for which client's rule badges to "
+            "highlight on the Rules page. Does NOT filter "
+            "evaluation — every enabled rule runs against every "
+            "file regardless of this setting. Operators who want "
+            "a specific scoped rule suppressed should disable it "
+            "explicitly on the Rules page."
         ),
         category="dashboard",
         field_type=str,
