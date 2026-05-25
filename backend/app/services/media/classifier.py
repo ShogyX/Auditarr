@@ -43,6 +43,37 @@ METADATA_EXTS = frozenset({"nfo", "xml", "json", "yml", "yaml"})
 JUNK_EXTS = frozenset(
     {"db", "ini", "tmp", "part", "!ut", "crdownload", "ds_store", "lnk"}
 )
+# v1.11 — files the background hash worker auto-hashes for VirusTotal.
+# These are the extension families that an attacker most plausibly uses
+# to ship code: native binaries, Windows scripts, *nix scripts, packed
+# installers, archives that often carry payloads, and a handful of
+# document formats that have historically been abused for macros.
+# Operators can add more via the Libraries-page setting; this list is
+# the default seed.
+EXECUTABLE_EXTS = frozenset(
+    {
+        # Windows native + script
+        "exe", "dll", "scr", "com", "msi", "msu", "msp",
+        "bat", "cmd", "ps1", "psm1", "vbs", "vbe", "wsf", "wsh", "hta",
+        # Unix script / binary
+        "sh", "bash", "zsh", "ksh", "fish", "csh",
+        "elf", "bin", "out", "run", "appimage",
+        # macOS
+        "app", "dmg", "pkg", "command",
+        # Linux distros
+        "deb", "rpm", "snap", "flatpak",
+        # Cross-platform runtimes
+        "jar", "war", "ear", "apk", "ipa", "xpi", "crx",
+        "py", "pyc", "pyw", "pyo", "pyz", "rb", "pl", "lua",
+        # Archives that frequently carry executables
+        "zip", "rar", "7z", "tar", "gz", "bz2", "xz", "tgz", "tbz2", "tlz",
+        "iso", "img", "cab",
+        # Office docs with macro vector
+        "docm", "dotm", "xlsm", "xltm", "pptm", "potm", "ppam", "xlam",
+        # Misc binary blobs commonly involved in malware
+        "swf", "jnlp", "scf", "url", "lnk", "reg",
+    }
+)
 JUNK_FILENAMES = frozenset(
     {".ds_store", "thumbs.db", "desktop.ini", ".directory"}
 )

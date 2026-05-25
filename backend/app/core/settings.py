@@ -300,6 +300,23 @@ class Settings(BaseSettings):
     # Skip files larger than this. Defaults to 50 GB which covers
     # remuxes; raise it for archival 8K masters.
     scanner_max_file_size_mb: int = 51200
+    # v1.11 — extensions the background hash worker auto-hashes for
+    # VT lookup. CSV, no leading dots. ``unknown``-category files are
+    # always eligible regardless of this list.
+    hash_auto_extensions: str = (
+        "exe,dll,scr,com,msi,msu,msp,"
+        "bat,cmd,ps1,psm1,vbs,vbe,wsf,wsh,hta,"
+        "sh,bash,zsh,ksh,fish,csh,"
+        "elf,bin,out,run,appimage,"
+        "app,dmg,pkg,command,"
+        "deb,rpm,snap,flatpak,"
+        "jar,war,ear,apk,ipa,xpi,crx,"
+        "py,pyc,pyw,pyo,pyz,rb,pl,lua,"
+        "zip,rar,7z,tar,gz,bz2,xz,tgz,tbz2,tlz,"
+        "iso,img,cab,"
+        "docm,dotm,xlsm,xltm,pptm,potm,ppam,xlam,"
+        "swf,jnlp,scf,url,lnk,reg"
+    )
 
     # ── Webhook notification tunables (Stage 21) ──────────────
     # Default HTTP timeout when delivering a webhook notification.

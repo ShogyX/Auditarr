@@ -772,6 +772,175 @@ async def housekeeping_tick(ctx: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+# ── v1.11: background SHA-256 hash tick ──────────────────────
+async def hash_pending_files_tick(ctx: dict[str, Any]) -> dict[str, Any]:
+    """Hash a batch of unhashed media files out of band.
+
+    Pre-1.11 the scanner called ``compute_sha256`` inside the
+    per-file loop, which pegged large-library scans at ~1 file/sec
+    because every 4K Bluray remux had to be read end-to-end over
+    NFS *before* the scan could move on. This tick takes over: the
+    scanner now leaves ``hash_sha256 = NULL`` on new / changed
+    rows, and we walk them here at a low-priority cadence (every
+    minute, up to a small batch per tick).
+
+    Eligibility is governed by
+    :func:`app.services.file_hash.should_auto_hash`:
+      * ``unknown``-category files (anything the static classifier
+        doesn't recognise) are always eligible — that's the
+        population most likely to harbour something interesting to
+        VirusTotal.
+      * Files whose extension is in the operator-configured
+        ``hash_auto_extensions`` set (default: executables,
+        scripts, archives, macro-bearing office docs) are
+        eligible regardless of category.
+      * Media / subtitle / image / metadata / junk files are NOT
+        auto-hashed unless their extension is in the configured
+        list. The default leaves a 50 GB Bluray remux alone — VT's
+        free API has a 32 MB upload limit anyway, so hashing it
+        is pure NFS-read waste.
+
+    The tick is conservative: it picks at most ``HASH_BATCH_SIZE``
+    rows per minute so a busy library doesn't starve the rest of
+    the worker. A library with N eligible files drains in ~N
+    minutes; in practice the eligible set is tiny because the
+    scanner never sees a media-format 50-GB remux as a hash
+    candidate.
+    """
+    db = ctx["db"]
+    settings = ctx.get("settings")
+
+    from sqlalchemy import select as _select
+
+    from app.models.media import MediaFile
+    from app.services.file_hash import (
+        compute_sha256,
+        parse_hash_extension_csv,
+        should_auto_hash,
+        utcnow as _hash_utcnow,
+    )
+
+    # Per-tick cap. Tuned for ~1 file/sec on local-ish storage so a
+    # 60-row batch fills the minute. Large libraries still drain
+    # eventually; the operator can raise this via a future setting
+    # if they're impatient.
+    HASH_BATCH_SIZE = 60
+
+    raw_exts = ""
+    if settings is not None:
+        raw_exts = getattr(settings, "hash_auto_extensions", "") or ""
+    configured = parse_hash_extension_csv(raw_exts)
+
+    hashed = 0
+    failed = 0
+    skipped = 0
+    queued_for_vt = 0
+
+    async with db.session() as session:
+        # Candidates: not yet hashed, not orphaned. We pull a slightly
+        # larger window than the batch size and filter in Python so
+        # the ``should_auto_hash`` policy (which combines static
+        # category + dynamic config) stays in one place.
+        rows = (
+            await session.execute(
+                _select(MediaFile)
+                .where(
+                    MediaFile.hash_sha256.is_(None),
+                    MediaFile.is_orphaned.is_(False),
+                )
+                .order_by(MediaFile.created_at.asc())
+                .limit(HASH_BATCH_SIZE * 8)
+            )
+        ).scalars().all()
+
+        # Pre-import the VT plugin's enqueue helper once; the
+        # per-file branch below uses it for files that pass the
+        # configured VT scan-scope filter.
+        from plugins.virustotal.backend import (
+            enqueue_for_vt_lookup,
+            file_passes_vt_scan_scope,
+        )
+
+        from app.models.integration import Integration
+
+        vt_row = (
+            await session.execute(
+                _select(Integration.id, Integration.config)
+                .where(
+                    Integration.kind == "virustotal",
+                    Integration.enabled.is_(True),
+                )
+                .limit(1)
+            )
+        ).first()
+        vt_enabled = vt_row is not None
+        vt_options = None
+        if vt_row is not None:
+            cfg = vt_row[1] or {}
+            if isinstance(cfg, dict):
+                vt_options = cfg.get("options") if isinstance(cfg.get("options"), dict) else None
+
+        for mf in rows:
+            if hashed >= HASH_BATCH_SIZE:
+                break
+            if not should_auto_hash(
+                extension=mf.extension,
+                category=mf.category,
+                is_orphaned=mf.is_orphaned,
+                configured_extensions=configured,
+            ):
+                skipped += 1
+                continue
+            try:
+                digest = await compute_sha256(mf.path)
+            except (FileNotFoundError, PermissionError) as exc:
+                log.warning(
+                    "hash_tick.failed",
+                    media_file_id=mf.id,
+                    path=mf.path,
+                    error=str(exc),
+                )
+                failed += 1
+                continue
+            mf.hash_sha256 = digest
+            mf.hash_computed_at = _hash_utcnow()
+            hashed += 1
+
+            # Hand the hash off to the VT queue when VT is enabled
+            # and the file passes the operator's configured scope.
+            # Tag-required VT scopes are uncommon; if set, fall back
+            # to the conservative no-tag path so we don't surprise
+            # the operator with VT lookups on files they didn't
+            # explicitly want scanned.
+            if vt_enabled and mf.vt_status is None:
+                if file_passes_vt_scan_scope(
+                    extension=mf.extension,
+                    category=mf.category,
+                    tags=[],
+                    vt_options=vt_options,
+                ):
+                    if await enqueue_for_vt_lookup(
+                        session, media_file_id=mf.id
+                    ):
+                        queued_for_vt += 1
+        await session.commit()
+
+    log.info(
+        "hash_tick.complete",
+        hashed=hashed,
+        failed=failed,
+        skipped=skipped,
+        queued_for_vt=queued_for_vt,
+        configured_extensions=len(configured),
+    )
+    return {
+        "hashed": hashed,
+        "failed": failed,
+        "skipped": skipped,
+        "queued_for_vt": queued_for_vt,
+    }
+
+
 # ── v1.8.1: stale-scan reaper ────────────────────────────────
 async def reap_stale_scans(ctx: dict[str, Any]) -> dict[str, Any]:
     """Mark stuck ``queued``/``running`` ScanRun rows as ``failed``.
@@ -1132,6 +1301,7 @@ class WorkerSettings:
         update_check_tick,
         housekeeping_tick,
         reap_stale_scans,
+        hash_pending_files_tick,
     ]
     cron_jobs = [
         cron(
@@ -1230,6 +1400,17 @@ class WorkerSettings:
             # long scan won't get reaped while it's still
             # progressing.
             minute={0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55},
+            run_at_startup=True,
+        ),
+        cron(
+            hash_pending_files_tick,
+            name="hash_pending_files_tick",
+            # v1.11: every minute. Each tick caps at HASH_BATCH_SIZE
+            # files (60) so a library with N eligible rows drains in
+            # ~N minutes. Eligibility is narrow (unknown-category +
+            # configured executables) so on a real media library
+            # the steady-state batch is usually <10.
+            minute=set(range(60)),
             run_at_startup=True,
         ),
     ]
