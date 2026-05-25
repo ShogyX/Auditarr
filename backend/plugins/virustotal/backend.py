@@ -504,6 +504,29 @@ class VirusTotalProvider(IntegrationProvider):
                 "minimum": 1,
                 "maximum": 60,
             },
+            # v1.11 — per-minute drain cap. The drain tick runs
+            # every minute regardless; this is the ceiling on how
+            # many lookups it'll attempt in a single tick. Operators
+            # who share an API key with another tool can lower it
+            # to leave headroom. The hard upper bound (4) matches
+            # VirusTotal's free-tier per-minute quota; the daily /
+            # monthly quotas above are the longer-window safety net.
+            "lookups_per_minute": {
+                "type": "integer",
+                "title": "Lookups per minute",
+                "description": (
+                    "Ceiling on VirusTotal lookups per minute. The drain "
+                    "tick runs every minute and submits up to this many "
+                    "hashed-file lookups, honouring the daily / monthly "
+                    "quotas above. Free-tier VirusTotal caps you at 4 / "
+                    "min — set lower if you share the API key. Setting "
+                    "this replaces the Automation-page ``drain_vt_queue`` "
+                    "job; the worker now drains automatically."
+                ),
+                "default": 4,
+                "minimum": 1,
+                "maximum": 30,
+            },
             # ── v1.9 Stage 4.6 — scan-scope restriction ────────
             #
             # Operators control which files the scanner auto-
