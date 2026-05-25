@@ -22,6 +22,14 @@ from app.api.auth_deps import AdminUser, CurrentUser
 from app.api.dependencies import SessionDep
 from app.core.exceptions import ConflictError, NotFoundError, ValidationError
 from app.models.extension_rule import MediaExtensionRule
+from app.services.media.classifier import (
+    AUDIO_EXTS,
+    IMAGE_EXTS,
+    JUNK_EXTS,
+    METADATA_EXTS,
+    SUBTITLE_EXTS,
+    VIDEO_EXTS,
+)
 from app.services.repositories import MediaExtensionRuleRepository
 
 router = APIRouter(prefix="/system", tags=["system"])
@@ -30,6 +38,8 @@ router = APIRouter(prefix="/system", tags=["system"])
 # ── Valid dispositions ─────────────────────────────────────────
 Disposition = Literal["ignore", "stats_only", "malicious", "accepted"]
 VALID_DISPOSITIONS = {"ignore", "stats_only", "malicious", "accepted"}
+ProbeOverride = Literal["force", "skip"]
+VALID_PROBE_OVERRIDES = {"force", "skip"}
 
 
 def _normalize_extension(ext: str) -> str:
@@ -49,6 +59,7 @@ class ExtensionRuleRead(BaseModel):
     extension: str
     disposition: str
     enabled: bool
+    probe_override: str | None = None
 
 
 class ExtensionRuleCreate(BaseModel):
@@ -57,6 +68,7 @@ class ExtensionRuleCreate(BaseModel):
     extension: str = Field(min_length=1, max_length=32)
     disposition: Disposition
     enabled: bool = True
+    probe_override: ProbeOverride | None = None
 
     @field_validator("extension", mode="before")
     @classmethod
@@ -74,6 +86,9 @@ class ExtensionRuleUpdate(BaseModel):
     extension: str | None = Field(default=None, min_length=1, max_length=32)
     disposition: Disposition | None = None
     enabled: bool | None = None
+    # ``None`` in the patch is ambiguous: "don't change" or "clear
+    # the override". Use a sentinel string ``"clear"`` to unset.
+    probe_override: ProbeOverride | Literal["clear"] | None = None
 
     @field_validator("extension", mode="before")
     @classmethod
@@ -83,6 +98,31 @@ class ExtensionRuleUpdate(BaseModel):
         if not isinstance(v, str):
             raise ValueError("extension must be a string")
         return _normalize_extension(v)
+
+
+class ClassifierExtensionRow(BaseModel):
+    """One row in the classifier-introspection response."""
+
+    extension: str
+    default_category: str  # media / subtitle / image / metadata / junk / unknown
+    default_probed: bool  # what should_probe() returns for the static classifier
+    rule_id: str | None = None
+    user_disposition: str | None = None
+    user_probe_override: str | None = None
+    effective_probed: bool  # the actual probe decision the scanner would make
+
+
+class ClassifierCategoryGroup(BaseModel):
+    """A category bucket — used for the Libraries-page extension filter."""
+
+    category: str
+    extensions: list[ClassifierExtensionRow]
+
+
+class ClassifierExtensionList(BaseModel):
+    """Aggregated extension list grouped by default category."""
+
+    groups: list[ClassifierCategoryGroup]
 
 
 # ── Endpoints ──────────────────────────────────────────────────
@@ -123,6 +163,7 @@ async def create_extension_rule(
         extension=body.extension,
         disposition=body.disposition,
         enabled=body.enabled,
+        probe_override=body.probe_override,
     )
     await repo.add(rule)
     await session.commit()
@@ -154,10 +195,112 @@ async def update_extension_rule(
                 details={"existing_rule_id": conflict.id},
             )
     for field, value in patch.items():
+        # ``probe_override="clear"`` is the explicit unset signal; map
+        # it to NULL so the scanner falls back to the static
+        # classifier. Anything else (None never reaches here thanks
+        # to ``exclude_none=True``, ``"force"``, ``"skip"``) goes
+        # through unchanged.
+        if field == "probe_override" and value == "clear":
+            value = None
         setattr(rule, field, value)
     await session.flush([rule])
     await session.commit()
     return ExtensionRuleRead.model_validate(rule)
+
+
+@router.get(
+    "/extension-rules/classifier",
+    response_model=ClassifierExtensionList,
+    summary="List every classifier extension + the effective probe decision (v1.11)",
+)
+async def list_classifier_extensions(
+    _user: CurrentUser,
+    session: SessionDep,
+) -> ClassifierExtensionList:
+    """v1.11 — the introspection endpoint behind the Libraries-page
+    extension filter.
+
+    Returns every extension the static classifier knows about,
+    grouped by category, with the operator's override layered in so
+    the UI can show the *effective* probe decision the scanner would
+    make right now. ``unknown`` is included as an empty bucket —
+    files of unknown extensions still get a row in MediaFile (with
+    category=unknown) but are not probed by default.
+    """
+    # Static classifier sets, mapped to the categories ``classify()``
+    # actually emits.
+    static_groups: list[tuple[str, frozenset[str]]] = [
+        ("media", VIDEO_EXTS | AUDIO_EXTS),
+        ("subtitle", SUBTITLE_EXTS),
+        ("image", IMAGE_EXTS),
+        ("metadata", METADATA_EXTS),
+        ("junk", JUNK_EXTS),
+    ]
+
+    # Pull user overrides once.
+    rules_repo = MediaExtensionRuleRepository(session)
+    user_rules = await rules_repo.list_all()
+    by_ext: dict[str, MediaExtensionRule] = {r.extension: r for r in user_rules}
+
+    groups: list[ClassifierCategoryGroup] = []
+    seen_in_static: set[str] = set()
+    for category, ext_set in static_groups:
+        rows: list[ClassifierExtensionRow] = []
+        for ext in sorted(ext_set):
+            seen_in_static.add(ext)
+            user = by_ext.get(ext)
+            default_probed = category == "media"
+            effective = default_probed
+            if user is not None and user.enabled:
+                if user.probe_override == "force":
+                    effective = True
+                elif user.probe_override == "skip":
+                    effective = False
+                if user.disposition == "ignore":
+                    effective = False
+            rows.append(
+                ClassifierExtensionRow(
+                    extension=ext,
+                    default_category=category,
+                    default_probed=default_probed,
+                    rule_id=user.id if user is not None else None,
+                    user_disposition=user.disposition if user is not None else None,
+                    user_probe_override=(
+                        user.probe_override if user is not None else None
+                    ),
+                    effective_probed=effective,
+                )
+            )
+        groups.append(
+            ClassifierCategoryGroup(category=category, extensions=rows)
+        )
+
+    # An "unknown" bucket holding rule rows the operator created for
+    # extensions the static classifier doesn't know — so they still
+    # show up in the Libraries-page filter.
+    unknown_rows: list[ClassifierExtensionRow] = []
+    for ext, rule in sorted(by_ext.items()):
+        if ext in seen_in_static:
+            continue
+        effective = False
+        if rule.enabled and rule.probe_override == "force":
+            effective = True
+        unknown_rows.append(
+            ClassifierExtensionRow(
+                extension=ext,
+                default_category="unknown",
+                default_probed=False,
+                rule_id=rule.id,
+                user_disposition=rule.disposition,
+                user_probe_override=rule.probe_override,
+                effective_probed=effective,
+            )
+        )
+    groups.append(
+        ClassifierCategoryGroup(category="unknown", extensions=unknown_rows)
+    )
+
+    return ClassifierExtensionList(groups=groups)
 
 
 @router.delete(

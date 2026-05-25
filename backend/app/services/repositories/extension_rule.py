@@ -54,3 +54,16 @@ class MediaExtensionRuleRepository:
         """
         rows = await self.list_all(enabled_only=True)
         return {r.extension: r.disposition for r in rows}
+
+    async def load_probe_override_map(self) -> dict[str, str]:
+        """Return ``{extension: 'force'|'skip'}`` for every enabled row
+        that sets a ``probe_override``. Rows with a null override are
+        excluded so the scanner can do a fast ``in`` check before
+        falling back to the static ``should_probe`` heuristic.
+        """
+        rows = await self.list_all(enabled_only=True)
+        return {
+            r.extension: r.probe_override
+            for r in rows
+            if r.probe_override in ("force", "skip")
+        }

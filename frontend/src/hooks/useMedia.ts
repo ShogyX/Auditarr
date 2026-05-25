@@ -624,6 +624,53 @@ export function useTriggerScanAll() {
  * The FilesPage exposes this as an "Unstick library" button
  * surfaced when a scan trigger comes back 409.
  */
+/**
+ * v1.11 — POST /api/v1/scans/{id}/cancel.
+ *
+ * Sets the redis cancel key the worker's scanner polls between
+ * file iterations. The scanner exits cleanly within
+ * ``CANCEL_CHECK_EVERY`` files (typically a few seconds), marking
+ * the run ``cancelled`` and emitting ``scan.cancelled`` over WS.
+ *
+ * The topbar's cancel button calls this when the operator wants to
+ * abort an in-flight scan (e.g. accidentally triggered against a
+ * huge NFS library).
+ */
+export function useCancelScan() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (scanId: string) =>
+      apiClient.post<unknown>(`/scans/${scanId}/cancel`, {}),
+    onSuccess: () => {
+      toast(
+        "Cancel requested — the scanner will stop within a few seconds.",
+        "info",
+        4000,
+      );
+      invalidateRelated(qc, "scan");
+    },
+    onError: (err) => {
+      if (err instanceof ApiError) {
+        if (err.status === 403) {
+          toast("You need admin permission to cancel scans.", "error");
+        } else if (err.status === 404) {
+          toast("Scan run not found.", "error");
+        } else if (err.status === 409) {
+          toast("Scan is no longer running — nothing to cancel.", "info");
+        } else {
+          toast(`Cancel failed: ${err.message}`, "error", 6000);
+        }
+      } else {
+        toast(
+          `Cancel failed: ${(err as Error).message}`,
+          "error",
+          6000,
+        );
+      }
+    },
+  });
+}
+
 export function useResetLibraryScans() {
   const qc = useQueryClient();
   return useMutation({

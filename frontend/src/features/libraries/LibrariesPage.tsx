@@ -41,6 +41,7 @@ import {
 import { fmtAgo, fmtNum } from "@/lib/format";
 import { useScanProgressStore } from "@/stores/scanProgressStore";
 
+import { ExtensionFilterCard } from "@/features/libraries/ExtensionFilterCard";
 import { LibraryEditDialog } from "@/features/settings/LibraryEditDialog";
 import { RuntimeSettingsPanel } from "@/features/settings/RuntimeSettingsPanel";
 
@@ -295,6 +296,13 @@ export function LibrariesPage() {
             container so it shares padding + spacing with the
             main grid; was previously rendered after the dialog
             JSX with its own ``px-6 pb-6`` wrapper. */}
+        {/* v1.11 — Extension filter card. Per-extension probe override
+            + disposition editor sits between the storage chart and
+            the runtime-settings panel because it's a *library-data*
+            knob (what gets indexed / probed), not a host-level knob
+            (concurrency / timeouts) like the panel below. */}
+        <ExtensionFilterCard />
+
         <Card>
           <CardHead
             title="Scanner settings"
