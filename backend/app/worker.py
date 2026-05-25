@@ -995,7 +995,16 @@ async def poll_file_sync(ctx: dict[str, Any]) -> dict[str, Any]:
 
             imported = 0
             deleted = 0
-            ctx_dispatch = {"bus": event_bus, "registry": registry}
+            # Webhook-dispatched partial scans need the ffprobe service
+            # to actually probe the imported file. Without it, the
+            # Scanner inside dispatch() crashes with
+            # ``'NoneType' object has no attribute 'probe'`` on the
+            # first media row of every Sonarr / Radarr history sync.
+            ctx_dispatch = {
+                "bus": event_bus,
+                "registry": registry,
+                "ffprobe": ctx.get("ffprobe") or get_ffprobe_service(),
+            }
             for change in batch.changes:
                 payload = _synthesize_arr_payload(integration.kind, change)
                 if payload is None:
