@@ -81,8 +81,11 @@ const GRAPH: Record<MutationKind, readonly string[]> = {
   ],
 
   // Media changes (severity edits, deletes, re-evaluations, etc.)
-  // flow back into dashboard rollups and the files list.
-  media: ["media", "files", "dashboard"],
+  // flow back into dashboard rollups, the files list, the libraries
+  // page's per-row file counter, and the optimization queue
+  // (queued items reference media rows that may have just been
+  // deleted by an *arr remove webhook).
+  media: ["media", "files", "dashboard", "libraries", "optimization"],
 
   // Scan starts and progress impact dashboard counts, the library
   // tile's "last scanned" line, and the media file count.

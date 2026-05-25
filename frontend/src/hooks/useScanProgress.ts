@@ -130,6 +130,12 @@ export function useScanProgressWs(): void {
       }
       case "media.added":
       case "media.updated":
+      // ``media.removed`` is what ``webhook_dispatcher._noop_remove``
+      // emits when an *arr Delete event marks a file orphaned. The
+      // name diverged from the scanner's ``media.deleted`` early on
+      // and never converged; the WS layer accepts both so the UI
+      // refreshes regardless of which path produced the event.
+      case "media.removed":
       case "media.deleted":
         invalidateRelated(queryClient, "media");
         return;

@@ -317,6 +317,28 @@ async def _noop_reprobe(*, session, path: str, ctx: dict[str, Any]) -> None:
             # Fire-and-forget. We deliberately do NOT await — the
             # goal is to keep the webhook response fast.
             asyncio.create_task(on_reprobed(media_file_id=media_file.id))
+        # Tell the frontend a single file changed so it refreshes
+        # Files + dashboard counters without waiting for the next
+        # full scan. Without this emit the operator sees stale
+        # severity / probe data for *arr-imported files for up to
+        # 30 s (the dashboard query's staleTime) — and longer if
+        # nothing else triggers a refetch.
+        bus = ctx.get("bus")
+        if bus is not None:
+            from app.events.types import DomainEvent
+
+            await bus.publish(
+                DomainEvent(
+                    name="media.updated",
+                    payload={
+                        "media_id": media_file.id,
+                        "library_id": media_file.library_id,
+                        "path": path,
+                        "source": "webhook",
+                    },
+                    source="webhooks",
+                )
+            )
         # Sweep follow-up — re-evaluate rules now that probe data
         # may have changed (codec swap on in-place upgrade, etc.).
         await _evaluate_rules_for_path(session=session, ctx=ctx, path=path)
