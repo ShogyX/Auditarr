@@ -34,6 +34,26 @@ Handler = Callable[[DomainEvent], Awaitable[None] | None]
 # forward worker-originated events to connected sockets.
 EVENTS_BROADCAST_CHANNEL = "auditarr.events.broadcast"
 
+# Only events whose name starts with one of these prefixes get the
+# cross-process Redis fan-out. The worker fires many internal events
+# during a scan (e.g. ``rule.evaluated``, ``housekeeping.*``) that
+# the frontend has no use for; broadcasting them all turned a 7-second
+# AnimeMovies scan into a 49-second one. Restrict to the topics the
+# UI actually subscribes to (see ``useWebSocketEvents``).
+_BROADCAST_PREFIXES: tuple[str, ...] = (
+    "scan.",
+    "media.",
+    "integration.",
+    "optimization.",
+    "playback.",
+    "rule.suggested",
+    "vt.",
+)
+
+
+def _should_broadcast(name: str) -> bool:
+    return any(name.startswith(p) for p in _BROADCAST_PREFIXES)
+
 # Per-process marker so the redis listener can drop messages this
 # process itself published — otherwise the API would deliver every
 # event twice (once via the local bus, once after the redis round-
@@ -115,16 +135,18 @@ class EventBus:
         else:
             log.debug("event.no_subscribers", event_name=event.name)
 
-        # Always fan out remotely, even when no local subscriber
-        # consumed the event — the WS manager in another process
-        # might still need to forward it. ``create_task`` so a
-        # blocked redis doesn't block the caller.
-        try:
-            asyncio.create_task(_publish_to_redis(event))
-        except RuntimeError:
-            # No running loop (rare — e.g. inside synchronous test
-            # code) — fall back to a direct await.
-            await _publish_to_redis(event)
+        # Cross-process fan-out, but only for the prefix set the UI
+        # subscribes to (see ``_BROADCAST_PREFIXES``). Skipping
+        # bus-internal events keeps a scan's per-file ``media.*``
+        # emits cheap; the create_task scheduling overhead alone
+        # adds up at ~200+ files per scan.
+        if _should_broadcast(event.name):
+            try:
+                asyncio.create_task(_publish_to_redis(event))
+            except RuntimeError:
+                # No running loop (rare — e.g. inside synchronous test
+                # code) — fall back to a direct await.
+                await _publish_to_redis(event)
 
     async def emit(
         self,
