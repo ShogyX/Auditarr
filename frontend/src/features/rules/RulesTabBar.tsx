@@ -16,8 +16,11 @@ import type { RulesTab } from "./rulesShared";
 export interface RulesTabBarProps {
   tab: RulesTab;
   onTab: (next: RulesTab) => void;
-  customCount: number;
-  builtinCount: number;
+  /** v1.10 — count of all rules (custom + built-in) on the merged
+   *  Rules tab. The legacy ``customCount`` / ``builtinCount``
+   *  props were collapsed into this single total because the tabs
+   *  themselves were merged. */
+  rulesCount: number;
   templatesCount: number;
   suggestionsCount: number;
 }
@@ -25,8 +28,7 @@ export interface RulesTabBarProps {
 export function RulesTabBar({
   tab,
   onTab,
-  customCount,
-  builtinCount,
+  rulesCount,
   templatesCount,
   suggestionsCount,
 }: RulesTabBarProps) {
@@ -39,18 +41,8 @@ export function RulesTabBar({
         className={tab === "custom" ? "on" : ""}
         onClick={() => onTab("custom")}
       >
-        Custom{" "}
-        <span className="font-mono text-muted-2 ml-1">{customCount}</span>
-      </button>
-      <button
-        type="button"
-        role="tab"
-        aria-selected={tab === "builtin"}
-        className={tab === "builtin" ? "on" : ""}
-        onClick={() => onTab("builtin")}
-      >
-        Built-in{" "}
-        <span className="font-mono text-muted-2 ml-1">{builtinCount}</span>
+        Rules{" "}
+        <span className="font-mono text-muted-2 ml-1">{rulesCount}</span>
       </button>
       {/* v1.9 Stage 4.4 — Templates tab. The count badge surfaces
           the number of shipped templates the operator can pick

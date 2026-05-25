@@ -259,3 +259,219 @@ async def test_use_template_unknown_id_returns_404(
         "/api/v1/rule-templates/does-not-exist/use", headers=headers
     )
     assert r.status_code == 404
+
+
+# ── v1.10 — template_id stamp + usage badge ───────────────────
+
+
+@pytest.mark.asyncio
+async def test_use_template_stamps_template_id_on_created_rule(
+    client: AsyncClient,
+) -> None:
+    """POST /rule-templates/{id}/use must stamp the new Rule's
+    ``template_id`` with the source template's id so the Templates
+    tab can render an Enabled / Disabled / Customized badge without
+    fuzzy name-matching."""
+    async with get_database().session() as sess:
+        await register_builtin_templates(sess)
+        first = (
+            await sess.execute(
+                select(RuleTemplate).order_by(RuleTemplate.name).limit(1)
+            )
+        ).scalar_one()
+        template_id = first.id
+
+    headers = await _admin_headers(client)
+    r = await client.post(
+        f"/api/v1/rule-templates/{template_id}/use", headers=headers
+    )
+    assert r.status_code == 201
+    rule_id = r.json()["id"]
+    async with get_database().session() as sess:
+        rule = (
+            await sess.execute(select(Rule).where(Rule.id == rule_id))
+        ).scalar_one()
+        assert rule.template_id == template_id
+
+
+@pytest.mark.asyncio
+async def test_list_templates_returns_usage_status(
+    client: AsyncClient,
+) -> None:
+    """The Templates tab calls /rule-templates and reads each
+    row's ``usage`` field to pick a badge. Pin the contract:
+    untouched templates report ``rule_id=None``; templates with
+    an unaltered copy report ``enabled=true, diverged=false``."""
+    async with get_database().session() as sess:
+        await register_builtin_templates(sess)
+        # Pick two templates so we can verify one shows usage and
+        # one stays blank.
+        templates = (
+            await sess.execute(
+                select(RuleTemplate).order_by(RuleTemplate.name).limit(2)
+            )
+        ).scalars().all()
+        used_id = templates[0].id
+        untouched_id = templates[1].id
+
+    headers = await _admin_headers(client)
+    await client.post(
+        f"/api/v1/rule-templates/{used_id}/use", headers=headers
+    )
+
+    r = await client.get("/api/v1/rule-templates", headers=headers)
+    assert r.status_code == 200
+    by_id = {row["id"]: row for row in r.json()}
+    assert by_id[used_id]["usage"]["rule_id"] is not None
+    assert by_id[used_id]["usage"]["enabled"] is True
+    assert by_id[used_id]["usage"]["diverged"] is False
+    assert by_id[untouched_id]["usage"]["rule_id"] is None
+
+
+@pytest.mark.asyncio
+async def test_list_templates_marks_diverged_when_body_edited(
+    client: AsyncClient,
+) -> None:
+    """Editing the rule's ``definition`` beyond the customisation
+    allow-list (name / set_severity.severity / add_tag.tag value)
+    flips ``usage.diverged`` to True so the Templates tab renders
+    the Customized badge instead of Enabled / Disabled."""
+    async with get_database().session() as sess:
+        await register_builtin_templates(sess)
+        first = (
+            await sess.execute(
+                select(RuleTemplate).order_by(RuleTemplate.name).limit(1)
+            )
+        ).scalar_one()
+        template_id = first.id
+
+    headers = await _admin_headers(client)
+    create = await client.post(
+        f"/api/v1/rule-templates/{template_id}/use", headers=headers
+    )
+    rule_id = create.json()["id"]
+
+    # Mutate the rule's match body — this is OUTSIDE the allow-list,
+    # so the divergence check must flip True.
+    async with get_database().session() as sess:
+        rule = (
+            await sess.execute(select(Rule).where(Rule.id == rule_id))
+        ).scalar_one()
+        new_def = dict(rule.definition)
+        new_def["match"] = {
+            "field": "video_codec",
+            "op": "eq",
+            "value": "h264-divergent-marker",
+        }
+        rule.definition = new_def
+        await sess.commit()
+
+    r = await client.get("/api/v1/rule-templates", headers=headers)
+    by_id = {row["id"]: row for row in r.json()}
+    assert by_id[template_id]["usage"]["diverged"] is True
+
+
+@pytest.mark.asyncio
+async def test_list_templates_allow_listed_edits_do_not_diverge(
+    client: AsyncClient,
+) -> None:
+    """The customisation allow-list keeps Enabled / Disabled status
+    after the operator edits the rule's name, the severity an
+    action applies, or the tag string an action applies."""
+    async with get_database().session() as sess:
+        await register_builtin_templates(sess)
+        # Pick a template whose definition has both a set_severity
+        # action AND an add_tag action so the allow-list exercise
+        # is meaningful.
+        template = None
+        rows = (
+            await sess.execute(select(RuleTemplate))
+        ).scalars().all()
+        for row in rows:
+            acts = row.definition.get("actions") if isinstance(row.definition, dict) else None
+            if not isinstance(acts, list):
+                continue
+            has_sev = any(
+                isinstance(a, dict) and a.get("type") == "set_severity"
+                for a in acts
+            )
+            has_tag = any(
+                isinstance(a, dict) and a.get("type") == "add_tag"
+                for a in acts
+            )
+            if has_sev and has_tag:
+                template = row
+                break
+        if template is None:
+            pytest.skip("no shipped template carries both set_severity + add_tag")
+        template_id = template.id
+
+    headers = await _admin_headers(client)
+    create = await client.post(
+        f"/api/v1/rule-templates/{template_id}/use", headers=headers
+    )
+    rule_id = create.json()["id"]
+
+    # Apply allow-listed edits only: rename, change severity action's
+    # severity value, change add_tag's tag value.
+    async with get_database().session() as sess:
+        rule = (
+            await sess.execute(select(Rule).where(Rule.id == rule_id))
+        ).scalar_one()
+        rule.name = rule.name + " (operator renamed)"
+        new_def = dict(rule.definition)
+        new_actions = []
+        for a in new_def.get("actions", []):
+            if not isinstance(a, dict):
+                new_actions.append(a)
+                continue
+            if a.get("type") == "set_severity":
+                new_actions.append({**a, "severity": "warn"})
+            elif a.get("type") == "add_tag":
+                new_actions.append({**a, "tag": "operator-custom-tag"})
+            else:
+                new_actions.append(a)
+        new_def["actions"] = new_actions
+        rule.definition = new_def
+        await sess.commit()
+
+    r = await client.get("/api/v1/rule-templates", headers=headers)
+    by_id = {row["id"]: row for row in r.json()}
+    assert by_id[template_id]["usage"]["diverged"] is False
+
+
+@pytest.mark.asyncio
+async def test_template_seeder_sweeps_orphans(client: AsyncClient) -> None:
+    """v1.10 fix for the 284-vs-137 discrepancy. The templates seeder
+    now drops rows whose names no longer appear in BUILTIN_RULES,
+    mirroring the rules-table sweep. Without this step every catalog
+    rename / retire leaves an orphan template behind."""
+    async with get_database().session() as sess:
+        await register_builtin_templates(sess)
+        # Inject an orphan template that doesn't exist in BUILTIN_RULES.
+        # Using a name guaranteed not to collide with any shipped rule.
+        from app.utils.datetime import utcnow
+
+        sess.add(
+            RuleTemplate(
+                name="__orphan_from_prior_catalog__",
+                description="Pretend pre-v1.10 leftover.",
+                priority=999,
+                definition={"match": {"field": "x", "op": "eq", "value": 1}, "actions": []},
+                seeded_at=utcnow(),
+            )
+        )
+        await sess.commit()
+
+    async with get_database().session() as sess:
+        stats = await register_builtin_templates(sess)
+    assert stats["removed"] >= 1
+    async with get_database().session() as sess:
+        leftover = (
+            await sess.execute(
+                select(RuleTemplate).where(
+                    RuleTemplate.name == "__orphan_from_prior_catalog__"
+                )
+            )
+        ).scalar_one_or_none()
+        assert leftover is None

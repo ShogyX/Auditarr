@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { invalidateRelated, invalidateMany } from "@/lib/invalidate";
-import { apiClient } from "@/services/apiClient";
+import { apiClient, ApiError } from "@/services/apiClient";
 
 // ── Types ─────────────────────────────────────────────────────
 export interface Rule {
@@ -17,6 +17,15 @@ export interface Rule {
   // for forward compatibility with bundles or older clients that
   // don't carry the field.
   is_builtin?: boolean;
+  // v1.10 sweep — Plex / Jellyfin scoping. `null` / `"both"` = the
+  // rule evaluates regardless of which client the operator has
+  // selected; `"plex"` / `"jellyfin"` = only when the operator's
+  // `rules_client_target` setting includes that client.
+  client_scope?: "plex" | "jellyfin" | "both" | null;
+  // v1.10 — id of the source RuleTemplate, stamped by
+  // POST /rule-templates/{id}/use. NULL for hand-authored rules
+  // and pre-v1.10 rows.
+  template_id?: string | null;
   last_evaluated_at: string | null;
   last_match_count: number;
   created_at: string;
@@ -546,6 +555,23 @@ export function useRuleMatchedFiles(
 
 // ── v1.9 Stage 4.4 — Rule templates ──────────────────────────
 
+export interface RuleTemplateUsage {
+  /** id of the Rule created from this template, or `null` when the
+   *  template hasn't been used yet (no "use template" click ever
+   *  happened, or all copies were deleted). */
+  rule_id: string | null;
+  /** Name of the operator's copy. Surfaces in the Templates tab so
+   *  the operator can find the rule that's in active use. */
+  rule_name: string | null;
+  /** `true` when the rule's `enabled` flag is on. Drives the
+   *  Enabled / Disabled badge text. */
+  enabled: boolean | null;
+  /** `true` when the operator has edited the body beyond the
+   *  customisation allow-list (rule name + set_severity.severity +
+   *  add_tag.tag value). Drives the "Customized" badge variant. */
+  diverged: boolean | null;
+}
+
 export interface RuleTemplate {
   id: string;
   name: string;
@@ -555,6 +581,9 @@ export interface RuleTemplate {
   seeded_at: string;
   created_at: string;
   updated_at: string;
+  /** Per-template usage status. Always present on v1.10+ backends;
+   *  older payloads omit it (the UI then renders no badge). */
+  usage?: RuleTemplateUsage;
 }
 
 /** List all rule templates. */
@@ -577,6 +606,75 @@ export function useUseRuleTemplate() {
       apiClient.post<Rule>(
         `/rule-templates/${encodeURIComponent(templateId)}/use`,
       ),
-    onSuccess: () => invalidateRelated(qc, "rule"),
+    // Invalidate both rules (new copy appears) and rule-templates
+    // (the template's usage status now points to the new rule).
+    onSuccess: () => invalidateMany(qc, ["rule", "rule-template"]),
+  });
+}
+
+// ── v1.10 — rules_client_target setting ───────────────────────
+
+export type RulesClientTarget = "plex" | "jellyfin" | "both";
+
+interface RuntimeSettingsListResponse {
+  [key: string]: { value: unknown; is_override: boolean };
+}
+
+/** Read the current `rules_client_target` runtime setting. Drives
+ *  the Plex / Jellyfin / Both toggle on the Rules page header.
+ *  Admin-only — the underlying endpoint requires admin role. A
+ *  non-admin caller sees a 403; the hook swallows it and returns
+ *  ``null`` so the Rules page renders normally and the toggle
+ *  stays hidden for users who couldn't write the setting anyway. */
+export function useRulesClientTarget() {
+  return useQuery({
+    queryKey: ["runtime-settings", "rules_client_target"] as const,
+    queryFn: async (): Promise<RulesClientTarget | null> => {
+      try {
+        const all = await apiClient.get<RuntimeSettingsListResponse>(
+          "/system/runtime-settings",
+        );
+        const slot = all?.rules_client_target;
+        const raw = slot?.value;
+        const value: RulesClientTarget =
+          raw === "plex" || raw === "jellyfin" ? raw : "both";
+        return value;
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 403) {
+          return null;
+        }
+        throw err;
+      }
+    },
+    // Don't burn retries on the admin-403 path — the catch block
+    // already collapses it to a stable ``null``.
+    retry: (failureCount, err) =>
+      err instanceof ApiError && err.status === 403
+        ? false
+        : failureCount < 3,
+    staleTime: 30_000,
+  });
+}
+
+/** Set the `rules_client_target` runtime setting. The new value
+ *  affects rule evaluation immediately (the rules engine reads
+ *  the setting on every evaluation pass), so we invalidate rules,
+ *  templates, and media queries to prompt the UI to re-render
+ *  against the new scope. */
+export function useSetRulesClientTarget() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (value: RulesClientTarget) =>
+      apiClient.put<{ value: unknown }>(
+        "/system/runtime-settings/rules_client_target",
+        { value },
+      ),
+    onSuccess: () =>
+      invalidateMany(qc, [
+        "runtime-setting",
+        "rule",
+        "rule-template",
+        "media",
+      ]),
   });
 }

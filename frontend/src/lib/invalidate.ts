@@ -40,6 +40,12 @@ export type MutationKind =
   | "integration"
   | "rule"
   | "rule-suggestion"
+  // v1.10 — RuleTemplate usage now joins back to Rule via the new
+  // template_id FK, so the Templates tab's badge state can drift
+  // any time a rule changes. Surface it as its own kind so the
+  // invalidation graph can refresh templates without touching the
+  // wider "rule" surface.
+  | "rule-template"
   | "automation"
   | "optimization"
   | "notification"
@@ -107,6 +113,14 @@ const GRAPH: Record<MutationKind, readonly string[]> = {
 
   // Suggestion accept/dismiss only affects the rules namespace.
   "rule-suggestion": ["rules", "dashboard"],
+
+  // v1.10 — Templates carry per-template usage status (enabled /
+  // disabled / customized) derived from a join back to Rule. The
+  // Templates tab needs to refresh whenever a rule is created from
+  // a template OR when its body / enabled state changes. Listing
+  // ``rules`` here lets a rule mutation cascade into the templates
+  // namespace via the same invalidation path the union queries use.
+  "rule-template": ["rule-templates", "rules"],
 
   // Automation schedules show up on the dashboard's recent-runs
   // panel.
