@@ -43,6 +43,7 @@ from app.core.exceptions import (
 )
 from app.core.logging import get_logger
 from app.services.repositories import IntegrationRepository
+from app.services.media import get_ffprobe_service
 from app.services.webhook_dispatcher import dispatch
 from app.security.secrets import get_secret_box
 
@@ -170,6 +171,11 @@ async def receive_webhook(
         ctx={
             "bus": bus,
             "registry": registry,
+            # The dispatcher hands ctx straight to ``Scanner`` for
+            # webhook-triggered partial scans. Without ``ffprobe``
+            # the scanner crashes with ``'NoneType' object has no
+            # attribute 'probe'`` on the first imported file.
+            "ffprobe": get_ffprobe_service(),
         },
     )
     await session.commit()

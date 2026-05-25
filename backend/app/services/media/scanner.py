@@ -127,9 +127,23 @@ class Scanner:
             run.started_at = utcnow()
         await self._session.commit()  # make the row visible to UI watchers
 
+        # Cache PKs into locals BEFORE any further session IO. ``run``
+        # and ``library`` are ORM-tracked rows; if a later statement
+        # rolls back the session's transaction (asyncpg cached-statement
+        # invalidation after a migration, transient connection drop)
+        # SQLAlchemy expires their attributes. Accessing run.id /
+        # library.id then triggers a synchronous lazy-load that the
+        # pool's pre-ping needs greenlet for — and we're back in plain
+        # coroutine context, so it raises MissingGreenlet and kills the
+        # scan partway through the file loop. Caching sidesteps that
+        # entirely: the locals are immutable strings.
+        run_id_local: str = run.id
+        library_id_local: str = library.id
+        library_root_path: str = library.root_path
+
         await self._bus.emit(
             "scan.started",
-            {"run_id": run.id, "library_id": library.id, "mode": opts.mode},
+            {"run_id": run_id_local, "library_id": library_id_local, "mode": opts.mode},
             source="scanner",
         )
 
@@ -206,7 +220,7 @@ class Scanner:
         ext_rules_repo = MediaExtensionRuleRepository(self._session)
         disposition_map = await ext_rules_repo.load_disposition_map()
         try:
-            paths = self._enumerate(Path(library.root_path), opts)
+            paths = self._enumerate(Path(library_root_path), opts)
             # Stage 8: emit the initial progress event with the total
             # estimate. ``files_total_estimate`` is what ``_enumerate``
             # walked — that's an estimate of the upper bound; some
@@ -216,8 +230,8 @@ class Scanner:
             await self._bus.emit(
                 "scan.progress",
                 {
-                    "run_id": run.id,
-                    "library_id": library.id,
+                    "run_id": run_id_local,
+                    "library_id": library_id_local,
                     "files_seen": 0,
                     "files_total_estimate": files_total_estimate,
                 },
@@ -251,12 +265,13 @@ class Scanner:
 
                 mf = self._build_media_file(
                     library=library,
+                    library_id=library_id_local,
                     abs_path=abs_path,
                     relative=relative,
                     st=st,
                     category=cls.category,
                     probe=probe_result,
-                    last_scan_id=run.id,
+                    last_scan_id=run_id_local,
                 )
                 # Stage 9 (audit follow-up), updated Stage 05 (v1.7):
                 # apply the remaining three extension-rule dispositions
@@ -410,8 +425,8 @@ class Scanner:
                     await self._bus.emit(
                         "scan.progress",
                         {
-                            "run_id": run.id,
-                            "library_id": library.id,
+                            "run_id": run_id_local,
+                            "library_id": library_id_local,
                             "files_seen": seen,
                             "files_total_estimate": files_total_estimate,
                         },
@@ -427,8 +442,8 @@ class Scanner:
             await self._bus.emit(
                 "scan.progress",
                 {
-                    "run_id": run.id,
-                    "library_id": library.id,
+                    "run_id": run_id_local,
+                    "library_id": library_id_local,
                     "files_seen": seen,
                     "files_total_estimate": files_total_estimate,
                 },
@@ -445,12 +460,12 @@ class Scanner:
                 orphaned = 0
                 log.info(
                     "scan.partial_skipped_orphan_sweep",
-                    library_id=library.id,
+                    library_id=library_id_local,
                     scope_path=opts.scope_path,
                 )
             else:
                 orphaned = await self._media.mark_orphans(
-                    library.id, last_scan_id=run.id
+                    library_id_local, last_scan_id=run_id_local
                 )
 
             run.status = "completed"
@@ -486,13 +501,13 @@ class Scanner:
                         registry=self._registry,
                     )
                     files_evaluated = await rules_service.evaluate_library(
-                        library.id
+                        library_id_local
                     )
                     await self._session.commit()
                 except Exception as exc:  # noqa: BLE001
                     log.warning(
                         "scanner.rules_eval_failed",
-                        library_id=library.id,
+                        library_id=library_id_local,
                         error=str(exc),
                     )
                     await self._session.rollback()
@@ -500,8 +515,8 @@ class Scanner:
             await self._bus.emit(
                 "scan.completed",
                 {
-                    "run_id": run.id,
-                    "library_id": library.id,
+                    "run_id": run_id_local,
+                    "library_id": library_id_local,
                     "files_seen": seen,
                     "files_added": added,
                     "files_updated": updated,
@@ -512,7 +527,7 @@ class Scanner:
                 source="scanner",
             )
             return ScanReport(
-                run_id=run.id,
+                run_id=run_id_local,
                 files_seen=seen,
                 files_added=added,
                 files_updated=updated,
@@ -522,7 +537,7 @@ class Scanner:
             )
 
         except Exception as exc:  # noqa: BLE001 — surfaced verbatim in the run
-            log.exception("scanner.failed", library=library.id)
+            log.exception("scanner.failed", library=library_id_local)
             run.status = "failed"
             run.finished_at = utcnow()
             run.error = str(exc)[:2000]
@@ -530,11 +545,11 @@ class Scanner:
             await self._session.commit()
             await self._bus.emit(
                 "scan.failed",
-                {"run_id": run.id, "library_id": library.id, "error": str(exc)},
+                {"run_id": run_id_local, "library_id": library_id_local, "error": str(exc)},
                 source="scanner",
             )
             return ScanReport(
-                run_id=run.id,
+                run_id=run_id_local,
                 files_seen=seen,
                 files_added=added,
                 files_updated=updated,
@@ -763,6 +778,7 @@ class Scanner:
         self,
         *,
         library: Library,
+        library_id: str | None = None,
         abs_path: Path,
         relative: str,
         st: os.stat_result,
@@ -770,10 +786,17 @@ class Scanner:
         probe: FfprobeResult | None,
         last_scan_id: str,
     ) -> MediaFile:
+        # Prefer the explicit ``library_id`` over reading ``library.id``
+        # back through the ORM — see the scan() preamble; touching
+        # library.id from inside the loop body can trigger a lazy-load
+        # outside greenlet context if a prior session statement
+        # invalidated the connection (asyncpg cached-statement edge
+        # case after a recent migration).
+        lib_id: str = library_id if library_id is not None else library.id
         ext = abs_path.suffix.lstrip(".").lower()
         mtime = _dt.datetime.fromtimestamp(st.st_mtime, tz=_dt.UTC)
         mf = MediaFile(
-            library_id=library.id,
+            library_id=lib_id,
             path=str(abs_path),
             relative_path=relative,
             filename=abs_path.name,

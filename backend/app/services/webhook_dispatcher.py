@@ -293,10 +293,18 @@ async def _noop_reprobe(*, session, path: str, ctx: dict[str, Any]) -> None:
     repo = MediaRepository(session)
     media_file = await repo.get_by_path(path)
 
+    # Fall back to the process-wide ffprobe singleton when callers
+    # don't thread it through ``ctx`` — without this the Scanner
+    # holds ``None`` for ``self._ffprobe`` and crashes the first
+    # time it tries to probe a file (regression seen on live: Sonarr
+    # history-poll partial scans + /webhooks/sonarr handler both
+    # built ``ctx`` without ``ffprobe``).
+    from app.services.media import get_ffprobe_service as _get_ffprobe
+
     scanner = Scanner(
         session=session,
         event_bus=ctx["bus"],
-        ffprobe=ctx.get("ffprobe"),
+        ffprobe=ctx.get("ffprobe") or _get_ffprobe(),
         registry=ctx.get("registry"),
     )
 
