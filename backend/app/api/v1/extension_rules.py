@@ -40,6 +40,12 @@ Disposition = Literal["ignore", "stats_only", "malicious", "accepted"]
 VALID_DISPOSITIONS = {"ignore", "stats_only", "malicious", "accepted"}
 ProbeOverride = Literal["force", "skip"]
 VALID_PROBE_OVERRIDES = {"force", "skip"}
+# Categories an operator can pin via the API. ``media`` is excluded —
+# promoting to media would skip the probe pipeline and surprise the
+# rule engine. ``unknown`` is the absence-of-override and writing it
+# explicitly would be confusing, so the API rejects it.
+CategoryOverride = Literal["subtitle", "image", "metadata", "junk"]
+VALID_CATEGORY_OVERRIDES = {"subtitle", "image", "metadata", "junk"}
 
 
 def _normalize_extension(ext: str) -> str:
@@ -60,6 +66,7 @@ class ExtensionRuleRead(BaseModel):
     disposition: str
     enabled: bool
     probe_override: str | None = None
+    category_override: str | None = None
 
 
 class ExtensionRuleCreate(BaseModel):
@@ -69,6 +76,7 @@ class ExtensionRuleCreate(BaseModel):
     disposition: Disposition
     enabled: bool = True
     probe_override: ProbeOverride | None = None
+    category_override: CategoryOverride | None = None
 
     @field_validator("extension", mode="before")
     @classmethod
@@ -89,6 +97,7 @@ class ExtensionRuleUpdate(BaseModel):
     # ``None`` in the patch is ambiguous: "don't change" or "clear
     # the override". Use a sentinel string ``"clear"`` to unset.
     probe_override: ProbeOverride | Literal["clear"] | None = None
+    category_override: CategoryOverride | Literal["clear"] | None = None
 
     @field_validator("extension", mode="before")
     @classmethod
@@ -109,6 +118,8 @@ class ClassifierExtensionRow(BaseModel):
     rule_id: str | None = None
     user_disposition: str | None = None
     user_probe_override: str | None = None
+    user_category_override: str | None = None
+    effective_category: str  # the bucket the scanner would land this in
     effective_probed: bool  # the actual probe decision the scanner would make
 
 
@@ -164,6 +175,7 @@ async def create_extension_rule(
         disposition=body.disposition,
         enabled=body.enabled,
         probe_override=body.probe_override,
+        category_override=body.category_override,
     )
     await repo.add(rule)
     await session.commit()
@@ -199,8 +211,8 @@ async def update_extension_rule(
         # it to NULL so the scanner falls back to the static
         # classifier. Anything else (None never reaches here thanks
         # to ``exclude_none=True``, ``"force"``, ``"skip"``) goes
-        # through unchanged.
-        if field == "probe_override" and value == "clear":
+        # through unchanged. Same pattern for ``category_override``.
+        if field in ("probe_override", "category_override") and value == "clear":
             value = None
         setattr(rule, field, value)
     await session.flush([rule])
@@ -242,64 +254,79 @@ async def list_classifier_extensions(
     user_rules = await rules_repo.list_all()
     by_ext: dict[str, MediaExtensionRule] = {r.extension: r for r in user_rules}
 
-    groups: list[ClassifierCategoryGroup] = []
+    groups_by_category: dict[str, list[ClassifierExtensionRow]] = {
+        cat: [] for cat in ("media", "subtitle", "image", "metadata", "junk", "unknown")
+    }
     seen_in_static: set[str] = set()
     for category, ext_set in static_groups:
-        rows: list[ClassifierExtensionRow] = []
         for ext in sorted(ext_set):
             seen_in_static.add(ext)
             user = by_ext.get(ext)
             default_probed = category == "media"
-            effective = default_probed
+            effective_probed = default_probed
+            effective_category = category
             if user is not None and user.enabled:
                 if user.probe_override == "force":
-                    effective = True
+                    effective_probed = True
                 elif user.probe_override == "skip":
-                    effective = False
+                    effective_probed = False
                 if user.disposition == "ignore":
-                    effective = False
-            rows.append(
-                ClassifierExtensionRow(
-                    extension=ext,
-                    default_category=category,
-                    default_probed=default_probed,
-                    rule_id=user.id if user is not None else None,
-                    user_disposition=user.disposition if user is not None else None,
-                    user_probe_override=(
-                        user.probe_override if user is not None else None
-                    ),
-                    effective_probed=effective,
-                )
+                    effective_probed = False
+                if user.category_override:
+                    effective_category = user.category_override
+            row = ClassifierExtensionRow(
+                extension=ext,
+                default_category=category,
+                default_probed=default_probed,
+                rule_id=user.id if user is not None else None,
+                user_disposition=user.disposition if user is not None else None,
+                user_probe_override=(
+                    user.probe_override if user is not None else None
+                ),
+                user_category_override=(
+                    user.category_override if user is not None else None
+                ),
+                effective_category=effective_category,
+                effective_probed=effective_probed,
             )
-        groups.append(
-            ClassifierCategoryGroup(category=category, extensions=rows)
-        )
+            # Group by the *effective* category so an operator who
+            # pinned ``.svg`` to "image" sees it under Images, not
+            # under whatever default bucket the static classifier
+            # would have placed it in.
+            groups_by_category.setdefault(effective_category, []).append(row)
 
-    # An "unknown" bucket holding rule rows the operator created for
-    # extensions the static classifier doesn't know — so they still
-    # show up in the Libraries-page filter.
-    unknown_rows: list[ClassifierExtensionRow] = []
+    # Operator-defined rules on extensions the static classifier
+    # doesn't know. They land under the effective category — if no
+    # ``category_override`` is set, that's ``unknown``.
     for ext, rule in sorted(by_ext.items()):
         if ext in seen_in_static:
             continue
-        effective = False
+        effective_probed = False
         if rule.enabled and rule.probe_override == "force":
-            effective = True
-        unknown_rows.append(
-            ClassifierExtensionRow(
-                extension=ext,
-                default_category="unknown",
-                default_probed=False,
-                rule_id=rule.id,
-                user_disposition=rule.disposition,
-                user_probe_override=rule.probe_override,
-                effective_probed=effective,
-            )
+            effective_probed = True
+        effective_category = "unknown"
+        if rule.enabled and rule.category_override:
+            effective_category = rule.category_override
+        row = ClassifierExtensionRow(
+            extension=ext,
+            default_category="unknown",
+            default_probed=False,
+            rule_id=rule.id,
+            user_disposition=rule.disposition,
+            user_probe_override=rule.probe_override,
+            user_category_override=rule.category_override,
+            effective_category=effective_category,
+            effective_probed=effective_probed,
         )
-    groups.append(
-        ClassifierCategoryGroup(category="unknown", extensions=unknown_rows)
-    )
+        groups_by_category.setdefault(effective_category, []).append(row)
 
+    groups = [
+        ClassifierCategoryGroup(
+            category=cat,
+            extensions=sorted(groups_by_category[cat], key=lambda r: r.extension),
+        )
+        for cat in ("media", "subtitle", "image", "metadata", "junk", "unknown")
+    ]
     return ClassifierExtensionList(groups=groups)
 
 

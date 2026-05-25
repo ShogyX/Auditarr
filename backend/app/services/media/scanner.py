@@ -23,7 +23,7 @@ from app.events.bus import EventBus
 from app.models.library import Library
 from app.models.media import MediaFile
 from app.models.scan_run import ScanRun
-from app.services.media.classifier import classify, should_probe
+from app.services.media.classifier import ClassifyResult, classify, should_probe
 from app.services.media.ffprobe import FfprobeResult, FfprobeService
 from app.services.repositories import (
     LibraryRepository,
@@ -234,6 +234,13 @@ class Scanner:
         # cost, or skip ffprobe for an extension that the static
         # classifier currently treats as media.
         probe_override_map = await ext_rules_repo.load_probe_override_map()
+        # v1.11 — per-extension category override. An entry here pins
+        # an otherwise-unknown extension to ``subtitle`` / ``image``
+        # / ``metadata`` / ``junk``; the static classifier is the
+        # fallback when no override exists, and an extension that
+        # matches no classifier set + has no override still resolves
+        # to ``unknown``.
+        category_override_map = await ext_rules_repo.load_category_override_map()
 
         heartbeat_task: asyncio.Task[None] | None = None
         # v1.11 — cancel signal. The user can POST
@@ -334,6 +341,17 @@ class Scanner:
                     continue
 
                 cls = classify(filename)
+                # v1.11 — apply per-extension category override. The
+                # static classifier resolves unrecognised extensions
+                # to ``unknown``; the operator can pin those (and
+                # mis-classified ones) to subtitle / image / metadata
+                # / junk via the Libraries-page filter. The override
+                # only changes the category label, not is_video /
+                # is_audio — those stay False since we're not
+                # promoting anything to media here.
+                category_override = category_override_map.get(extension)
+                if category_override:
+                    cls = ClassifyResult(category=category_override)
                 # v1.11 — extension probe override. ``force`` runs
                 # ffprobe even on non-media classifications;
                 # ``skip`` suppresses ffprobe even for files the

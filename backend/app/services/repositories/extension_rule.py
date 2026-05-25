@@ -67,3 +67,17 @@ class MediaExtensionRuleRepository:
             for r in rows
             if r.probe_override in ("force", "skip")
         }
+
+    async def load_category_override_map(self) -> dict[str, str]:
+        """Return ``{extension: category}`` for enabled rows whose
+        ``category_override`` is set. The scanner consults this before
+        the static classifier so operators can pin unrecognised
+        extensions to ``subtitle`` / ``image`` / ``metadata`` / ``junk``.
+        A missing entry falls back to ``classify()``; the absence of a
+        match there resolves to ``unknown``."""
+        rows = await self.list_all(enabled_only=True)
+        return {
+            r.extension: r.category_override
+            for r in rows
+            if r.category_override
+        }
