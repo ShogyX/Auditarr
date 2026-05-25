@@ -218,6 +218,42 @@ RUNTIME_EDITABLE: tuple[RuntimeFieldSpec, ...] = (
         ),
     ),
     RuntimeFieldSpec(
+        key="hash_auto_extensions",
+        label="Auto-hash extensions",
+        description=(
+            "Comma-separated extensions the background hash worker "
+            "auto-hashes for VirusTotal lookup. Files in the "
+            "``unknown`` category are auto-hashed regardless. Pre-1.11 "
+            "the scanner hashed every media file inline; on real "
+            "libraries that pegged scans at ~1 file/sec because every "
+            "4K Bluray remux had to be read end-to-end. This list "
+            "scopes the hash worker to formats with realistic malware "
+            "vectors (executables, scripts, archives, macro-bearing "
+            "office docs)."
+        ),
+        category="scanner",
+        field_type=str,
+        # The default is the static ``classifier.EXECUTABLE_EXTS`` set,
+        # rendered as a CSV. Kept in sync via a one-liner in the
+        # service's loader.
+        field_default=(
+            "exe,dll,scr,com,msi,msu,msp,"
+            "bat,cmd,ps1,psm1,vbs,vbe,wsf,wsh,hta,"
+            "sh,bash,zsh,ksh,fish,csh,"
+            "elf,bin,out,run,appimage,"
+            "app,dmg,pkg,command,"
+            "deb,rpm,snap,flatpak,"
+            "jar,war,ear,apk,ipa,xpi,crx,"
+            "py,pyc,pyw,pyo,pyz,rb,pl,lua,"
+            "zip,rar,7z,tar,gz,bz2,xz,tgz,tbz2,tlz,"
+            "iso,img,cab,"
+            "docm,dotm,xlsm,xltm,pptm,potm,ppam,xlam,"
+            "swf,jnlp,scf,url,lnk,reg"
+        ),
+        field_constraints={"max_length": 4096},
+        impact="next_tick",
+    ),
+    RuntimeFieldSpec(
         key="scanner_max_file_size_mb",
         label="Scanner max file size (MB)",
         description=(

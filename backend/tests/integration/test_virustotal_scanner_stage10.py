@@ -247,30 +247,36 @@ async def test_scanner_enqueues_only_when_vt_integration_enabled(
 
 
 @pytest.mark.asyncio
-async def test_scanner_enqueues_when_vt_enabled_and_hash_present(
+async def test_scanner_does_not_enqueue_inline_for_media_files(
     env, tmp_path: Path
 ) -> None:
-    """With VT integration enabled AND a media file that
-    already has ``hash_sha256``, a re-scan enqueues it into
-    vt_queue."""
+    """v1.11 — the scanner NO LONGER hashes / enqueues inline.
+
+    Pre-1.11 the per-file loop called ``compute_sha256`` and
+    ``enqueue_for_vt_lookup`` directly, which pegged scans on real
+    libraries because every multi-GB media file had to be read
+    end-to-end inside the iteration. The hash + enqueue moved to a
+    cron tick (``hash_pending_files_tick``) that walks unhashed
+    rows out-of-band and filters by ``hash_auto_extensions``.
+
+    This test pins the new contract: scanning a media file does NOT
+    enqueue it for VT, even when VT is enabled. The hash tick is
+    responsible for that, and the default extension policy excludes
+    ``mkv`` from auto-hash entirely.
+    """
     from unittest.mock import AsyncMock
 
     from app.events.bus import EventBus
-    from app.services.media.ffprobe import FfprobeService
+    from app.services.media.ffprobe import FfprobeResult, FfprobeService
     from app.services.media.scanner import Scanner
 
     db = env["db"]
 
-    # Configure a tmp dir with one media file.
     library_root = tmp_path / "movies"
     library_root.mkdir()
     media_file = library_root / "scan-me.mkv"
     media_file.write_bytes(b"\x00" * 1024)
 
-    # Update library to point at the tmp dir, seed the
-    # MediaFile row with a pre-computed hash (simulating a
-    # prior pass that already hashed it), enable a VT
-    # integration.
     async with db.session() as session:
         lib_row = await session.get(Library, env["library_id"])
         lib_row.root_path = str(library_root)
@@ -284,8 +290,6 @@ async def test_scanner_enqueues_when_vt_enabled_and_hash_present(
                 health_status="ok",
             )
         )
-        # Pre-create the MediaFile row with a hash so the
-        # post-upsert ``saved.hash_sha256`` is non-NULL.
         session.add(
             MediaFile(
                 library_id=env["library_id"],
@@ -311,12 +315,6 @@ async def test_scanner_enqueues_when_vt_enabled_and_hash_present(
 
     bus = EventBus()
     ffprobe = AsyncMock(spec=FfprobeService)
-    # Return a probe result that the scanner treats as
-    # "probed OK but with no stream details" — enough to
-    # exercise the post-probe flow without dragging in real
-    # ffprobe behaviour.
-    from app.services.media.ffprobe import FfprobeResult
-
     ffprobe.probe = AsyncMock(return_value=FfprobeResult(ok=True))
 
     async with db.session() as session:
@@ -333,8 +331,10 @@ async def test_scanner_enqueues_when_vt_enabled_and_hash_present(
         rows = (
             await session.execute(select(VtQueueItem))
         ).scalars().all()
-        # Exactly one enqueue for the hashed file.
-        assert len(rows) == 1
+        # v1.11 contract: scanner is silent on the VT queue. The
+        # hash tick handles enqueue once it has decided the file
+        # is in scope.
+        assert rows == []
 
 
 # ── Test 5 — Plan §530: Stage 06 VT rule fires on fixture row ──

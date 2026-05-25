@@ -88,3 +88,51 @@ def utcnow() -> datetime:
     """Local alias so callers don't reach into ``app.utils.datetime``
     just for this. Kept tiny on purpose."""
     return datetime.now(UTC)
+
+
+def parse_hash_extension_csv(raw: str | None) -> frozenset[str]:
+    """Parse the ``hash_auto_extensions`` runtime setting into a
+    normalised set. Lower-case, leading dots stripped. Empty values
+    are ignored so trailing commas / blank lines from the operator's
+    UI don't break the lookup."""
+    if not raw:
+        return frozenset()
+    items = (e.strip().lstrip(".").lower() for e in raw.split(","))
+    return frozenset(e for e in items if e)
+
+
+def should_auto_hash(
+    *,
+    extension: str | None,
+    category: str | None,
+    is_orphaned: bool,
+    configured_extensions: frozenset[str],
+) -> bool:
+    """Return True if the background hash worker should hash this
+    file.
+
+    Policy (per the v1.11 background-hash rework):
+      * Orphaned files are skipped — they're not on disk to read.
+      * Files classified ``unknown`` are ALWAYS eligible. They're
+        what the static classifier doesn't recognise, which is
+        precisely the population a malware author would target.
+      * Files whose extension is in the operator-configured set
+        (default: every common executable, script, archive,
+        macro-bearing office doc) are eligible regardless of
+        category.
+
+    Files classified ``media`` / ``subtitle`` / ``image`` /
+    ``metadata`` / ``junk`` are NOT auto-hashed unless their
+    extension also appears in ``configured_extensions`` — the
+    operator can opt them in by hand. The default leaves 4K Bluray
+    remuxes alone; hashing a 50 GB file against VT's 32 MB upload
+    limit is pure waste.
+    """
+    if is_orphaned:
+        return False
+    if (category or "").lower() == "unknown":
+        return True
+    ext = (extension or "").strip().lower().lstrip(".")
+    if not ext:
+        return False
+    return ext in configured_extensions
