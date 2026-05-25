@@ -1387,6 +1387,27 @@ class RulesService:
             r[0] for r in files_with_evals_q.all()
         }
 
+        # v1.11 — also pre-cache files whose ``severity_rank`` is
+        # above ``ok``. A file can hold a stale non-ok rating with
+        # NO rule_evaluation row backing it after a rule was deleted
+        # outright (CASCADE wipes the eval rows but leaves the
+        # ``media_files.severity`` column untouched). Without this
+        # set, the streaming refactor would skip those files
+        # entirely on the next evaluate-all and the operator would
+        # see them stuck on the old severity forever. Including
+        # them in ``needs_persist`` makes ``evaluate_file`` recompute
+        # severity from the surviving evals (which is the empty set
+        # in this case) and reset the column to ``ok``.
+        ok_rank = SEVERITY_LEVELS["ok"]
+        files_with_nonok_severity_q = await self._session.execute(
+            select(MediaFile.id)
+            .where(MediaFile.library_id == library_id)
+            .where(MediaFile.severity_rank > ok_rank)
+        )
+        files_with_nonok_severity: set[str] = {
+            r[0] for r in files_with_nonok_severity_q.all()
+        }
+
         # Columns the evaluator needs. Listed explicitly so the
         # query touches only what's relevant and so an EvaluationInput
         # built from the resulting row matches the dataclass shape
@@ -1496,27 +1517,48 @@ class RulesService:
             for fid, name in tag_rows.all():
                 tags_by_id.setdefault(fid, []).append(name)
 
+            from sqlalchemy import delete as sa_delete
+
+            rule_ids_in_pass = [r.id for r, _ in rules]
             for row in rows:
                 total += 1
                 try:
                     eval_input = _eval_input_from_row(
                         row, tags_by_id.get(row.id, [])
                     )
-                    # Pure evaluation — find which rules match.
-                    matched_any = False
-                    for _rule, definition in rules:
+                    # Pure evaluation — collect every rule that
+                    # currently matches.
+                    matched_rule_ids: list[str] = []
+                    for rule_entry, definition in rules:
                         if evaluate(definition, eval_input).matched:
-                            matched_any = True
-                            break
+                            matched_rule_ids.append(rule_entry.id)
+
+                    # v1.11 — stale eval-row cleanup via raw SQL.
+                    # Delete any ``rule_evaluations`` row for this
+                    # file whose referenced rule is enabled (i.e.
+                    # in this pass) but no longer matches. The
+                    # final severity sweep then recomputes the
+                    # file's severity from the surviving evals.
+                    if rule_ids_in_pass:
+                        cleanup = sa_delete(RuleEvaluation).where(
+                            RuleEvaluation.media_file_id == row.id,
+                            RuleEvaluation.rule_id.in_(rule_ids_in_pass),
+                        )
+                        if matched_rule_ids:
+                            cleanup = cleanup.where(
+                                ~RuleEvaluation.rule_id.in_(matched_rule_ids)
+                            )
+                        await self._session.execute(cleanup)
+
                     needs_persist = (
-                        matched_any or row.id in files_with_evals
+                        bool(matched_rule_ids)
+                        or row.id in files_with_evals
+                        or row.id in files_with_nonok_severity
                     )
                     if not needs_persist:
                         continue
                     # ORM fetch only for files that need it. Fresh
-                    # instance means attached + fully populated, so
-                    # the existing :meth:`evaluate_file` persist
-                    # branch works without detachment surprises.
+                    # instance means attached + fully populated.
                     media_file = await self._session.get(
                         MediaFile, row.id
                     )
@@ -1530,9 +1572,10 @@ class RulesService:
                         error=str(exc),
                         error_type=type(exc).__name__,
                     )
-                    # Clear asyncpg's ``InFailedSqlTransaction`` so
-                    # the next file in the page doesn't inherit a
-                    # poisoned transaction.
+                    # Clear ``InFailedSqlTransaction`` so the next
+                    # file in the page doesn't inherit a poisoned
+                    # transaction. The final severity sweep is the
+                    # backstop for files where this fires.
                     try:
                         await self._session.rollback()
                     except Exception as rb_exc:  # noqa: BLE001
@@ -1545,6 +1588,22 @@ class RulesService:
                 break
             offset += PAGE_SIZE
 
+        # v1.11 — pure-SQL safety net. Reconcile every file in the
+        # library against the surviving enabled-rule evaluation
+        # rows via raw UPDATE statements (no ORM, no lazy-load,
+        # no risk of detachment-induced MissingGreenlet). Belt-
+        # and-suspenders backstop for the ORM persist branch above:
+        #   * Files with no enabled-rule eval row → reset severity
+        #     to ``ok``. Catches the "rule was deleted" case where
+        #     CASCADE wipes the eval rows but leaves the
+        #     ``media_files.severity`` column untouched.
+        #   * Files whose current ``severity_rank`` doesn't match
+        #     the max enabled-eval rank → write the recomputed
+        #     value. Catches the "rule severity was lowered" case
+        #     where the eval row carries the new severity but the
+        #     ``media_files`` write got rolled back upstream.
+        await self._sweep_severity_via_evals(library_id)
+
         # Update rule-level "last evaluated" tracking. One grouped
         # COUNT(*) instead of N per-rule SELECTs.
         all_rules = await self._rules.list_all(enabled_only=True)
@@ -1555,6 +1614,102 @@ class RulesService:
             rule.last_match_count = match_counts.get(rule.id, 0)
 
         return total
+
+    async def _sweep_severity_via_evals(self, library_id: str) -> int:
+        """Reconcile ``media_files.severity`` against surviving
+        enabled-rule ``rule_evaluations`` for one library.
+
+        Pure SQL — no ORM identity map, so cannot hit the
+        detachment-induced ``MissingGreenlet`` that the per-file
+        ORM persist branch is prone to under heavy load. Two
+        updates:
+
+          1. Files in the library whose ``severity_rank`` sits
+             above ``ok`` AND whose only matching evaluations are
+             for disabled / deleted rules (or who have no
+             evaluations at all) → reset to ``ok``.
+          2. Files whose current ``severity_rank`` differs from
+             the max ``severity_rank`` across their enabled-rule
+             evaluations → write the recomputed values.
+
+        Returns the number of media_files rows the sweep updated.
+        Called at the tail of :meth:`evaluate_library` so the
+        user's "stale severity won't reset" report is fixed even
+        when the per-file persist branch failed to flush.
+        """
+        from sqlalchemy import func
+        from sqlalchemy import update as sa_update
+
+        ok_rank = SEVERITY_LEVELS["ok"]
+        rank_to_name = {v: k for k, v in SEVERITY_LEVELS.items()}
+
+        # Compute max enabled-eval severity_rank per file in this
+        # library. One grouped SELECT — cheap on the
+        # ``ix_rule_eval_severity`` index.
+        agg_q = (
+            select(
+                RuleEvaluation.media_file_id,
+                func.max(RuleEvaluation.severity_rank).label("max_rank"),
+            )
+            .select_from(RuleEvaluation)
+            .join(Rule, Rule.id == RuleEvaluation.rule_id)
+            .join(MediaFile, MediaFile.id == RuleEvaluation.media_file_id)
+            .where(MediaFile.library_id == library_id)
+            .where(Rule.enabled.is_(True))
+            .group_by(RuleEvaluation.media_file_id)
+        )
+        max_rank_by_file: dict[str, int] = {
+            row[0]: int(row[1])
+            for row in (await self._session.execute(agg_q)).all()
+        }
+
+        files_with_eval_ids: list[str] = list(max_rank_by_file.keys())
+        updated = 0
+
+        # Step 1: Reset to ok any file with no enabled-rule eval
+        # AND a current non-ok severity.
+        reset_where = [
+            MediaFile.library_id == library_id,
+            MediaFile.severity_rank > ok_rank,
+        ]
+        if files_with_eval_ids:
+            reset_where.append(~MediaFile.id.in_(files_with_eval_ids))
+        reset_result = await self._session.execute(
+            sa_update(MediaFile)
+            .where(*reset_where)
+            .values(severity="ok", severity_rank=ok_rank)
+        )
+        updated += int(reset_result.rowcount or 0)
+
+        # Step 2: For files that DO have enabled-rule evals but
+        # whose current severity_rank doesn't match the computed
+        # max, write the corrected severity. Batch by rank to
+        # collapse the per-file updates into one statement per
+        # distinct severity level.
+        by_rank: dict[int, list[str]] = {}
+        for fid, rank in max_rank_by_file.items():
+            by_rank.setdefault(rank, []).append(fid)
+        for rank, fids in by_rank.items():
+            sev_name = rank_to_name.get(rank, "ok")
+            sync_result = await self._session.execute(
+                sa_update(MediaFile)
+                .where(MediaFile.id.in_(fids))
+                .where(
+                    (MediaFile.severity_rank != rank)
+                    | (MediaFile.severity != sev_name)
+                )
+                .values(severity=sev_name, severity_rank=rank)
+            )
+            updated += int(sync_result.rowcount or 0)
+
+        if updated:
+            log.info(
+                "rules.severity_sweep",
+                library_id=library_id,
+                rows_reset=int(reset_result.rowcount or 0),
+                rows_corrected=updated - int(reset_result.rowcount or 0),
+            )
+        return updated
 
     async def recompute_severity_from_evaluations(
         self, file_ids: list[str] | None = None

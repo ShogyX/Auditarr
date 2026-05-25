@@ -1016,6 +1016,83 @@ async def test_evaluate_all_fires_scoped_rules_regardless_of_target(
         get_settings().rules_client_target = "both"
 
 
+@pytest.mark.asyncio
+async def test_evaluate_resets_stale_severity_when_no_rule_matches(
+    client: AsyncClient,
+) -> None:
+    """v1.11 — stale ``MediaFile.severity`` is reset on re-eval.
+
+    Pre-fix: the streaming refactor skipped files that didn't
+    match any current rule AND had no surviving
+    ``rule_evaluations`` rows. A file whose only matching rule was
+    deleted (CASCADE wipes the eval rows but leaves
+    ``media_files.severity`` untouched) would keep its old
+    severity forever.
+
+    Post-fix: files with non-ok ``severity_rank`` are explicitly
+    pulled into the persist branch even when nothing else
+    matches, so :meth:`evaluate_file` recomputes severity from
+    the (empty) surviving evals and resets the column to ``ok``.
+    """
+    from app.models.media import MediaFile
+
+    headers = await _admin_headers(client)
+
+    # Seed a file with a non-ok severity already baked in, but
+    # NO matching rule and NO rule_evaluations row referencing
+    # it — the post-rule-deletion shape.
+    async with get_database().session() as sess:
+        lib = Library(
+            name="Movies", root_path="/data/movies", kind="movies"
+        )
+        sess.add(lib)
+        await sess.flush()
+        sess.add(
+            MediaFile(
+                library_id=lib.id,
+                path="/data/movies/stale.mkv",
+                relative_path="stale.mkv",
+                filename="stale.mkv",
+                extension="mkv",
+                size_bytes=1_000_000,
+                mtime=utcnow(),
+                category="media",
+                # Stale rating left over from a now-deleted rule.
+                severity="high",
+                severity_rank=60,
+                container="matroska",
+                audio_codec="aac",
+                seen_at=utcnow(),
+                is_orphaned=False,
+            )
+        )
+        await sess.commit()
+        library_id = lib.id
+
+    # No rules in the catalog → the file matches nothing.
+    response = await client.post(
+        f"/api/v1/rules/libraries/{library_id}/evaluate", headers=headers
+    )
+    assert response.status_code == 200, response.text
+
+    # Severity should have been recomputed to ok.
+    async with get_database().session() as sess:
+        from sqlalchemy import select as _select
+
+        row = (
+            await sess.execute(
+                _select(MediaFile.severity, MediaFile.severity_rank)
+                .where(MediaFile.library_id == library_id)
+            )
+        ).one()
+        assert row.severity == "ok", (
+            f"stale severity not reset; got {row.severity!r}"
+        )
+        assert row.severity_rank == 10, (
+            f"stale severity_rank not reset; got {row.severity_rank}"
+        )
+
+
 # ── DELETE /rules/{id} removes the rule cleanly.
 
 
