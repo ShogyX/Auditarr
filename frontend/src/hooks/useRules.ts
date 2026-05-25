@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { invalidateRelated, invalidateMany } from "@/lib/invalidate";
-import { apiClient } from "@/services/apiClient";
+import { apiClient, ApiError } from "@/services/apiClient";
 
 // ── Types ─────────────────────────────────────────────────────
 export interface Rule {
@@ -622,21 +622,36 @@ interface RuntimeSettingsListResponse {
 
 /** Read the current `rules_client_target` runtime setting. Drives
  *  the Plex / Jellyfin / Both toggle on the Rules page header.
- *  Admin-only — the underlying endpoint requires admin role, so a
- *  non-admin caller sees a 403 here and the toggle stays hidden. */
+ *  Admin-only — the underlying endpoint requires admin role. A
+ *  non-admin caller sees a 403; the hook swallows it and returns
+ *  ``null`` so the Rules page renders normally and the toggle
+ *  stays hidden for users who couldn't write the setting anyway. */
 export function useRulesClientTarget() {
   return useQuery({
     queryKey: ["runtime-settings", "rules_client_target"] as const,
-    queryFn: async () => {
-      const all = await apiClient.get<RuntimeSettingsListResponse>(
-        "/system/runtime-settings",
-      );
-      const slot = all?.rules_client_target;
-      const raw = slot?.value;
-      const value: RulesClientTarget =
-        raw === "plex" || raw === "jellyfin" ? raw : "both";
-      return value;
+    queryFn: async (): Promise<RulesClientTarget | null> => {
+      try {
+        const all = await apiClient.get<RuntimeSettingsListResponse>(
+          "/system/runtime-settings",
+        );
+        const slot = all?.rules_client_target;
+        const raw = slot?.value;
+        const value: RulesClientTarget =
+          raw === "plex" || raw === "jellyfin" ? raw : "both";
+        return value;
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 403) {
+          return null;
+        }
+        throw err;
+      }
     },
+    // Don't burn retries on the admin-403 path — the catch block
+    // already collapses it to a stable ``null``.
+    retry: (failureCount, err) =>
+      err instanceof ApiError && err.status === 403
+        ? false
+        : failureCount < 3,
     staleTime: 30_000,
   });
 }

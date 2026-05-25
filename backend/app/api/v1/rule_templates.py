@@ -27,7 +27,7 @@ import datetime as _dt
 from typing import Any
 
 from fastapi import APIRouter, status
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 from app.api.auth_deps import AdminUser, CurrentUser
@@ -99,8 +99,6 @@ def _normalise_definition(definition: dict[str, Any]) -> dict[str, Any]:
     """Return a copy of ``definition`` with the customisation
     allow-list zeroed out so structural comparison treats name /
     severity / tag edits as no-ops."""
-    if not isinstance(definition, dict):
-        return definition  # type: ignore[return-value]
     norm = dict(definition)
     actions = norm.get("actions")
     if isinstance(actions, list):
@@ -149,8 +147,11 @@ class RuleTemplateRead(BaseModel):
     updated_at: _dt.datetime
     # v1.10 — usage status for the Templates tab badge. Defaults to
     # an empty record so a frontend that ignores the field still
-    # parses the response.
-    usage: TemplateUsageRead = TemplateUsageRead()
+    # parses the response. ``default_factory`` (not ``default=``)
+    # because the value is a mutable Pydantic model — sharing one
+    # instance across rows would leak state on any code path that
+    # mutates it after model_validate.
+    usage: TemplateUsageRead = Field(default_factory=TemplateUsageRead)
 
 
 async def _usage_for_templates(
@@ -236,13 +237,15 @@ async def list_templates(
     for row in rows:
         u = usage.get(row.id, TemplateUsageRead())
         if u.rule_id is not None:
-            rule = rules_by_id.get(u.rule_id)
-            if rule is not None:
+            linked_rule = rules_by_id.get(u.rule_id)
+            if linked_rule is not None:
                 u = TemplateUsageRead(
                     rule_id=u.rule_id,
                     rule_name=u.rule_name,
                     enabled=u.enabled,
-                    diverged=_is_diverged(row.definition, rule.definition),
+                    diverged=_is_diverged(
+                        row.definition, linked_rule.definition
+                    ),
                 )
         out.append(
             RuleTemplateRead(

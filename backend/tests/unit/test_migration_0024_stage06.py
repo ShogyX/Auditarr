@@ -118,7 +118,11 @@ def test_full_chain_reaches_head_without_errors(fresh_db: Path) -> None:
     # max_cll/mastering display flags, DOVI dm_version + FEL,
     # Atmos heuristic, audio bitrate, subtitle disposition flags,
     # MP4 atom layout, consistency booleans).
-    assert row[0] == "0040_scanner_full_rules"
+    # v1.10 sweep migration 0041 adds ``rules.template_id`` as a
+    # nullable FK to ``rule_templates`` so the Templates tab can
+    # render Enabled / Disabled / Customized badges from a real
+    # join instead of fuzzy name-matching.
+    assert row[0] == "0041_rule_template_id"
 
 
 def test_vt_status_column_exists(fresh_db: Path) -> None:

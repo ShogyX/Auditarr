@@ -47,7 +47,6 @@ import type { RulesTab } from "./rulesShared";
 export interface UseRulesPageState {
   /* Queries. */
   rules: ReturnType<typeof useRules>;
-  builtinRules: ReturnType<typeof useRules>;
   suggestions: ReturnType<typeof useRuleSuggestions>;
   libraries: ReturnType<typeof useLibraries>;
 
@@ -65,8 +64,11 @@ export interface UseRulesPageState {
   runAnalyzer: ReturnType<typeof useRunAnalyzer>;
   onRerunRecommendations: () => void;
   /** v1.10 — current rules_client_target setting + setter. Drives
-   *  the Plex / Jellyfin / Both toggle on the Rules page header. */
-  clientTarget: RulesClientTarget | undefined;
+   *  the Plex / Jellyfin / Both toggle on the Rules page header.
+   *  ``null`` when the caller isn't admin (the hook collapses the
+   *  403 from the runtime-settings endpoint into a stable null so
+   *  the toggle can hide). */
+  clientTarget: RulesClientTarget | undefined | null;
   setClientTarget: (v: RulesClientTarget) => void;
   isClientTargetPending: boolean;
   /** v1.10 — quick-filter for the merged rules list. "all" shows
@@ -118,11 +120,6 @@ export interface UseRulesPageState {
 
 export function useRulesPageState(): UseRulesPageState {
   const rules = useRules();
-  // Stage 29: separate query for built-in rules. The primary
-  // ``rules`` query returns the union; the Built-in tab queries
-  // with ``is_builtin=true`` so the count badge reflects what the
-  // server thinks belongs in that tab even if the union is paged.
-  const builtinRules = useRules({ is_builtin: true });
   const suggestions = useRuleSuggestions();
   const libraries = useLibraries();
   // Stage 2: we need to know whether the Automation kinds list is
@@ -226,7 +223,6 @@ export function useRulesPageState(): UseRulesPageState {
 
   return {
     rules,
-    builtinRules,
     suggestions,
     libraries,
     remove,

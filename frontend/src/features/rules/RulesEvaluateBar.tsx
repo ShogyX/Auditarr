@@ -30,10 +30,17 @@ export interface RulesEvaluateBarProps {
   onRerunRecommendations: () => void;
   isRerunningRecommendations: boolean;
   /** v1.10 — current `rules_client_target` setting. Drives the
-   *  Plex / Jellyfin / Both segmented toggle. ``undefined`` while
-   *  the setting query is in flight; the toggle renders a
-   *  disabled "Loading…" affordance in that state. */
-  clientTarget: RulesClientTarget | undefined;
+   *  Plex / Jellyfin / Both segmented toggle.
+   *
+   *  · ``undefined`` while the setting query is in flight — toggle
+   *    is rendered but disabled.
+   *  · ``null`` when the caller doesn't have admin role (the
+   *    backend endpoint is admin-gated). The toggle is hidden
+   *    entirely because a non-admin can't change the setting
+   *    anyway; surfacing a permanently-disabled toggle would be
+   *    confusing.
+   *  · A real value — toggle is rendered and interactive. */
+  clientTarget: RulesClientTarget | undefined | null;
   onChangeClientTarget: (value: RulesClientTarget) => void;
   isClientTargetPending: boolean;
 }
@@ -72,8 +79,14 @@ export function RulesEvaluateBar({
 }: RulesEvaluateBarProps) {
   const busy =
     isEvaluating || isEvaluatingAll || isRerunningRecommendations;
+  // ``null`` = non-admin caller; hide the toggle entirely so the
+  // header doesn't grow a permanently-disabled control. ``undefined``
+  // = query in flight; render the disabled affordance so the layout
+  // doesn't pop in once the response arrives.
+  const showClientTarget = clientTarget !== null;
   return (
     <>
+      {showClientTarget ? (
       <div
         role="radiogroup"
         aria-label="Rule client target"
@@ -118,6 +131,7 @@ export function RulesEvaluateBar({
           );
         })}
       </div>
+      ) : null}
       <select
         value={selectedLibrary}
         onChange={(e) => onSelectLibrary(e.target.value)}
