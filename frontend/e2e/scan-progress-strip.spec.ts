@@ -44,7 +44,6 @@ test("scan progress strip is always visible in the topbar", async ({ page }) => 
     // Idle state: pill reads "No scan running" + counter is "—".
     const status = page.locator(".tb-scan [role='status']");
     await expect(status).toHaveAttribute("data-scan-state", /idle|scanning|enumerating|complete/);
-    console.log(`${route}: data-scan-state =`, await status.getAttribute("data-scan-state"));
   }
   await page.goto(`${LIVE_BASE}/files`);
   await page.screenshot({ path: "/tmp/scan-strip-files.png", clip: { x: 220, y: 0, width: 1380, height: 120 } });
