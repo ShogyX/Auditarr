@@ -287,14 +287,26 @@ def _apply_op(op: str, actual: Any, expected: Any) -> bool:
     if actual is None:
         # Remaining ops all require a value; bail safely.
         return False
-    if op == "lt":
-        return _as_number(actual) < _as_number(expected)
-    if op == "lte":
-        return _as_number(actual) <= _as_number(expected)
-    if op == "gt":
-        return _as_number(actual) > _as_number(expected)
-    if op == "gte":
-        return _as_number(actual) >= _as_number(expected)
+    if op in ("lt", "lte", "gt", "gte"):
+        # v1.11 — non-numeric ``expected`` (placeholder strings in
+        # catalog rules that were never resolved to a concrete value,
+        # operator typos in the UI) used to raise ValueError inside
+        # ``float(...)`` and bubble up as a 500 — taking down
+        # ``evaluate_all_libraries`` mid-walk so every subsequent
+        # file was skipped. Return False instead: the rule simply
+        # doesn't match. Same shape as the existing ``actual is
+        # None`` short-circuit above.
+        try:
+            a, e = _as_number(actual), _as_number(expected)
+        except (TypeError, ValueError):
+            return False
+        if op == "lt":
+            return a < e
+        if op == "lte":
+            return a <= e
+        if op == "gt":
+            return a > e
+        return a >= e  # gte
     if op == "in":
         return actual in (expected or [])
     if op == "regex":

@@ -1542,10 +1542,17 @@ BUILTIN_RULES: tuple[BuiltinRule, ...] = (
     ),
     BuiltinRule(
         name="Bitrate exceeds server transcode limit",
-        description="Average bitrate larger than server's configured remote stream cap - Plex raises 'ContainerBitrateExceedsLimit'. Remediation: Lower bitrate or raise server limit.",
+        description="Average bitrate larger than the server's remote-stream cap - Plex raises 'ContainerBitrateExceedsLimit'. Default 20000 kbps mirrors Plex's most common remote cap; edit the rule to match your install.",
         priority=243,
+        # v1.11 — was ``value: 'server_remote_limit'`` (a placeholder
+        # token that never got resolved). The evaluator's ``gt`` op
+        # passed it straight into ``float(...)`` and raised
+        # ``ValueError`` mid-walk, crashing ``evaluate_all_libraries``
+        # before most files were processed. Default to 20000 kbps
+        # (Plex's typical "20 Mbps" remote cap); the operator can
+        # raise / lower via the rule editor.
         definition={
-            "match": {'field': 'bitrate_kbps', 'op': 'gt', 'value': 'server_remote_limit'},
+            "match": {'field': 'bitrate_kbps', 'op': 'gt', 'value': 20000},
             "actions": [{'type': 'set_severity', 'severity': 'high'}, {'type': 'add_tag', 'tag': "bitrate"}],
         },
     ),

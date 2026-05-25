@@ -85,6 +85,41 @@ def test_numeric_op_with_none_value_does_not_match() -> None:
     assert result.matched is False
 
 
+def test_numeric_op_with_non_numeric_expected_does_not_crash() -> None:
+    """v1.11 regression guard.
+
+    Pre-fix: a catalog rule shipped with
+    ``value: 'server_remote_limit'`` — a placeholder string token
+    that was supposed to resolve to a number but never did. The
+    evaluator's ``gt`` op passed it straight into ``float(...)``
+    which raised ``ValueError``, bubbling up as an HTTP 500 on
+    ``POST /rules/libraries/evaluate-all`` and stopping the walk
+    mid-library — every file after the crash row was skipped.
+
+    Post-fix: numeric ops with unparseable ``expected`` strings
+    return ``False`` (the rule simply doesn't match) instead of
+    crashing, so one malformed rule can't take down the whole
+    evaluation. Identical contract to the ``actual is None`` case
+    a few lines above.
+    """
+    for op in ("lt", "lte", "gt", "gte"):
+        result = _eval(
+            {
+                "match": {
+                    "field": "bitrate_kbps",
+                    "op": op,
+                    "value": "server_remote_limit",
+                },
+                "actions": [{"type": "set_severity", "severity": "warn"}],
+            },
+            _input(bitrate_kbps=50000),
+        )
+        assert result.matched is False, (
+            f"op={op!r} with non-numeric expected must return False, "
+            f"not raise"
+        )
+
+
 def test_regex_match() -> None:
     result = _eval(
         {

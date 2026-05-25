@@ -211,6 +211,15 @@ class RulesService:
         if rules is None:
             rules = await self.load_enabled()
 
+        # v1.11 — capture the id BEFORE any mutation. ``_hard_delete_media``
+        # (rule action ``delete``) removes the row from the session;
+        # accessing ``media_file.id`` after that triggers a lazy-load
+        # against the DB which fails under the async dialect with
+        # ``MissingGreenlet`` because the pool's pre-ping is sync. The
+        # ``evaluate_all_libraries`` walk would then 500 mid-library
+        # and skip every subsequent file. Caching the id up-front
+        # sidesteps the load entirely.
+        media_file_id = media_file.id
         eval_input = await self.build_input(media_file)
         aggregate = EvaluationResult(
             matched=False, severity="ok", severity_rank=SEVERITY_LEVELS["ok"]
@@ -486,7 +495,7 @@ class RulesService:
                     )
 
                     await enqueue_for_vt_lookup(
-                        self._session, media_file_id=media_file.id
+                        self._session, media_file_id=media_file_id
                     )
                 except ImportError:
                     # VT plugin not present — operator authored a
@@ -495,7 +504,7 @@ class RulesService:
                     # than failing the whole rule evaluation.
                     log.warning(
                         "rule.vt_lookup_action_plugin_missing",
-                        media_file_id=media_file.id,
+                        media_file_id=media_file_id,
                     )
 
             # v1.9 Stage 5.1 — search_upstream rule action. The
@@ -515,7 +524,7 @@ class RulesService:
             await self._session.flush()
 
         return FileOutcome(
-            media_file_id=media_file.id,
+            media_file_id=media_file_id,
             severity=aggregate.severity or "ok",
             severity_rank=aggregate.severity_rank,
             add_tags=list(aggregate.add_tags),
