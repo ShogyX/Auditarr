@@ -42,6 +42,7 @@ import { fmtAgo, fmtNum } from "@/lib/format";
 import { useScanProgressStore } from "@/stores/scanProgressStore";
 
 import { ExtensionFilterCard } from "@/features/libraries/ExtensionFilterCard";
+import { HashStatusCard } from "@/features/libraries/HashStatusCard";
 import { LibraryEditDialog } from "@/features/settings/LibraryEditDialog";
 import { RuntimeSettingsPanel } from "@/features/settings/RuntimeSettingsPanel";
 
@@ -296,6 +297,12 @@ export function LibrariesPage() {
             container so it shares padding + spacing with the
             main grid; was previously rendered after the dialog
             JSX with its own ``px-6 pb-6`` wrapper. */}
+        {/* v1.11 — Hash worker status. Lives directly above the
+            Extension filter so the operator sees the *outcome* of
+            the policy (how many files actually get hashed) right
+            next to the policy editor. */}
+        <HashStatusCard />
+
         {/* v1.11 — Extension filter card. Per-extension probe override
             + disposition editor sits between the storage chart and
             the runtime-settings panel because it's a *library-data*

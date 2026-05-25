@@ -75,6 +75,28 @@ export function useClassifierExtensions() {
   });
 }
 
+export interface HashStatus {
+  hashed: number;
+  pending: number;
+  omitted: number;
+  orphaned: number;
+  total: number;
+  configured_extensions: string[];
+}
+
+export function useHashStatus() {
+  return useQuery<HashStatus>({
+    queryKey: ["hash-status"],
+    queryFn: () => apiClient.get<HashStatus>("/system/hash-status"),
+    // Refresh every 15 seconds so the operator can watch the
+    // background tick drain pending files in near-real-time
+    // without thrashing the API.
+    refetchInterval: 15_000,
+    refetchIntervalInBackground: false,
+    staleTime: 5_000,
+  });
+}
+
 export function useExtensionRules() {
   return useQuery<ExtensionRule[]>({
     queryKey: ["extension-rules"],
