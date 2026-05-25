@@ -32,10 +32,13 @@ import {
   useEvaluateLibrary,
   useRuleSuggestions,
   useRules,
+  useRulesClientTarget,
   useRunAnalyzer,
+  useSetRulesClientTarget,
   useUpdateRule,
   type Rule,
   type RuleSuggestion,
+  type RulesClientTarget,
 } from "@/hooks/useRules";
 import { toast } from "@/lib/toast";
 
@@ -44,7 +47,6 @@ import type { RulesTab } from "./rulesShared";
 export interface UseRulesPageState {
   /* Queries. */
   rules: ReturnType<typeof useRules>;
-  builtinRules: ReturnType<typeof useRules>;
   suggestions: ReturnType<typeof useRuleSuggestions>;
   libraries: ReturnType<typeof useLibraries>;
 
@@ -61,6 +63,19 @@ export interface UseRulesPageState {
    *  the Suggestions tab first. */
   runAnalyzer: ReturnType<typeof useRunAnalyzer>;
   onRerunRecommendations: () => void;
+  /** v1.10 — current rules_client_target setting + setter. Drives
+   *  the Plex / Jellyfin / Both toggle on the Rules page header.
+   *  ``null`` when the caller isn't admin (the hook collapses the
+   *  403 from the runtime-settings endpoint into a stable null so
+   *  the toggle can hide). */
+  clientTarget: RulesClientTarget | undefined | null;
+  setClientTarget: (v: RulesClientTarget) => void;
+  isClientTargetPending: boolean;
+  /** v1.10 — quick-filter for the merged rules list. "all" shows
+   *  every rule; "custom" filters to operator-authored; "builtin"
+   *  filters to seeded rows. */
+  ruleKindFilter: "all" | "custom" | "builtin";
+  setRuleKindFilter: (v: "all" | "custom" | "builtin") => void;
 
   /* Tab + search + library-eval state. */
   tab: RulesTab;
@@ -105,11 +120,6 @@ export interface UseRulesPageState {
 
 export function useRulesPageState(): UseRulesPageState {
   const rules = useRules();
-  // Stage 29: separate query for built-in rules. The primary
-  // ``rules`` query returns the union; the Built-in tab queries
-  // with ``is_builtin=true`` so the count badge reflects what the
-  // server thinks belongs in that tab even if the union is paged.
-  const builtinRules = useRules({ is_builtin: true });
   const suggestions = useRuleSuggestions();
   const libraries = useLibraries();
   // Stage 2: we need to know whether the Automation kinds list is
@@ -123,6 +133,8 @@ export function useRulesPageState(): UseRulesPageState {
   const evaluate = useEvaluateLibrary();
   const evaluateAll = useEvaluateAllLibraries();
   const runAnalyzer = useRunAnalyzer();
+  const clientTargetQuery = useRulesClientTarget();
+  const clientTargetMutation = useSetRulesClientTarget();
 
   const [tab, setTab] = useTabFromUrl();
   const [creatingSchedule, setCreatingSchedule] = useCreatingScheduleFromUrl();
@@ -130,28 +142,34 @@ export function useRulesPageState(): UseRulesPageState {
   const [selectedLibrary, setSelectedLibrary] = useState<string>("");
   const [search, setSearch] = useState<string>("");
   const [reviewing, setReviewing] = useState<RuleSuggestion | null>(null);
+  const [ruleKindFilter, setRuleKindFilter] = useState<
+    "all" | "custom" | "builtin"
+  >("all");
 
-  // The "Custom" tab shows only operator-authored rules. The
-  // primary list query returns the union; we narrow here so the
-  // count badge, the empty state, and the search filter all agree
-  // about what "Custom" means.
-  //
-  // Stage 29: previously this filter only sorted by ``search``
-  // text. Now it also excludes ``is_builtin`` rows.
+  // v1.10 — the Custom + Built-in tabs were merged into a single
+  // Rules tab. Custom-only is now a quick-filter on the merged
+  // list, not a separate query. ``customRules`` is kept for the
+  // dashboard count badge (operator-authored row total).
   const customRules = useMemo(
     () => (rules.data ?? []).filter((r) => !r.is_builtin),
     [rules.data],
   );
 
   const visibleRules = useMemo(() => {
+    let pool = rules.data ?? [];
+    if (ruleKindFilter === "custom") {
+      pool = pool.filter((r) => !r.is_builtin);
+    } else if (ruleKindFilter === "builtin") {
+      pool = pool.filter((r) => r.is_builtin);
+    }
     const q = search.trim().toLowerCase();
-    if (!q) return customRules;
-    return customRules.filter(
+    if (!q) return pool;
+    return pool.filter(
       (r) =>
         r.name.toLowerCase().includes(q) ||
         (r.description ?? "").toLowerCase().includes(q),
     );
-  }, [customRules, search]);
+  }, [rules.data, ruleKindFilter, search]);
 
   const pendingSuggestionsCount = (suggestions.data ?? []).length;
 
@@ -205,7 +223,6 @@ export function useRulesPageState(): UseRulesPageState {
 
   return {
     rules,
-    builtinRules,
     suggestions,
     libraries,
     remove,
@@ -215,6 +232,22 @@ export function useRulesPageState(): UseRulesPageState {
     evaluateAll,
     runAnalyzer,
     onRerunRecommendations,
+    clientTarget: clientTargetQuery.data,
+    setClientTarget: (v: RulesClientTarget) => {
+      clientTargetMutation.mutate(v, {
+        onError: (err: unknown) =>
+          toast(
+            `Could not update client target: ${
+              err instanceof Error ? err.message : String(err)
+            }`,
+            "error",
+            5000,
+          ),
+      });
+    },
+    isClientTargetPending: clientTargetMutation.isPending,
+    ruleKindFilter,
+    setRuleKindFilter,
     tab,
     setTab,
     search,
@@ -245,7 +278,6 @@ export function useRulesPageState(): UseRulesPageState {
 // without needing a separate persistence store.
 const VALID_TABS: ReadonlySet<RulesTab> = new Set<RulesTab>([
   "custom",
-  "builtin",
   "templates",
   "suggestions",
   "automation",
@@ -258,7 +290,10 @@ function isValidTab(value: string | null): value is RulesTab {
 function useTabFromUrl(): [RulesTab, (next: RulesTab) => void] {
   const [searchParams, setSearchParams] = useSearchParams();
   const raw = searchParams.get("tab");
-  const tab: RulesTab = isValidTab(raw) ? raw : "custom";
+  // v1.10 — legacy "builtin" deep links land on the merged Rules tab.
+  // Operators can then narrow via the kind-filter quick-toggle.
+  const tab: RulesTab =
+    raw === "builtin" ? "custom" : isValidTab(raw) ? raw : "custom";
   function setTab(next: RulesTab) {
     // ``replace`` so back-button doesn't accumulate one history
     // entry per tab click — that's noise the user doesn't want.

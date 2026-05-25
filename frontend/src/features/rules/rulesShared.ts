@@ -35,8 +35,18 @@ export const SEV_RANK: Record<string, number> = {
  * surface the highest-rank one.
  */
 export function deriveSeverity(rule: Rule): string | null {
+  return deriveSeverityFromDefinition(rule.definition);
+}
+
+/** Same as ``deriveSeverity`` but works off a bare ``RuleDefinition``
+ *  so callers with a ``RuleTemplate`` (or a synthetic definition)
+ *  don't need to wrap it in a fake Rule. v1.10 — used by the
+ *  Templates tab for its Severity column. */
+export function deriveSeverityFromDefinition(
+  definition: Rule["definition"] | undefined,
+): string | null {
   const severities: string[] = [];
-  for (const action of rule.definition.actions ?? []) {
+  for (const action of definition?.actions ?? []) {
     if (action.type === "set_severity" && action.severity) {
       severities.push(action.severity);
     }
@@ -45,6 +55,21 @@ export function deriveSeverity(rule: Rule): string | null {
   return severities.reduce((a, b) =>
     (SEV_RANK[a] ?? 0) >= (SEV_RANK[b] ?? 0) ? a : b,
   );
+}
+
+/** v1.10 — return every tag string the rule's ``add_tag`` actions
+ *  apply. Used by the Templates tab to surface "this template
+ *  adds these tags" without expanding the row. */
+export function deriveTagsFromDefinition(
+  definition: Rule["definition"] | undefined,
+): string[] {
+  const tags: string[] = [];
+  for (const action of definition?.actions ?? []) {
+    if (action.type === "add_tag" && typeof action.tag === "string") {
+      tags.push(action.tag);
+    }
+  }
+  return tags;
 }
 
 /** Distinct action types for the Actions column. */
@@ -87,8 +112,11 @@ export function downloadJson(payload: unknown, filename: string): void {
  * so existing bookmarks keep working.
  */
 export type RulesTab =
+  // v1.10 — the legacy "custom" + "builtin" tabs were merged into a
+  // single "rules" view. The string value stays as ``"custom"`` so
+  // existing deep links land on the merged tab; the label and the
+  // underlying list both surface the union now.
   | "custom"
-  | "builtin"
   | "templates"
   | "suggestions"
   | "automation";

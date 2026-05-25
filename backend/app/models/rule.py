@@ -20,7 +20,7 @@ from __future__ import annotations
 import datetime as _dt
 import uuid
 
-from sqlalchemy import JSON, Boolean, DateTime, Integer, String, Text
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.storage.base import Base, TimestampMixin
@@ -77,6 +77,23 @@ class Rule(Base, TimestampMixin):
     # Jellyfin, etc.) — those ship as two scoped builtins.
     client_scope: Mapped[str | None] = mapped_column(
         String(16), nullable=True, index=True
+    )
+
+    # v1.10 — link back to the RuleTemplate this rule was created
+    # from (via POST /rule-templates/{id}/use). Drives the
+    # Templates tab's Enabled / Disabled / Customized badge:
+    # rules with this column pointing back are "in active use"
+    # for the template; the structural-divergence check then
+    # decides between Enabled/Disabled (structure unchanged) and
+    # Customized (operator edited beyond the allow-list of name,
+    # set_severity.severity, and add_tag.tag value). NULL means
+    # the rule was hand-authored or imported via the bundle
+    # importer; it gets no template badge.
+    template_id: Mapped[str | None] = mapped_column(
+        String(36),
+        ForeignKey("rule_templates.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
     )
 
     last_evaluated_at: Mapped[_dt.datetime | None] = mapped_column(

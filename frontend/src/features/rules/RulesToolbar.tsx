@@ -24,13 +24,38 @@ export interface RulesToolbarProps {
   onImport: () => void;
   /** Total rule count — gates the Export button when zero. */
   ruleCount: number;
+  /** v1.10 — merged Rules tab quick-filter. The Custom + Built-in
+   *  tabs were collapsed into one; this segmented control replaces
+   *  the lost tab navigation when the operator wants to narrow. */
+  kindFilter: "all" | "custom" | "builtin";
+  onChangeKindFilter: (v: "all" | "custom" | "builtin") => void;
 }
+
+const KIND_FILTER_OPTIONS: {
+  value: "all" | "custom" | "builtin";
+  label: string;
+  title: string;
+}[] = [
+  { value: "all", label: "All", title: "Show every rule." },
+  {
+    value: "custom",
+    label: "Custom",
+    title: "Show only operator-authored rules.",
+  },
+  {
+    value: "builtin",
+    label: "Built-in",
+    title: "Show only rules seeded by Auditarr.",
+  },
+];
 
 export function RulesToolbar({
   search,
   onSearch,
   onImport,
   ruleCount,
+  kindFilter,
+  onChangeKindFilter,
 }: RulesToolbarProps) {
   async function onExport() {
     try {
@@ -78,6 +103,43 @@ export function RulesToolbar({
           className="settings-input pl-7"
           style={{ width: "100%" }}
         />
+      </div>
+      <div
+        role="radiogroup"
+        aria-label="Rule kind filter"
+        style={{
+          display: "inline-flex",
+          alignItems: "center",
+          border: "1px solid var(--border)",
+          borderRadius: 6,
+          overflow: "hidden",
+        }}
+      >
+        {KIND_FILTER_OPTIONS.map((opt) => {
+          const active = kindFilter === opt.value;
+          return (
+            <button
+              key={opt.value}
+              type="button"
+              role="radio"
+              aria-checked={active}
+              aria-label={`Filter rules: ${opt.label}`}
+              title={opt.title}
+              onClick={() => onChangeKindFilter(opt.value)}
+              style={{
+                padding: "4px 10px",
+                fontSize: 12,
+                background: active ? "var(--accent-soft)" : "transparent",
+                color: active ? "var(--accent)" : "var(--muted)",
+                border: "none",
+                cursor: "pointer",
+                fontWeight: active ? 600 : 400,
+              }}
+            >
+              {opt.label}
+            </button>
+          );
+        })}
       </div>
       <div className="flex-1" />
       <Button size="sm" onClick={onImport}>

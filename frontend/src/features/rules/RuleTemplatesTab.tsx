@@ -24,6 +24,7 @@ import { useQueryClient } from "@tanstack/react-query";
 
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
+import { Pill } from "@/components/ui/Pill";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/States";
 import { apiClient } from "@/services/apiClient";
 import {
@@ -31,6 +32,11 @@ import {
   useUseRuleTemplate,
   type RuleTemplate,
 } from "@/hooks/useRules";
+
+import {
+  deriveSeverityFromDefinition,
+  deriveTagsFromDefinition,
+} from "./rulesShared";
 
 export function RuleTemplatesTab() {
   const templatesQuery = useRuleTemplates();
@@ -169,16 +175,85 @@ function TemplateRow({ template }: { template: RuleTemplate }) {
     }
   }
 
+  // v1.10 — derive severity + tag list from the template's action
+  // body so the operator can see what the template does without
+  // clicking through to the editor.
+  const severity = deriveSeverityFromDefinition(template.definition);
+  const tags = deriveTagsFromDefinition(template.definition);
+
+  // v1.10 — usage status from the backend's join. ``rule_id`` is
+  // set when the operator has clicked "Use template" before;
+  // ``diverged`` flips when the operator's copy has been edited
+  // beyond the allow-list (name + set_severity.severity +
+  // add_tag.tag value), which means the template is no longer the
+  // active source of truth for that rule's behavior.
+  const usage = template.usage;
+  const inUse = !!usage?.rule_id;
+
   return (
     <li className="flex items-start gap-3 px-4 py-3 border-b border-border last:border-b-0">
       <div className="flex-1 min-w-0">
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           <span className="font-mono text-[11px] text-muted-2 tabular-nums w-9 text-right shrink-0">
             {template.priority}
           </span>
           <span className="text-[13.5px] font-medium truncate">
             {template.name}
           </span>
+          {severity ? (
+            <Pill sev={severity} title={`Sets severity to ${severity}`}>
+              {severity}
+            </Pill>
+          ) : null}
+          {tags.map((tag) => (
+            <Pill
+              key={tag}
+              title={`Adds tag: ${tag}`}
+              className="text-[10px] text-muted-2 border-border bg-surface-2"
+            >
+              #{tag}
+            </Pill>
+          ))}
+          {/* v1.10 — usage badge. Three variants:
+              · in use & not diverged → Enabled / Disabled (sev pill)
+              · in use & diverged     → Customized (neutral pill)
+              · not in use             → no badge */}
+          {inUse && !usage?.diverged && usage?.enabled ? (
+            <Pill
+              sev="ok"
+              title={
+                usage.rule_name
+                  ? `Active as rule “${usage.rule_name}”`
+                  : "In active use"
+              }
+            >
+              Enabled
+            </Pill>
+          ) : null}
+          {inUse && !usage?.diverged && !usage?.enabled ? (
+            <Pill
+              title={
+                usage.rule_name
+                  ? `Created as rule “${usage.rule_name}” but currently disabled`
+                  : "Created from this template but disabled"
+              }
+              className="text-[10px] text-muted-2 border-border bg-surface-2"
+            >
+              Disabled
+            </Pill>
+          ) : null}
+          {inUse && usage?.diverged ? (
+            <Pill
+              sev="warn"
+              title={
+                usage.rule_name
+                  ? `Rule “${usage.rule_name}” was edited beyond the customisation allow-list (only name / severity / tag edits keep the link)`
+                  : "Operator edited the body beyond the customisation allow-list"
+              }
+            >
+              Customized
+            </Pill>
+          ) : null}
         </div>
         {template.description ? (
           <div className="text-[12px] text-muted-2 mt-1 ml-11">
@@ -195,7 +270,11 @@ function TemplateRow({ template }: { template: RuleTemplate }) {
           variant="ghost"
           onClick={onUse}
           disabled={useMutation.isPending}
-          title="Create a Rule from this template"
+          title={
+            inUse
+              ? "Create another Rule from this template"
+              : "Create a Rule from this template"
+          }
         >
           <Icon name="plus" size={12} />
           <span className="ml-1">

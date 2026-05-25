@@ -70,7 +70,7 @@ export function RulesPage() {
   // one rendered.
   const isAutomationTab = s.tab === "automation";
 
-  const totalRules = (s.customRules.length ?? 0) + (s.builtinRules.data?.length ?? 0);
+  const totalRules = s.rules.data?.length ?? 0;
 
   return (
     <div className="page page-wide" style={{ paddingBottom: 24 }}>
@@ -128,6 +128,9 @@ export function RulesPage() {
                 isEvaluatingAll={s.evaluateAll.isPending}
                 onRerunRecommendations={s.onRerunRecommendations}
                 isRerunningRecommendations={s.runAnalyzer.isPending}
+                clientTarget={s.clientTarget}
+                onChangeClientTarget={s.setClientTarget}
+                isClientTargetPending={s.isClientTargetPending}
               />
               <Button
                 size="sm"
@@ -183,8 +186,7 @@ export function RulesPage() {
             <RulesTabBar
               tab={s.tab}
               onTab={s.setTab}
-              customCount={s.customRules.length}
-              builtinCount={s.builtinRules.data?.length ?? 0}
+              rulesCount={s.rules.data?.length ?? 0}
               templatesCount={templates.data?.length ?? 0}
               suggestionsCount={s.pendingSuggestionsCount}
             />
@@ -195,36 +197,26 @@ export function RulesPage() {
                 onSearch={s.setSearch}
                 onImport={() => s.setImporting(true)}
                 ruleCount={s.rules.data?.length ?? 0}
+                kindFilter={s.ruleKindFilter}
+                onChangeKindFilter={s.setRuleKindFilter}
               />
             ) : null}
           </div>
 
+          {/* v1.10 — the Custom + Built-in tabs were merged. The
+              single Rules tab renders the union; the toolbar's
+              kind-filter quick-toggle (All / Custom / Built-in)
+              replaces what used to be tab navigation. */}
           {s.tab === "custom" ? (
             <RulesTable
               variant="custom"
               query={s.rules}
               visibleRules={s.visibleRules}
-              variantTotalCount={s.customRules.length}
+              variantTotalCount={s.rules.data?.length ?? 0}
               onEdit={(r) => navigate(`/rules/${r.id}/edit`)}
               onToggle={s.onToggle}
               onDuplicate={s.onDuplicate}
               onDelete={s.onDelete}
-            />
-          ) : null}
-
-          {s.tab === "builtin" ? (
-            <RulesTable
-              variant="builtin"
-              query={s.builtinRules}
-              // Stage 30: built-in rows now navigate to the routed
-              // editor in read-only mode. The editor's banner +
-              // disabled inputs make the read-only status visible;
-              // Duplicate is the primary CTA there.
-              visibleRules={s.builtinRules.data ?? []}
-              variantTotalCount={s.builtinRules.data?.length ?? 0}
-              onEdit={(r) => navigate(`/rules/${r.id}/edit`)}
-              onToggle={s.onToggle}
-              onDuplicate={s.onDuplicate}
             />
           ) : null}
 

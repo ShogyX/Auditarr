@@ -156,6 +156,9 @@ beforeEach(() => {
     if (path === "/rules") return [RULE_A, RULE_B];
     if (path === "/rules/suggestions") return [SUGGESTION_A];
     if (path === "/libraries") return [];
+    if (path === "/system/runtime-settings") {
+      return { rules_client_target: { value: "both", is_override: false } };
+    }
     if (path === "/rules/vocabulary") {
       return {
         fields: [],
@@ -220,12 +223,12 @@ describe("RulesPage", () => {
     expect(screen.getByText("Bitrate ceiling")).toBeInTheDocument();
   });
 
-  it("tab strip switches between Custom and Suggestions", async () => {
+  it("tab strip switches between Rules and Suggestions", async () => {
     render(wrap(<RulesPage />));
     await screen.findByText("HEVC media");
 
-    // The Custom tab is active by default — rules table visible.
-    expect(screen.getByRole("tab", { name: /custom/i })).toHaveAttribute(
+    // The merged Rules tab is active by default — rules table visible.
+    expect(screen.getByRole("tab", { name: /^rules/i })).toHaveAttribute(
       "aria-selected",
       "true",
     );

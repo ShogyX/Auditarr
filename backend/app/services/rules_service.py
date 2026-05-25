@@ -1173,15 +1173,17 @@ class RulesService:
             offset += PAGE_SIZE
         await self.evaluate_files(files)
 
-        # Update rule-level "last evaluated" tracking.
+        # Update rule-level "last evaluated" tracking. One grouped
+        # COUNT(*) instead of N per-rule SELECTs — see
+        # :meth:`RuleEvaluationRepository.counts_by_rule`. The prior
+        # ``len(list_for_rule(... limit=10_000))`` per rule turned a
+        # ~7s scan into ~50s once the builtin catalog grew to 137.
         rules = await self._rules.list_all(enabled_only=True)
+        match_counts = await self._evals.counts_by_rule()
         now = utcnow()
         for rule in rules:
-            count = len(
-                await self._evals.list_for_rule(rule.id, limit=10_000)
-            )
             rule.last_evaluated_at = now
-            rule.last_match_count = count
+            rule.last_match_count = match_counts.get(rule.id, 0)
 
         return len(files)
 

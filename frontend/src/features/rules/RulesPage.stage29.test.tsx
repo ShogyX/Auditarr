@@ -1,21 +1,27 @@
 /**
- * Stage 29 — Built-in rules tab + row behavior tests.
+ * Stage 29 — Built-in rule row behavior tests (post v1.10 redesign).
  *
- * Pins:
+ * Pre-v1.10 the Built-in rules lived in a dedicated tab. v1.10 merged
+ * the Custom + Built-in tabs into a single "Rules" tab with an
+ * All / Custom / Built-in quick-filter in the toolbar. These tests
+ * pin what survived the merge:
  *
- *   - Built-in tab appears in the tab strip with a correct count.
- *   - Switching to the Built-in tab queries
- *     ``/rules?is_builtin=true``.
- *   - Built-in rows render a "Built-in" badge.
- *   - Built-in rows' Delete button is disabled with a tooltip
- *     pointing operators at the "disable instead" workflow.
- *   - Built-in rows' Duplicate button is enabled and primary.
- *   - The Custom tab count excludes built-in rules.
+ *   - The merged tab count reflects the union (custom + built-in).
+ *   - The kind-filter "Built-in" narrows the visible rows to seeded
+ *     ones without firing a new request — the union response already
+ *     carries both.
+ *   - Built-in rows still render the "Built-in" badge.
+ *   - Delete on built-in rows is disabled with the "disable instead"
+ *     tooltip.
+ *   - Duplicate on built-in rows is enabled with the "as custom"
+ *     framing.
+ *   - Duplicate POSTs the right endpoint.
+ *   - Toggle PATCHes only the enabled field.
  *
- * The full edit/delete protection contract is covered by the
- * backend integration tests in ``test_rules_builtin_stage29.py``;
- * these frontend tests verify the UI surfaces the protection
- * correctly rather than re-asserting the same contract twice.
+ * The full edit/delete protection contract is covered by the backend
+ * integration tests in ``test_rules_builtin_stage29.py``; these
+ * frontend tests verify the UI surfaces the protection correctly
+ * rather than re-asserting the same contract twice.
  */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -143,12 +149,16 @@ beforeEach(() => {
   apiDelete.mockReset();
 
   apiGet.mockImplementation(async (path: string) => {
-    // The union list (no filter) returns both custom + builtin.
+    // The merged Rules tab queries the union; both rows come back
+    // in a single payload (no separate /rules?is_builtin=true call
+    // is needed any more).
     if (path === "/rules") return [CUSTOM_RULE, BUILTIN_RULE];
-    // The builtin-only filter:
     if (path === "/rules?is_builtin=true") return [BUILTIN_RULE];
     if (path === "/rules/suggestions") return [];
     if (path === "/libraries") return [];
+    if (path === "/system/runtime-settings") {
+      return { rules_client_target: { value: "both", is_override: false } };
+    }
     if (path === "/rules/vocabulary") {
       return {
         fields: [],
@@ -167,70 +177,46 @@ afterEach(() => {
 
 // ── Tests ────────────────────────────────────────────────────
 
-describe("Stage 29 — Built-in rules tab", () => {
-  it("renders a Built-in tab with the correct count", async () => {
+describe("Stage 29 — Built-in rule rows on the merged Rules tab", () => {
+  it("merged Rules tab count reflects the union", async () => {
     render(wrap(<RulesPage />));
 
-    // Wait for both queries to resolve.
     await waitFor(() => {
-      const tab = screen.getByRole("tab", { name: /built-in/i });
-      // The count badge is part of the same button.
-      expect(tab.textContent).toMatch(/built-in.*1/i);
+      const tab = screen.getByRole("tab", { name: /rules/i });
+      // Custom (1) + built-in (1) = 2 rows in the union.
+      expect(tab.textContent).toMatch(/rules.*2/i);
     });
   });
 
-  it("Custom tab count excludes built-in rules", async () => {
+  it("kind-filter 'Built-in' narrows the visible rows to seeded ones", async () => {
     render(wrap(<RulesPage />));
+    await screen.findByText("Custom rule");
+    expect(screen.getByText("Orphaned files")).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("radio", { name: /filter rules: built-in/i }),
+    );
 
     await waitFor(() => {
-      const tab = screen.getByRole("tab", { name: /custom/i });
-      // Only the one custom rule should be counted; BUILTIN_RULE
-      // is in the union response but the Custom tab filters it
-      // out client-side.
-      expect(tab.textContent).toMatch(/custom.*1/i);
+      expect(screen.queryByText("Custom rule")).not.toBeInTheDocument();
     });
-  });
-
-  it("switching to Built-in queries /rules?is_builtin=true", async () => {
-    render(wrap(<RulesPage />));
-
-    await waitFor(() => screen.getByRole("tab", { name: /built-in/i }));
-
-    // Sanity: the union query fired already (Custom tab default).
-    expect(apiGet).toHaveBeenCalledWith("/rules");
-
-    // Click the Built-in tab — the filter query should fire.
-    const tab = screen.getByRole("tab", { name: /built-in/i });
-    fireEvent.click(tab);
-
-    await waitFor(() => {
-      expect(apiGet).toHaveBeenCalledWith("/rules?is_builtin=true");
-    });
+    expect(screen.getByText("Orphaned files")).toBeInTheDocument();
   });
 
   it("renders a Built-in badge on built-in rows", async () => {
     render(wrap(<RulesPage />));
-    const tab = await screen.findByRole("tab", { name: /built-in/i });
-    fireEvent.click(tab);
-
-    await waitFor(() => {
-      expect(screen.getByText("Orphaned files")).toBeInTheDocument();
-    });
+    await screen.findByText("Orphaned files");
 
     const row = screen.getByText("Orphaned files").closest("tr");
     expect(row).toBeTruthy();
-    // The badge text. We search inside the row to avoid matching
-    // the tab strip label.
-    expect(within(row as HTMLElement).getByText(/built-in/i))
-      .toBeInTheDocument();
+    expect(
+      within(row as HTMLElement).getByText(/built-in/i),
+    ).toBeInTheDocument();
   });
 
   it("Delete button on a built-in row is disabled with helpful tooltip", async () => {
     render(wrap(<RulesPage />));
-    const tab = await screen.findByRole("tab", { name: /built-in/i });
-    fireEvent.click(tab);
-
-    await waitFor(() => screen.getByText("Orphaned files"));
+    await screen.findByText("Orphaned files");
 
     const row = screen.getByText("Orphaned files").closest("tr");
     const deleteBtn = within(row as HTMLElement).getByRole("button", {
@@ -242,10 +228,7 @@ describe("Stage 29 — Built-in rules tab", () => {
 
   it("Duplicate button on a built-in row is enabled with 'as custom' framing", async () => {
     render(wrap(<RulesPage />));
-    const tab = await screen.findByRole("tab", { name: /built-in/i });
-    fireEvent.click(tab);
-
-    await waitFor(() => screen.getByText("Orphaned files"));
+    await screen.findByText("Orphaned files");
 
     const row = screen.getByText("Orphaned files").closest("tr");
     const dupBtn = within(row as HTMLElement).getByRole("button", {
@@ -270,10 +253,7 @@ describe("Stage 29 — Built-in rules tab", () => {
     });
 
     render(wrap(<RulesPage />));
-    const tab = await screen.findByRole("tab", { name: /built-in/i });
-    fireEvent.click(tab);
-
-    await waitFor(() => screen.getByText("Orphaned files"));
+    await screen.findByText("Orphaned files");
     const row = screen.getByText("Orphaned files").closest("tr");
     const dupBtn = within(row as HTMLElement).getByRole("button", {
       name: /duplicate orphaned files as a custom rule/i,
@@ -295,10 +275,7 @@ describe("Stage 29 — Built-in rules tab", () => {
     }));
 
     render(wrap(<RulesPage />));
-    const tab = await screen.findByRole("tab", { name: /built-in/i });
-    fireEvent.click(tab);
-
-    await waitFor(() => screen.getByText("Orphaned files"));
+    await screen.findByText("Orphaned files");
 
     const row = screen.getByText("Orphaned files").closest("tr");
     const toggle = within(row as HTMLElement).getByRole("switch");
@@ -307,8 +284,6 @@ describe("Stage 29 — Built-in rules tab", () => {
     await waitFor(() => {
       expect(apiPatch).toHaveBeenCalledWith(
         `/rules/${BUILTIN_RULE.id}`,
-        // The hook posts only the patch fields the operator
-        // changed — enabled in this case.
         { enabled: false },
       );
     });

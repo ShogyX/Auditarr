@@ -41,6 +41,14 @@ class RuleRead(BaseModel):
     # uses this to render a badge + read-only affordances and the API
     # uses it to gate mutations.
     is_builtin: bool = False
+    # v1.10 sweep — Plex / Jellyfin scoping. None or "both" =
+    # universal (always fires); "plex" / "jellyfin" = only when the
+    # operator's rules_client_target setting includes that client.
+    client_scope: str | None = None
+    # v1.10 — id of the RuleTemplate this rule was created from
+    # (via POST /rule-templates/{id}/use). NULL for hand-authored
+    # rules and pre-v1.10 rows that pre-date the link.
+    template_id: str | None = None
     last_evaluated_at: _dt.datetime | None
     last_match_count: int
     created_at: _dt.datetime

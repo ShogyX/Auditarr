@@ -126,6 +126,10 @@ function defaultGetImpl(path: string): Promise<unknown> {
   if (path === "/rules?is_builtin=true") return Promise.resolve([]);
   if (path === "/rules/suggestions") return Promise.resolve([]);
   if (path === "/libraries") return Promise.resolve([]);
+  if (path === "/system/runtime-settings")
+    return Promise.resolve({
+      rules_client_target: { value: "both", is_override: false },
+    });
   if (path === "/rules/vocabulary")
     return Promise.resolve({
       fields: [],
@@ -163,7 +167,7 @@ describe("Stage 2 — deep-link", () => {
 
     // And the Custom tab must NOT be selected (sanity).
     expect(
-      screen.getByRole("tab", { name: /custom/i }),
+      screen.getByRole("tab", { name: /^rules/i }),
     ).toHaveAttribute("aria-selected", "false");
   });
 });
@@ -244,7 +248,7 @@ describe("Stage 2 — header CTAs", () => {
     // Wait for the page to settle on Custom.
     await waitFor(() =>
       expect(
-        screen.getByRole("tab", { name: /custom/i }),
+        screen.getByRole("tab", { name: /^rules/i }),
       ).toHaveAttribute("aria-selected", "true"),
     );
 
