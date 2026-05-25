@@ -47,6 +47,8 @@ export function ScanProgressBar({
     progress.filesTotalEstimate > 0;
   const percent = progress.percent ?? 0;
   const indeterminate = progress.runId !== null && !hasTotal;
+  const idle =
+    !progress.runId && !progress.recentlyCompleted;
 
   return (
     <div
@@ -56,11 +58,24 @@ export function ScanProgressBar({
       aria-label={
         progress.runId
           ? `Scanning ${progress.filesSeen} of ${progress.filesTotalEstimate ?? "?"} files`
-          : "Scan completed"
+          : progress.recentlyCompleted
+            ? "Scan completed"
+            : "No scan running"
+      }
+      data-scan-state={
+        idle
+          ? "idle"
+          : progress.recentlyCompleted
+            ? "complete"
+            : indeterminate
+              ? "enumerating"
+              : "scanning"
       }
     >
       {/* Status pill on the left so the operator sees the verb. */}
-      {progress.recentlyCompleted ? (
+      {idle ? (
+        <Pill>No scan running</Pill>
+      ) : progress.recentlyCompleted ? (
         <Pill sev="ok">Scan complete</Pill>
       ) : indeterminate ? (
         <Pill>Enumerating…</Pill>
@@ -77,7 +92,11 @@ export function ScanProgressBar({
         data-progress={progress.runId ? "active" : "idle"}
         data-percent={progress.percent ?? "-"}
       >
-        {indeterminate ? (
+        {idle ? (
+          // Idle: bar exists but empty, so the strip's footprint stays
+          // constant whether or not a scan is running.
+          null
+        ) : indeterminate ? (
           // Indeterminate state — a 30%-wide bar that slides via the
           // `scan-progress-indeterminate` keyframe in the global
           // stylesheet. If the keyframe isn't defined the bar still
@@ -99,11 +118,13 @@ export function ScanProgressBar({
 
       {/* Counter text on the right. */}
       <span className="text-[11.5px] text-muted-2 tabular-nums">
-        {progress.filesTotalEstimate
-          ? `${progress.filesSeen.toLocaleString()} / ${progress.filesTotalEstimate.toLocaleString()}`
-          : progress.filesSeen
-            ? progress.filesSeen.toLocaleString()
-            : ""}
+        {idle
+          ? "—"
+          : progress.filesTotalEstimate
+            ? `${progress.filesSeen.toLocaleString()} / ${progress.filesTotalEstimate.toLocaleString()}`
+            : progress.filesSeen
+              ? progress.filesSeen.toLocaleString()
+              : ""}
       </span>
     </div>
   );

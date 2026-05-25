@@ -1,7 +1,6 @@
 import { useEffect } from "react";
 import { Outlet } from "react-router-dom";
 
-import { ScanProgressBar } from "@/components/ui/ScanProgressBar";
 import { useSidebarBadges } from "@/hooks/useDashboard";
 import { useScanProgressWs } from "@/hooks/useScanProgress";
 import { applyAccent, applyTheme } from "@/lib/accent";
@@ -75,14 +74,10 @@ export function AppShell() {
             in static CSS so the layout is stable on first paint and
             wide content can't push the page into horizontal scroll. */}
         <main className="app-main-top pt-header min-h-screen">
-          {/* v1.9 Stage 1.1 — global scan progress bar. Always
-              mounted; ``ScanProgressBar`` self-hides when no scan
-              is running, so this only takes vertical space when
-              an operator actually needs the feedback. Pre-1.9 the
-              bar lived only inside FilesPage / DashboardPage, so
-              operators on Rules / Integrations / Settings had no
-              way to see a long scan was still going. */}
-          <ScanProgressBar className="px-4 pt-2" />
+          {/* v1.10 — the global scan progress strip now lives
+              inside ``TopNav`` itself (anchored to the bottom edge
+              of the navbar). The mount here was dropped to avoid
+              duplication. */}
           <Outlet />
         </main>
         <HelpDrawer />
@@ -103,7 +98,6 @@ export function AppShell() {
       <Sidebar stats={badges.data} />
       <div className="main">
         <Topbar />
-        <ScanProgressBar className="px-4 pt-2" />
         <div className="content">
           <Outlet />
         </div>

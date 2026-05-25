@@ -13,6 +13,7 @@ import { useMemo } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
 import { IconI } from "@/components/ui/IconI";
+import { ScanProgressBar } from "@/components/ui/ScanProgressBar";
 import { useTriggerScanAll } from "@/hooks/useMedia";
 import { toast } from "@/lib/toast";
 import { useAuthStore } from "@/stores/authStore";
@@ -107,73 +108,83 @@ export function Topbar() {
   }
 
   return (
-    <header className="topbar">
-      <div className="tb-title">
-        {crumbs.map((label, idx) => (
-          <span key={`${label}-${idx}`} style={{ display: "contents" }}>
-            {idx > 0 && <span className="crumb-sep">/</span>}
-            <span className={idx === crumbs.length - 1 ? "" : "crumb"}>
-              {label}
+    <header className="topbar topbar-with-scan">
+      <div className="tb-row">
+        <div className="tb-title">
+          {crumbs.map((label, idx) => (
+            <span key={`${label}-${idx}`} style={{ display: "contents" }}>
+              {idx > 0 && <span className="crumb-sep">/</span>}
+              <span className={idx === crumbs.length - 1 ? "" : "crumb"}>
+                {label}
+              </span>
             </span>
-          </span>
-        ))}
+          ))}
+        </div>
+
+        <button
+          type="button"
+          className="tb-cmd"
+          onClick={() => openCommandPalette(true)}
+          aria-label="Open command palette"
+        >
+          <IconI name="search" size={14} />
+          <span>Search files, rules, or jump to a page…</span>
+          <span className="kbd">⌘K</span>
+        </button>
+
+        <div className="tb-actions">
+          <button
+            type="button"
+            className={`btn btn-ghost btn-sm ${scanning ? "is-scanning" : ""}`}
+            onClick={handleRunScan}
+          >
+            <span className="ico">
+              <IconI name={scanning ? "pause" : "refresh"} size={14} />
+            </span>
+            {scanning ? "Scanning…" : "Run scan"}
+          </button>
+          <button
+            type="button"
+            className="tb-icon-btn"
+            onClick={notif.toggle}
+            aria-label="Notifications"
+            aria-expanded={notif.open}
+          >
+            <IconI name="bell" />
+            {notif.unread > 0 && <span className="dot" />}
+          </button>
+          <button
+            type="button"
+            className="tb-icon-btn"
+            onClick={() => openHelp()}
+            aria-label="Help (⌘/)"
+            title="Help (⌘/)"
+          >
+            <IconI name="info" />
+          </button>
+          <button
+            type="button"
+            className="tb-icon-btn"
+            onClick={() => navigate("/settings")}
+            aria-label="Settings"
+            title="Settings"
+          >
+            <IconI name="settings" />
+          </button>
+        </div>
+
+        {notif.open && (
+          <NotifDropdown onClose={notif.close} entries={notif.entries} />
+        )}
       </div>
 
-      <button
-        type="button"
-        className="tb-cmd"
-        onClick={() => openCommandPalette(true)}
-        aria-label="Open command palette"
-      >
-        <IconI name="search" size={14} />
-        <span>Search files, rules, or jump to a page…</span>
-        <span className="kbd">⌘K</span>
-      </button>
-
-      <div className="tb-actions">
-        <button
-          type="button"
-          className={`btn btn-ghost btn-sm ${scanning ? "is-scanning" : ""}`}
-          onClick={handleRunScan}
-        >
-          <span className="ico">
-            <IconI name={scanning ? "pause" : "refresh"} size={14} />
-          </span>
-          {scanning ? "Scanning…" : "Run scan"}
-        </button>
-        <button
-          type="button"
-          className="tb-icon-btn"
-          onClick={notif.toggle}
-          aria-label="Notifications"
-          aria-expanded={notif.open}
-        >
-          <IconI name="bell" />
-          {notif.unread > 0 && <span className="dot" />}
-        </button>
-        <button
-          type="button"
-          className="tb-icon-btn"
-          onClick={() => openHelp()}
-          aria-label="Help (⌘/)"
-          title="Help (⌘/)"
-        >
-          <IconI name="info" />
-        </button>
-        <button
-          type="button"
-          className="tb-icon-btn"
-          onClick={() => navigate("/settings")}
-          aria-label="Settings"
-          title="Settings"
-        >
-          <IconI name="settings" />
-        </button>
+      {/* Always-on scan progress strip pinned to the bottom edge of
+          the navbar. ``hideWhenIdle={false}`` so the operator always
+          sees the current state (idle / enumerating / scanning /
+          complete) regardless of which page they're on. */}
+      <div className="tb-scan">
+        <ScanProgressBar hideWhenIdle={false} />
       </div>
-
-      {notif.open && (
-        <NotifDropdown onClose={notif.close} entries={notif.entries} />
-      )}
     </header>
   );
 }
