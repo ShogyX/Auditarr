@@ -118,7 +118,11 @@ def test_full_chain_reaches_head_without_errors(fresh_db: Path) -> None:
     # max_cll/mastering display flags, DOVI dm_version + FEL,
     # Atmos heuristic, audio bitrate, subtitle disposition flags,
     # MP4 atom layout, consistency booleans).
-    assert row[0] == "0040_scanner_full_rules"
+    # v1.11 migration 0041 adds the ``probe_override`` column to
+    # ``media_extension_rules`` so operators can force-probe or
+    # force-skip ffprobe on specific extensions independent of the
+    # static classifier's media/non-media split.
+    assert row[0] == "0041_extension_probe_override"
 
 
 def test_vt_status_column_exists(fresh_db: Path) -> None:
