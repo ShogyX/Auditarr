@@ -14,7 +14,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 
 import { IconI } from "@/components/ui/IconI";
 import { ScanProgressBar } from "@/components/ui/ScanProgressBar";
-import { useTriggerScanAll } from "@/hooks/useMedia";
+import { useCancelScan, useTriggerScanAll } from "@/hooks/useMedia";
 import { toast } from "@/lib/toast";
 import { useAuthStore } from "@/stores/authStore";
 import { useCommandPaletteStore } from "@/stores/commandPaletteStore";
@@ -70,6 +70,7 @@ export function Topbar() {
   const user = useAuthStore((state) => state.user);
   const isAdmin = user?.role === "admin";
   const triggerScanAll = useTriggerScanAll();
+  const cancelScan = useCancelScan();
   // Subscribe to individual fields rather than constructing a new object
   // inside the selector — Zustand's default ``Object.is`` equality
   // would otherwise see a fresh reference on every store mutation and
@@ -143,6 +144,21 @@ export function Topbar() {
             </span>
             {scanning ? "Scanning…" : "Run scan"}
           </button>
+          {scanning && scanRunId ? (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => cancelScan.mutate(scanRunId)}
+              disabled={cancelScan.isPending}
+              title="Stop the in-flight scan"
+              aria-label="Cancel scan"
+            >
+              <span className="ico">
+                <IconI name="x" size={14} />
+              </span>
+              Cancel
+            </button>
+          ) : null}
           <button
             type="button"
             className="tb-icon-btn"

@@ -268,6 +268,69 @@ tr[data-scanning="true"] {
   background: color-mix(in srgb, var(--accent) 6%, transparent);
 }
 
+/* ── library extension filter chips (v1.11) ──────────── */
+.ext-chip {
+  position: relative;
+  display: inline-flex;
+}
+.ext-chip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px 3px 7px;
+  border-radius: 99px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text-2);
+  font-size: 11.5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.12s, border-color 0.12s;
+}
+.ext-chip-btn:hover {
+  background: var(--hover);
+  border-color: var(--border-strong);
+}
+.ext-chip-btn .mono { font-family: var(--font-mono); }
+.ext-chip[data-probed="true"] .ext-chip-btn {
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface-2));
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+  color: var(--accent);
+}
+.ext-chip-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  margin-left: 2px;
+}
+.ext-chip-pop {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 5;
+  min-width: 220px;
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ext-chip-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+}
+.ext-chip-label {
+  color: var(--muted);
+  font-family: var(--font-mono);
+}
+
 /* ── stack pulse strip ──────────────────────────────────── */
 .pulse-strip {
   display: grid;

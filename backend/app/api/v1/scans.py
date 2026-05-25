@@ -47,6 +47,61 @@ async def get_scan(
 
 
 @router.post(
+    "/{scan_id}/cancel",
+    response_model=ScanRunRead,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Request cancellation of a running scan (v1.11)",
+)
+async def cancel_scan(
+    scan_id: str,
+    _admin: AdminUser,
+    session: SessionDep,
+    redis: RedisDep,
+) -> ScanRunRead:
+    """v1.11 — operator-triggered cancel.
+
+    Sets a short-lived redis key the scanner polls between iterations
+    (see ``Scanner.scan`` → ``_cancel_requested``). The scanner picks
+    up the signal within ``CANCEL_CHECK_EVERY`` files and exits
+    cleanly, marking the run ``cancelled`` (distinct from ``failed``
+    so the UI doesn't show a red error).
+
+    The HTTP response confirms the request; the actual transition
+    from ``running`` → ``cancelled`` lands a few seconds later as the
+    worker reaches its next poll. Watchers can subscribe to the
+    ``scan.cancelled`` WS event to learn about the transition without
+    polling.
+
+    Idempotent: setting the cancel key twice is a no-op.
+    """
+    run = await ScanRepository(session).get(scan_id)
+    if run is None:
+        raise NotFoundError("Scan run not found")
+    if run.status not in ("queued", "running"):
+        raise ConflictError(
+            f"Scan is {run.status!r}, not cancellable",
+            details={"scan_id": scan_id, "status": run.status},
+        )
+
+    cancel_key = f"auditarr:scan:cancel:{scan_id}"
+    try:
+        await redis.client.set(cancel_key, "1", ex=600)
+    except Exception as exc:  # noqa: BLE001
+        # Redis unreachable — the cancel poll inside the scanner
+        # also tolerates a missing client (returns False, scan
+        # continues). Surface a 503-ish so the operator knows the
+        # cancel didn't take.
+        log.error("scans.cancel_redis_failed", scan_id=scan_id, error=str(exc))
+        raise ConflictError(
+            "Cancellation requires Redis; the cancel signal could not be set",
+            details={"scan_id": scan_id, "error": str(exc)},
+        ) from exc
+
+    log.info("scans.cancel_requested", scan_id=scan_id, library_id=run.library_id)
+    return ScanRunRead.model_validate(run)
+
+
+@router.post(
     "/libraries/{library_id}",
     response_model=ScanRunRead,
     status_code=status.HTTP_202_ACCEPTED,

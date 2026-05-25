@@ -73,6 +73,13 @@ class ScanReport:
     error: str | None = None
 
 
+class _ScanCancelled(Exception):
+    """Internal sentinel raised when the scanner's cancel poll sees
+    the redis cancel key set. The outer ``except`` in ``scan()``
+    distinguishes this from real failures and marks the ScanRun
+    ``cancelled`` rather than ``failed``."""
+
+
 class Scanner:
     """Coordinator that turns a library directory into MediaFile rows."""
 
@@ -220,7 +227,32 @@ class Scanner:
         # returns enabled rows only — disabled rules are ignored.
         ext_rules_repo = MediaExtensionRuleRepository(self._session)
         disposition_map = await ext_rules_repo.load_disposition_map()
+        # v1.11 — per-extension probe override. ``force`` runs
+        # ffprobe regardless of classifier; ``skip`` suppresses
+        # ffprobe even for media-classified files. Lets operators
+        # surface stats on non-media containers without ffprobe
+        # cost, or skip ffprobe for an extension that the static
+        # classifier currently treats as media.
+        probe_override_map = await ext_rules_repo.load_probe_override_map()
+
         heartbeat_task: asyncio.Task[None] | None = None
+        # v1.11 — cancel signal. The user can POST
+        # ``/api/v1/scans/{run_id}/cancel``; the endpoint sets a
+        # short-lived redis key the scanner polls between iterations.
+        # When the key exists the scanner raises
+        # ``_ScanCancelled`` to bail cleanly into the failure path
+        # (which marks the run as ``cancelled`` rather than
+        # ``failed`` — see the ``except`` block below).
+        cancel_key = f"auditarr:scan:cancel:{run_id_local}"
+
+        async def _cancel_requested() -> bool:
+            try:
+                from app.storage.cache import get_redis as _get_redis
+
+                client = _get_redis().client
+                return await client.exists(cancel_key) > 0
+            except Exception:  # noqa: BLE001 — redis is best-effort
+                return False
         try:
             paths = self._enumerate(Path(library_root_path), opts)
             # Stage 8: emit the initial progress event with the total
@@ -268,11 +300,25 @@ class Scanner:
                     return
 
             heartbeat_task = asyncio.create_task(_heartbeat())
+            # v1.11 — counter of files whose ffprobe was suppressed by
+            # an operator-set ``probe_override=skip``. Surfaced on the
+            # ScanReport so the UI can show "N files indexed but not
+            # probed by operator policy".
+            probe_skipped = 0
+            # Cancel-poll cadence: every ``CANCEL_CHECK_EVERY`` files
+            # the loop checks the redis cancel key. Cheap (one Redis
+            # GET per check), and per-file latency is dominated by
+            # ffprobe anyway. Probe-heavy libraries see the cancel
+            # within seconds.
+            CANCEL_CHECK_EVERY = 10
             # Classify everything first; only probe true media candidates.
             for relative, abs_path, st in paths:
                 seen += 1
                 if opts.max_files is not None and seen > opts.max_files:
                     break
+
+                if seen % CANCEL_CHECK_EVERY == 0 and await _cancel_requested():
+                    raise _ScanCancelled()
 
                 filename = abs_path.name
                 # Stage 9 (audit follow-up): extension-rule lookup
@@ -288,8 +334,22 @@ class Scanner:
                     continue
 
                 cls = classify(filename)
+                # v1.11 — extension probe override. ``force`` runs
+                # ffprobe even on non-media classifications;
+                # ``skip`` suppresses ffprobe even for files the
+                # classifier considers media. ``None`` (the common
+                # case) falls back to the static heuristic.
+                probe_override = probe_override_map.get(extension)
+                if probe_override == "force":
+                    do_probe = True
+                elif probe_override == "skip":
+                    do_probe = False
+                    probe_skipped += 1
+                else:
+                    do_probe = cls.category == "media" and should_probe(filename)
+
                 probe_result: FfprobeResult | None = None
-                if cls.category == "media" and should_probe(filename):
+                if do_probe:
                     probe_result = await self._ffprobe.probe(str(abs_path))
                     if not probe_result.ok:
                         probe_failures += 1
@@ -567,6 +627,53 @@ class Scanner:
                 status="completed",
             )
 
+        except _ScanCancelled:
+            # User-requested cancellation via the redis cancel key.
+            # Distinct status from "failed" so the UI doesn't show a
+            # red error banner — the operator did this on purpose.
+            log.info(
+                "scanner.cancelled",
+                library_id=library_id_local,
+                run_id=run_id_local,
+                files_seen=seen,
+            )
+            run.status = "cancelled"
+            run.finished_at = utcnow()
+            run.error = "cancelled by operator"
+            run.files_seen = seen
+            run.files_added = added
+            run.files_updated = updated
+            library.last_scan_status = "cancelled"
+            await self._session.commit()
+            # Best-effort: drop the cancel key so a future scan with
+            # the same run_id (unlikely — UUIDs) doesn't inherit the
+            # signal. Failure here doesn't matter, the TTL would
+            # expire it anyway.
+            try:
+                from app.storage.cache import get_redis as _get_redis
+
+                await _get_redis().client.delete(cancel_key)
+            except Exception:  # noqa: BLE001
+                pass
+            await self._bus.emit(
+                "scan.cancelled",
+                {
+                    "run_id": run_id_local,
+                    "library_id": library_id_local,
+                    "files_seen": seen,
+                },
+                source="scanner",
+            )
+            return ScanReport(
+                run_id=run_id_local,
+                files_seen=seen,
+                files_added=added,
+                files_updated=updated,
+                files_orphaned=orphaned,
+                probe_failures=probe_failures,
+                status="cancelled",
+                error="cancelled by operator",
+            )
         except Exception as exc:  # noqa: BLE001 — surfaced verbatim in the run
             log.exception("scanner.failed", library=library_id_local)
             run.status = "failed"

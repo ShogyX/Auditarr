@@ -65,3 +65,14 @@ class MediaExtensionRule(Base, TimestampMixin):
     enabled: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True
     )
+    # v1.11 — per-extension override of the static ``should_probe``
+    # check in ``classifier.py``. ``NULL`` = use the default (probe
+    # only ``media`` extensions). ``"force"`` = probe regardless of
+    # category. ``"skip"`` = never probe even if classified as media.
+    # Lets operators surface stats on non-media containers without
+    # the ffprobe cost, or force probe on a custom container the
+    # classifier doesn't know about. The scanner reads this at
+    # scan-start through ``load_disposition_map``.
+    probe_override: Mapped[str | None] = mapped_column(
+        String(8), nullable=True
+    )

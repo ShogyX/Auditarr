@@ -122,7 +122,11 @@ def test_full_chain_reaches_head_without_errors(fresh_db: Path) -> None:
     # nullable FK to ``rule_templates`` so the Templates tab can
     # render Enabled / Disabled / Customized badges from a real
     # join instead of fuzzy name-matching.
-    assert row[0] == "0041_rule_template_id"
+    # v1.11 migration 0042 adds the ``probe_override`` column to
+    # ``media_extension_rules`` so operators can force-probe or
+    # force-skip ffprobe on specific extensions independent of the
+    # static classifier's media/non-media split.
+    assert row[0] == "0042_extension_probe_override"
 
 
 def test_vt_status_column_exists(fresh_db: Path) -> None:
