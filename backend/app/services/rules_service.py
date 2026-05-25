@@ -40,6 +40,92 @@ from app.utils.datetime import utcnow
 log = get_logger("auditarr.rules.service", category="rules")
 
 
+def _eval_input_from_row(row: Any, tags: list[str]) -> EvaluationInput:
+    """Build :class:`EvaluationInput` from a raw SQLAlchemy ``Row``.
+
+    Used by :meth:`RulesService.evaluate_library` so the per-file
+    matching loop never touches an ORM instance — no identity map,
+    no lazy-load, no risk of ``MissingGreenlet`` from a detached
+    row mid-walk. Keep the field map in sync with
+    :class:`EvaluationInput` and the column tuple in
+    ``evaluate_library``.
+    """
+    return EvaluationInput(
+        media_file_id=row.id,
+        path=row.path,
+        filename=row.filename,
+        extension=row.extension,
+        category=row.category,
+        container=row.container,
+        video_codec=row.video_codec,
+        audio_codec=row.audio_codec,
+        subtitle_codec=row.subtitle_codec,
+        width=row.width,
+        height=row.height,
+        duration_seconds=row.duration_seconds,
+        bitrate_kbps=row.bitrate_kbps,
+        framerate=row.framerate,
+        size_bytes=row.size_bytes or 0,
+        has_subtitles=bool(row.has_subtitles),
+        is_orphaned=bool(row.is_orphaned),
+        subtitle_languages=list(row.subtitle_languages or []),
+        audio_languages=list(row.audio_languages or []),
+        tags=tags,
+        probe_failed=bool(row.probe_failed),
+        vt_status=row.vt_status,
+        video_profile=row.video_profile,
+        audio_profile=row.audio_profile,
+        video_level=row.video_level,
+        bit_depth=row.bit_depth,
+        pix_fmt=row.pix_fmt,
+        color_transfer=row.color_transfer,
+        color_primaries=row.color_primaries,
+        chroma_subsampling=row.chroma_subsampling,
+        field_order=row.field_order,
+        framerate_mode=row.framerate_mode,
+        sample_aspect_ratio=row.sample_aspect_ratio,
+        display_aspect_ratio=row.display_aspect_ratio,
+        is_hdr10=row.is_hdr10,
+        is_hlg=row.is_hlg,
+        is_hdr10plus=row.is_hdr10plus,
+        is_dovi=row.is_dovi,
+        dovi_profile=row.dovi_profile,
+        dovi_bl_compat_id=row.dovi_bl_compat_id,
+        dovi_el_present=row.dovi_el_present,
+        dovi_rpu_present=row.dovi_rpu_present,
+        audio_channels=row.audio_channels,
+        audio_channel_layout=row.audio_channel_layout,
+        audio_sample_rate=row.audio_sample_rate,
+        audio_count=row.audio_count,
+        subtitle_count=row.subtitle_count,
+        video_track_count=row.video_track_count,
+        start_time_seconds=row.start_time_seconds,
+        video_stream_duration_seconds=row.video_stream_duration_seconds,
+        embedded_title=row.embedded_title,
+        has_max_cll=row.has_max_cll,
+        has_mastering_display=row.has_mastering_display,
+        dovi_dm_version=row.dovi_dm_version,
+        dovi_fel=row.dovi_fel,
+        audio_is_atmos=row.audio_is_atmos,
+        audio_bitrate_kbps=row.audio_bitrate_kbps,
+        has_forced_subtitle=row.has_forced_subtitle,
+        has_default_subtitle=row.has_default_subtitle,
+        subtitle_encoding=row.subtitle_encoding,
+        has_index=row.has_index,
+        moov_at_end=row.moov_at_end,
+        has_attached_pic_video=row.has_attached_pic_video,
+        has_empty_stream=row.has_empty_stream,
+        bit_depth_consistent=row.bit_depth_consistent,
+        chroma_consistent=row.chroma_consistent,
+        dar_consistent=row.dar_consistent,
+        width_mod2=row.width_mod2,
+        height_mod2=row.height_mod2,
+        duration_consistent=row.duration_consistent,
+        is_telecine_suspect=row.is_telecine_suspect,
+        bitrate_mbps=row.bitrate_mbps,
+    )
+
+
 @dataclass(slots=True)
 class FileOutcome:
     """Aggregated result after running every enabled rule against one file."""
@@ -211,6 +297,50 @@ class RulesService:
         if rules is None:
             rules = await self.load_enabled()
 
+        # v1.11 — capture the id BEFORE any attribute access. Reading
+        # ``InstanceState.identity`` bypasses the lazy-load (which
+        # fails under async asyncpg with ``MissingGreenlet`` when the
+        # row's session binding has been lost — see below).
+        from sqlalchemy import inspect as _sa_inspect
+
+        _identity = _sa_inspect(media_file).identity
+        media_file_id = _identity[0] if _identity else None
+        if media_file_id is None:
+            # Pending (not-yet-flushed) instance — tests exercise this
+            # path by handing in a freshly-constructed row. The
+            # attribute is safe because nothing has detached it.
+            media_file_id = media_file.id
+
+        # v1.11 — under a large evaluate-all walk the MediaFile
+        # instances returned by the earlier ``_media.list`` page query
+        # lose their session binding by the time we reach this loop
+        # (an early transaction-state failure detaches every object
+        # bound to the connection). The first attribute access on a
+        # detached row triggers SQLAlchemy's sync lazy-load, which
+        # under the async asyncpg dialect fails with
+        # ``MissingGreenlet`` — every subsequent file in the loop
+        # then 500s in turn and the operator sees evaluate-all return
+        # a partial answer or a 500. Re-fetching the row by PK here
+        # restores a session-bound, fully-populated instance for the
+        # rest of this function so attribute reads (in
+        # :meth:`build_input`, the persist branch, etc.) work
+        # normally. The extra query is cheap relative to the rule
+        # evaluation it gates and only fires on the targeted-eval +
+        # evaluate-all paths.
+        from sqlalchemy import inspect as _sa_inspect2
+
+        if not _sa_inspect2(media_file).persistent:
+            refetched = await self._session.get(MediaFile, media_file_id)
+            if refetched is None:
+                # Row was deleted out from under us — skip cleanly.
+                return FileOutcome(
+                    media_file_id=media_file_id,
+                    severity="ok",
+                    severity_rank=SEVERITY_LEVELS["ok"],
+                    add_tags=[],
+                    matched_rule_ids=[],
+                )
+            media_file = refetched
         eval_input = await self.build_input(media_file)
         aggregate = EvaluationResult(
             matched=False, severity="ok", severity_rank=SEVERITY_LEVELS["ok"]
@@ -486,7 +616,7 @@ class RulesService:
                     )
 
                     await enqueue_for_vt_lookup(
-                        self._session, media_file_id=media_file.id
+                        self._session, media_file_id=media_file_id
                     )
                 except ImportError:
                     # VT plugin not present — operator authored a
@@ -495,7 +625,7 @@ class RulesService:
                     # than failing the whole rule evaluation.
                     log.warning(
                         "rule.vt_lookup_action_plugin_missing",
-                        media_file_id=media_file.id,
+                        media_file_id=media_file_id,
                     )
 
             # v1.9 Stage 5.1 — search_upstream rule action. The
@@ -515,7 +645,7 @@ class RulesService:
             await self._session.flush()
 
         return FileOutcome(
-            media_file_id=media_file.id,
+            media_file_id=media_file_id,
             severity=aggregate.severity or "ok",
             severity_rank=aggregate.severity_rank,
             add_tags=list(aggregate.add_tags),
@@ -1139,8 +1269,60 @@ class RulesService:
     ) -> list[FileOutcome]:
         rules = await self.load_enabled()
         out: list[FileOutcome] = []
+        # v1.11 — isolate per-file failures so one bad row doesn't
+        # 500 the entire ``evaluate_all_libraries`` walk and leave
+        # the remaining files unevaluated. Per-file exceptions are
+        # logged with structured context; the walk continues.
+        #
+        # Critical: rollback the session inside the except clause.
+        # asyncpg's transaction enters an aborted state on the
+        # first error and every subsequent statement raises
+        # ``InFailedSqlTransaction``. The eventual ``commit()`` the
+        # session dependency runs after the endpoint returns also
+        # fails, and Starlette wraps that in an ``ExceptionGroup``
+        # via its anyio TaskGroup so the outer ``except Exception``
+        # in the dependency never sees the underlying error — the
+        # request 500s even though every per-file outcome was
+        # accounted for. Rolling back here puts the session back
+        # into a usable state so the next file's evaluation (and
+        # the endpoint's final commit) work normally.
         for media_file in media_files:
-            out.append(await self.evaluate_file(media_file, rules))
+            # Capture the id WITHOUT relying on attribute access —
+            # ``media_file.id`` (and ``getattr(media_file, "id")``)
+            # would re-trigger the same MissingGreenlet inside the
+            # except handler if the row is detached, leaving the
+            # exception unhandled and 500ing the request. Read the
+            # PK off the SQLAlchemy instance state instead, which
+            # is always available regardless of attachment.
+            try:
+                from sqlalchemy import inspect as _sa_inspect
+
+                state = _sa_inspect(media_file)
+                ident = state.identity
+                mf_id = ident[0] if ident else "<unknown>"
+            except Exception:  # noqa: BLE001
+                mf_id = "<unknown>"
+            try:
+                out.append(await self.evaluate_file(media_file, rules))
+            except Exception as exc:  # noqa: BLE001
+                log.error(
+                    "rules.evaluate_file_failed",
+                    media_file_id=mf_id,
+                    error=str(exc),
+                    error_type=type(exc).__name__,
+                )
+                try:
+                    await self._session.rollback()
+                except Exception as rb_exc:  # noqa: BLE001
+                    # If the rollback itself fails the session is
+                    # past saving — bail rather than churning
+                    # through every remaining file with broken
+                    # state.
+                    log.error(
+                        "rules.evaluate_files.rollback_failed",
+                        error=str(rb_exc),
+                    )
+                    break
         return out
 
     async def evaluate_library(
@@ -1153,46 +1335,226 @@ class RulesService:
 
         Stage 18 (audit follow-up): ``tags_any`` scopes the
         re-evaluation to files carrying any of the listed tag names.
-        Empty / ``None`` keeps the historical "every file in the
-        library" behaviour. The filter is pushed through to
-        :class:`MediaFilter` so the database does the work — no
-        in-memory tag check per row.
+
+        v1.11 — streams files via raw column SELECTs instead of
+        accumulating ORM instances. On the original ORM-walk, large
+        libraries (27k+ files) tripped a session-detachment failure
+        mid-walk: the MediaFile instances loaded via ``MediaRepository.list``
+        lost their session binding, every subsequent attribute
+        access fired SQLAlchemy's sync lazy-load, and that lazy-
+        load hit ``MissingGreenlet`` under the async asyncpg
+        dialect (the attribute ``__get__`` is sync; the lazy-load
+        needs the connection's async machinery, which isn't in
+        scope from inside a regular getter). The whole walk 500'd
+        partway through and most files never got evaluated.
+
+        New shape:
+          1. Stream pages of plain column rows — no ORM identity-map
+             entries, no lazy-load possible.
+          2. Build :class:`EvaluationInput` directly from each row +
+             a batched tag lookup.
+          3. Run the pure :func:`evaluate` predicate against every
+             enabled rule.
+          4. Only fetch a fresh ORM ``MediaFile`` (via
+             ``session.get``) when the file actually matches a rule
+             OR has surviving evaluation rows that need cleanup —
+             the persist branch (severity write, tag upsert, queue
+             optimizations, etc.) still runs through the existing
+             :meth:`evaluate_file` path. The vast majority of files
+             never reach that branch, so the cost of one ORM fetch
+             per matching file is dwarfed by what the old approach
+             paid for every file regardless.
         """
         # Stage 23 (audit fix) — walk pages so libraries larger than
-        # 10k files still get every row re-evaluated. The historical
-        # ``limit=10_000`` one-shot silently skipped the tail.
-        filt = MediaFilter(
-            library_id=library_id,
-            tags_any=tags_any if tags_any else None,
-        )
-        PAGE_SIZE = 1000
+        # 10k files still get every row re-evaluated.
+        rules = await self.load_enabled()
+        PAGE_SIZE = 500
         offset = 0
-        files: list[MediaFile] = []
+        total = 0
+
+        # Pre-cache the set of file IDs that already have at least
+        # one rule_evaluation row. Those need the persist branch
+        # even when no rule matches on this pass (so stale eval
+        # rows get cleaned up). One SELECT for the whole library
+        # is cheaper than one per file.
+        files_with_evals_q = await self._session.execute(
+            select(RuleEvaluation.media_file_id)
+            .join(MediaFile, MediaFile.id == RuleEvaluation.media_file_id)
+            .where(MediaFile.library_id == library_id)
+            .distinct()
+        )
+        files_with_evals: set[str] = {
+            r[0] for r in files_with_evals_q.all()
+        }
+
+        # Columns the evaluator needs. Listed explicitly so the
+        # query touches only what's relevant and so an EvaluationInput
+        # built from the resulting row matches the dataclass shape
+        # exactly. Keep in sync with :class:`EvaluationInput`.
+        cols = (
+            MediaFile.id,
+            MediaFile.path,
+            MediaFile.filename,
+            MediaFile.extension,
+            MediaFile.category,
+            MediaFile.container,
+            MediaFile.video_codec,
+            MediaFile.audio_codec,
+            MediaFile.subtitle_codec,
+            MediaFile.width,
+            MediaFile.height,
+            MediaFile.duration_seconds,
+            MediaFile.bitrate_kbps,
+            MediaFile.framerate,
+            MediaFile.size_bytes,
+            MediaFile.has_subtitles,
+            MediaFile.is_orphaned,
+            MediaFile.subtitle_languages,
+            MediaFile.audio_languages,
+            MediaFile.probe_failed,
+            MediaFile.vt_status,
+            MediaFile.video_profile,
+            MediaFile.audio_profile,
+            MediaFile.video_level,
+            MediaFile.bit_depth,
+            MediaFile.pix_fmt,
+            MediaFile.color_transfer,
+            MediaFile.color_primaries,
+            MediaFile.chroma_subsampling,
+            MediaFile.field_order,
+            MediaFile.framerate_mode,
+            MediaFile.sample_aspect_ratio,
+            MediaFile.display_aspect_ratio,
+            MediaFile.is_hdr10,
+            MediaFile.is_hlg,
+            MediaFile.is_hdr10plus,
+            MediaFile.is_dovi,
+            MediaFile.dovi_profile,
+            MediaFile.dovi_bl_compat_id,
+            MediaFile.dovi_el_present,
+            MediaFile.dovi_rpu_present,
+            MediaFile.audio_channels,
+            MediaFile.audio_channel_layout,
+            MediaFile.audio_sample_rate,
+            MediaFile.audio_count,
+            MediaFile.subtitle_count,
+            MediaFile.video_track_count,
+            MediaFile.start_time_seconds,
+            MediaFile.video_stream_duration_seconds,
+            MediaFile.embedded_title,
+            MediaFile.has_max_cll,
+            MediaFile.has_mastering_display,
+            MediaFile.dovi_dm_version,
+            MediaFile.dovi_fel,
+            MediaFile.audio_is_atmos,
+            MediaFile.audio_bitrate_kbps,
+            MediaFile.has_forced_subtitle,
+            MediaFile.has_default_subtitle,
+            MediaFile.subtitle_encoding,
+            MediaFile.has_index,
+            MediaFile.moov_at_end,
+            MediaFile.has_attached_pic_video,
+            MediaFile.has_empty_stream,
+            MediaFile.bit_depth_consistent,
+            MediaFile.chroma_consistent,
+            MediaFile.dar_consistent,
+            MediaFile.width_mod2,
+            MediaFile.height_mod2,
+            MediaFile.duration_consistent,
+            MediaFile.is_telecine_suspect,
+            MediaFile.bitrate_mbps,
+        )
+
         while True:
-            page = await self._media.list(
-                filt=filt, offset=offset, limit=PAGE_SIZE
+            stmt = (
+                select(*cols)
+                .where(MediaFile.library_id == library_id)
+                .order_by(MediaFile.id)
+                .offset(offset)
+                .limit(PAGE_SIZE)
             )
-            if not page.items:
+            if tags_any:
+                stmt = stmt.where(
+                    MediaFile.id.in_(
+                        select(MediaTag.media_file_id)
+                        .where(MediaTag.name.in_(tags_any))
+                        .distinct()
+                    )
+                )
+            rows = (await self._session.execute(stmt)).all()
+            if not rows:
                 break
-            files.extend(page.items)
-            if len(page.items) < PAGE_SIZE:
+
+            # Batched tag lookup for this page (one SELECT instead
+            # of one per file).
+            row_ids = [r.id for r in rows]
+            tag_rows = await self._session.execute(
+                select(MediaTag.media_file_id, MediaTag.name)
+                .where(MediaTag.media_file_id.in_(row_ids))
+            )
+            tags_by_id: dict[str, list[str]] = {}
+            for fid, name in tag_rows.all():
+                tags_by_id.setdefault(fid, []).append(name)
+
+            for row in rows:
+                total += 1
+                try:
+                    eval_input = _eval_input_from_row(
+                        row, tags_by_id.get(row.id, [])
+                    )
+                    # Pure evaluation — find which rules match.
+                    matched_any = False
+                    for _rule, definition in rules:
+                        if evaluate(definition, eval_input).matched:
+                            matched_any = True
+                            break
+                    needs_persist = (
+                        matched_any or row.id in files_with_evals
+                    )
+                    if not needs_persist:
+                        continue
+                    # ORM fetch only for files that need it. Fresh
+                    # instance means attached + fully populated, so
+                    # the existing :meth:`evaluate_file` persist
+                    # branch works without detachment surprises.
+                    media_file = await self._session.get(
+                        MediaFile, row.id
+                    )
+                    if media_file is None:
+                        continue
+                    await self.evaluate_file(media_file, rules)
+                except Exception as exc:  # noqa: BLE001
+                    log.error(
+                        "rules.evaluate_file_failed",
+                        media_file_id=row.id,
+                        error=str(exc),
+                        error_type=type(exc).__name__,
+                    )
+                    # Clear asyncpg's ``InFailedSqlTransaction`` so
+                    # the next file in the page doesn't inherit a
+                    # poisoned transaction.
+                    try:
+                        await self._session.rollback()
+                    except Exception as rb_exc:  # noqa: BLE001
+                        log.error(
+                            "rules.evaluate_library.rollback_failed",
+                            error=str(rb_exc),
+                        )
+
+            if len(rows) < PAGE_SIZE:
                 break
             offset += PAGE_SIZE
-        await self.evaluate_files(files)
 
         # Update rule-level "last evaluated" tracking. One grouped
-        # COUNT(*) instead of N per-rule SELECTs — see
-        # :meth:`RuleEvaluationRepository.counts_by_rule`. The prior
-        # ``len(list_for_rule(... limit=10_000))`` per rule turned a
-        # ~7s scan into ~50s once the builtin catalog grew to 137.
-        rules = await self._rules.list_all(enabled_only=True)
+        # COUNT(*) instead of N per-rule SELECTs.
+        all_rules = await self._rules.list_all(enabled_only=True)
         match_counts = await self._evals.counts_by_rule()
         now = utcnow()
-        for rule in rules:
+        for rule in all_rules:
             rule.last_evaluated_at = now
             rule.last_match_count = match_counts.get(rule.id, 0)
 
-        return len(files)
+        return total
 
     async def recompute_severity_from_evaluations(
         self, file_ids: list[str] | None = None

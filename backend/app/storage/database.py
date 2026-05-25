@@ -41,7 +41,6 @@ class Database:
         kwargs: dict[str, object] = {
             "echo": self._settings.database_echo,
             "future": True,
-            "pool_pre_ping": True,
         }
         if self._settings.is_sqlite:
             # ``:memory:`` SQLite needs a single shared connection so all
@@ -52,6 +51,9 @@ class Database:
                 kwargs["connect_args"] = {"check_same_thread": False}
             else:
                 kwargs["poolclass"] = NullPool
+            # SQLite has no socket — pre-ping is cheap and works
+            # synchronously, so it's safe to keep on.
+            kwargs["pool_pre_ping"] = True
         else:
             kwargs["pool_size"] = self._settings.database_pool_size
             kwargs["max_overflow"] = self._settings.database_max_overflow
@@ -63,6 +65,40 @@ class Database:
             # disables the recycle.
             if self._settings.database_pool_recycle > 0:
                 kwargs["pool_recycle"] = self._settings.database_pool_recycle
+            # v1.11 — DO NOT enable ``pool_pre_ping`` on the async
+            # asyncpg engine. The pre-ping runs synchronously
+            # (``do_ping`` calls ``self.await_(self._async_ping())``
+            # via ``await_only``). When SQLAlchemy needs to acquire a
+            # connection from a SYNC code path that happens to be
+            # nested inside an async task — e.g. an ORM attribute
+            # lazy-load fired by ``__get__`` — there is no greenlet
+            # in scope for ``await_only`` and the call fails with
+            # ``MissingGreenlet``. That used to crash
+            # ``evaluate_all_libraries`` partway through a walk,
+            # leaving most files unevaluated. ``pool_recycle`` above
+            # already protects against stale Postgres sockets so
+            # the pre-ping was redundant anyway; staleness on the
+            # first query after recycle is a transient failure the
+            # caller can retry rather than a global hang.
+            #
+            # Disable asyncpg's prepared-statement cache. After an
+            # alembic migration adds / alters a column, any cached
+            # plan referencing the old shape raises
+            # ``InvalidCachedStatementError`` the next time it's
+            # used. SQLAlchemy treats that as a connection
+            # invalidation and detaches every ORM instance bound to
+            # the session — so a subsequent ``media_file.id``
+            # attribute access from inside a sync ``__get__`` fails
+            # with ``MissingGreenlet`` (the lazy-load tries to use a
+            # connection whose async machinery is no longer in
+            # scope). The simplest, most reliable fix is to keep
+            # asyncpg from caching prepared plans at all; the per-
+            # query cost is negligible against our workload and the
+            # operator's library walk now survives schema migrations
+            # without restarts.
+            kwargs.setdefault("connect_args", {})
+            kwargs["connect_args"]["prepared_statement_cache_size"] = 0
+            kwargs["connect_args"]["statement_cache_size"] = 0
 
         self._engine = create_async_engine(self._settings.database_url, **kwargs)
         self._sessionmaker = async_sessionmaker(
