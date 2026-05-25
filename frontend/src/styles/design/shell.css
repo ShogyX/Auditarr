@@ -145,6 +145,34 @@
   padding: 0 20px;
   gap: 14px;
 }
+/* When the topbar hosts the persistent scan strip it stacks two
+   rows: the existing header row, then a slim full-width scan
+   strip flush against the bottom edge of the navbar. */
+.topbar.topbar-with-scan {
+  height: auto;
+  min-height: var(--header-h);
+  flex-direction: column;
+  align-items: stretch;
+  padding: 0;
+  gap: 0;
+}
+.topbar.topbar-with-scan > .tb-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  height: var(--header-h);
+  padding: 0 20px;
+  min-width: 0;
+}
+.topbar.topbar-with-scan > .tb-scan {
+  padding: 4px 20px 6px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-2);
+}
+@media (max-width: 720px) {
+  .topbar.topbar-with-scan > .tb-row { padding: 0 12px; gap: 8px; }
+  .topbar.topbar-with-scan > .tb-scan { padding: 4px 12px 6px; }
+}
 .tb-title { display: flex; align-items: center; gap: 10px; font-weight: 500; }
 .tb-title .crumb { color: var(--muted); }
 .tb-title .crumb-sep { color: var(--muted-2); }
