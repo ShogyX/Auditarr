@@ -126,6 +126,8 @@ export function RulesPage() {
                 isEvaluating={s.evaluate.isPending}
                 onEvaluateAll={() => s.evaluateAll.mutate()}
                 isEvaluatingAll={s.evaluateAll.isPending}
+                onRerunRecommendations={s.onRerunRecommendations}
+                isRerunningRecommendations={s.runAnalyzer.isPending}
               />
               <Button
                 size="sm"

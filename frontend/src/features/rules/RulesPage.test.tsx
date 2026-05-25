@@ -378,4 +378,40 @@ describe("RulesPage", () => {
     expect(within(aRow).getByText("info")).toBeInTheDocument();
     expect(within(bRow).getByText("warn")).toBeInTheDocument();
   });
+
+  it("Re-run recommendations posts to the analyzer endpoint", async () => {
+    // Pin the analyzer trigger surfaced on the Rules-page header so
+    // operators can refresh suggestions without leaving the Custom /
+    // Built-in / Templates / Automation tab. The Suggestions tab's
+    // own "Run analyzer" button is exercised separately; this test
+    // covers the always-visible header affordance.
+    apiPost.mockImplementationOnce(async (path: string) => {
+      expect(path).toBe("/rules/analyze-playback/run");
+      return {
+        examined_events: 42,
+        examined_events_total: 42,
+        examined_events_resolved: 42,
+        examined_events_unresolved: 0,
+        candidates_generated: 3,
+        suggestions_created: 2,
+        skipped_deduped: 0,
+        skipped_dismissed: 0,
+        skipped_deployed: 0,
+        skipped_too_few_events: false,
+      };
+    });
+    render(wrap(<RulesPage />));
+    await screen.findByText("HEVC media");
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /re-run recommendations/i }),
+    );
+
+    await waitFor(() => {
+      expect(apiPost).toHaveBeenCalledWith(
+        "/rules/analyze-playback/run",
+        {},
+      );
+    });
+  });
 });

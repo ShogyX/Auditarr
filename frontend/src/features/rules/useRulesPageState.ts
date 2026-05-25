@@ -32,6 +32,7 @@ import {
   useEvaluateLibrary,
   useRuleSuggestions,
   useRules,
+  useRunAnalyzer,
   useUpdateRule,
   type Rule,
   type RuleSuggestion,
@@ -53,6 +54,13 @@ export interface UseRulesPageState {
   duplicate: ReturnType<typeof useDuplicateRule>;
   evaluate: ReturnType<typeof useEvaluateLibrary>;
   evaluateAll: ReturnType<typeof useEvaluateAllLibraries>;
+  /** Playback analyzer re-run (refreshes rule recommendations).
+   *  Already mounted on the Suggestions tab + Dashboard card; we
+   *  expose it here so the Rules page header can surface a
+   *  always-visible trigger that doesn't require switching to
+   *  the Suggestions tab first. */
+  runAnalyzer: ReturnType<typeof useRunAnalyzer>;
+  onRerunRecommendations: () => void;
 
   /* Tab + search + library-eval state. */
   tab: RulesTab;
@@ -114,6 +122,7 @@ export function useRulesPageState(): UseRulesPageState {
   const duplicate = useDuplicateRule();
   const evaluate = useEvaluateLibrary();
   const evaluateAll = useEvaluateAllLibraries();
+  const runAnalyzer = useRunAnalyzer();
 
   const [tab, setTab] = useTabFromUrl();
   const [creatingSchedule, setCreatingSchedule] = useCreatingScheduleFromUrl();
@@ -171,6 +180,29 @@ export function useRulesPageState(): UseRulesPageState {
     }
   }
 
+  async function onRerunRecommendations() {
+    try {
+      const result = await runAnalyzer.mutateAsync();
+      const created = result.suggestions_created ?? 0;
+      const examined =
+        result.examined_events_total ?? result.examined_events ?? 0;
+      toast(
+        created > 0
+          ? `Analyzer found ${created} new suggestion${created === 1 ? "" : "s"} from ${examined} playback event${examined === 1 ? "" : "s"}.`
+          : `Analyzer examined ${examined} playback event${examined === 1 ? "" : "s"} — no new suggestions.`,
+        "ok",
+      );
+    } catch (err) {
+      toast(
+        `Could not re-run analyzer: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+        "error",
+        5000,
+      );
+    }
+  }
+
   return {
     rules,
     builtinRules,
@@ -181,6 +213,8 @@ export function useRulesPageState(): UseRulesPageState {
     duplicate,
     evaluate,
     evaluateAll,
+    runAnalyzer,
+    onRerunRecommendations,
     tab,
     setTab,
     search,
