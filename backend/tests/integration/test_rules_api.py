@@ -247,6 +247,87 @@ async def test_evaluate_library_writes_severity(client: AsyncClient) -> None:
     assert body["severity_rank"] == 40
 
 
+@pytest.mark.asyncio
+async def test_disable_rule_resets_file_severity(client: AsyncClient) -> None:
+    """v1.11 — disabling a rule must drop the severity it contributed.
+
+    Pre-fix the severity aggregator pulled every ``rule_evaluations``
+    row for the file, ignoring whether the source rule was still
+    enabled. An operator who disabled "Very high bitrate" still saw
+    matching files painted ``warn`` until something else re-evaluated
+    them. Now the disable path:
+
+      1. flips ``rule.enabled = False``,
+      2. cleans up the rule's tags (existing),
+      3. recomputes severity from the *enabled-only* eval rows so the
+         file drops back to ``ok`` (or whatever the surviving rules
+         contribute) immediately.
+    """
+    headers = await _admin_headers(client)
+    library_id, media_id = await _seed_one_file()
+
+    # A rule that paints the seeded file ``warn``.
+    create = await client.post(
+        "/api/v1/rules",
+        headers=headers,
+        json={
+            "name": "Disable severity reset",
+            "definition": {
+                "match": {
+                    "all": [
+                        {"field": "video_codec", "op": "eq", "value": "hevc"},
+                    ]
+                },
+                "actions": [
+                    {"type": "set_severity", "severity": "warn"},
+                    {"type": "add_tag", "tag": "disable-test"},
+                ],
+            },
+        },
+    )
+    rule_id = create.json()["id"]
+
+    # Evaluate so the rule matches + writes an eval row.
+    await client.post(
+        f"/api/v1/rules/libraries/{library_id}/evaluate", headers=headers
+    )
+
+    # Severity should now be ``warn``.
+    body = (
+        await client.get(f"/api/v1/media/{media_id}", headers=headers)
+    ).json()
+    assert body["severity"] == "warn"
+
+    # Disable the rule.
+    patch = await client.patch(
+        f"/api/v1/rules/{rule_id}",
+        headers=headers,
+        json={"enabled": False},
+    )
+    assert patch.status_code == 200
+
+    # Severity must drop back to ``ok`` without an explicit re-evaluate.
+    body = (
+        await client.get(f"/api/v1/media/{media_id}", headers=headers)
+    ).json()
+    assert body["severity"] == "ok", (
+        f"expected severity reset to 'ok' after disabling rule, got {body['severity']!r}"
+    )
+
+    # Re-enabling brings the contribution back (the eval row is still
+    # in the table; the JOIN now includes it again).
+    patch = await client.patch(
+        f"/api/v1/rules/{rule_id}",
+        headers=headers,
+        json={"enabled": True},
+    )
+    assert patch.status_code == 200
+    body = (
+        await client.get(f"/api/v1/media/{media_id}", headers=headers)
+    ).json()
+    assert body["severity"] == "warn"
+
+
 # ── Stage 15: rule vocabulary ─────────────────────────────────
 @pytest.mark.asyncio
 async def test_vocabulary_endpoint_returns_fields_ops_severities_actions(

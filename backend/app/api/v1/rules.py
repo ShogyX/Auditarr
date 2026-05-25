@@ -9,6 +9,7 @@ from sqlalchemy import select
 from app.api.auth_deps import AdminUser, CurrentUser
 from app.api.dependencies import EventBusDep, RegistryDep, SessionDep
 from app.core.exceptions import ConflictError, NotFoundError, ValidationError
+from app.core.logging import get_logger
 from app.models.rule import Rule
 from app.rules.evaluator import EvaluationResult, evaluate
 from app.rules.schema import (
@@ -57,6 +58,7 @@ from app.services.repositories import (
 from app.services.rules_service import RulesService
 
 router = APIRouter(prefix="/rules", tags=["rules"])
+log = get_logger("auditarr.api.rules", category="api")
 
 
 def _validate_definition(definition: dict) -> RuleDefinition:
@@ -948,6 +950,8 @@ async def update_rule(
         # show the new enabled state before the cleanup runs.
         if rule.enabled and not body.enabled:
             enable_transition = False
+        elif not rule.enabled and body.enabled:
+            enable_transition = True
         rule.enabled = body.enabled
     if body.priority is not None:
         rule.priority = body.priority
@@ -957,12 +961,81 @@ async def update_rule(
         # Rule just flipped enabled→disabled. Reverse its tagging
         # so the Files page reflects the new enabled-rule set
         # immediately, rather than waiting for the next library
-        # re-evaluation to drift the tag set back. Counts go to
-        # the structured log; we don't surface them in the
-        # response because the caller PATCHed an enabled flag,
-        # not a "purge my tags" intent.
-        await RulesService(session=session).cleanup_tags_for_rule(rule.id)
+        # re-evaluation to drift the tag set back.
+        svc = RulesService(session=session)
+        # Capture the set of files this rule actually matched BEFORE
+        # the cleanup so the severity recompute below knows which
+        # rows to refresh. We can do this in one query since the
+        # ``rule_evaluations`` audit table stores the link.
+        from sqlalchemy import select as _select
+
+        from app.models.rule_evaluation import RuleEvaluation
+
+        affected_files = [
+            r[0]
+            for r in (
+                await session.execute(
+                    _select(RuleEvaluation.media_file_id)
+                    .where(RuleEvaluation.rule_id == rule.id)
+                    .distinct()
+                )
+            ).all()
+        ]
+        await svc.cleanup_tags_for_rule(rule.id)
+        # v1.11 fix — also recompute severity for every file the rule
+        # used to match. Before this, ``MediaFile.severity`` kept the
+        # disabled rule's contribution forever; an operator who
+        # disabled "Very high bitrate (>40 Mbps)" still saw matching
+        # files painted as ``info`` until a library scan + re-eval
+        # touched them. The recompute walks only the affected rows
+        # and re-aggregates from the rule_evaluations of
+        # currently-enabled rules, so the drop is instant + cheap.
+        if affected_files:
+            await svc.recompute_severity_from_evaluations(affected_files)
         await session.flush()
+        await session.commit()
+        log.info(
+            "rules.disabled_severity_recomputed",
+            rule_id=rule.id,
+            affected_files=len(affected_files),
+        )
+
+    elif enable_transition is True:
+        # Rule just flipped disabled→enabled. Any existing
+        # ``rule_evaluations`` rows for this rule were ignored by the
+        # severity aggregation while it was disabled; now they
+        # contribute again. Recompute so files immediately reflect
+        # the rule without waiting for "Evaluate all". Tags are
+        # re-added on the next evaluate_files pass — they live in
+        # ``media_tags`` keyed by name + source, and there's no easy
+        # way to know which were "the rule's tags" without re-running
+        # the predicate. The severity recompute is the high-impact
+        # half; tag drift is reconciled at the next per-file eval.
+        from sqlalchemy import select as _select
+
+        from app.models.rule_evaluation import RuleEvaluation
+
+        affected_files = [
+            r[0]
+            for r in (
+                await session.execute(
+                    _select(RuleEvaluation.media_file_id)
+                    .where(RuleEvaluation.rule_id == rule.id)
+                    .distinct()
+                )
+            ).all()
+        ]
+        if affected_files:
+            await RulesService(
+                session=session
+            ).recompute_severity_from_evaluations(affected_files)
+            await session.flush()
+            await session.commit()
+            log.info(
+                "rules.enabled_severity_recomputed",
+                rule_id=rule.id,
+                affected_files=len(affected_files),
+            )
 
     return RuleRead.model_validate(rule)
 

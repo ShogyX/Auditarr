@@ -424,10 +424,22 @@ class RulesService:
             # this pass.
             file_severity = aggregate.severity or "ok"
             file_severity_rank = aggregate.severity_rank
+            # v1.11 fix — JOIN on ``Rule.enabled`` so evaluations from
+            # rules the operator has disabled don't keep contributing
+            # severity. Pre-fix: disabling a rule left its
+            # ``rule_evaluations`` rows in place; the next per-file
+            # severity recompute pulled them in here and the file
+            # stayed at the disabled rule's severity. Joining on
+            # ``rules.enabled`` is the right shape semantically — the
+            # eval row is still useful for audit / "last match"
+            # display, but it shouldn't drive the active severity.
             other_evals = await self._session.execute(
-                select(RuleEvaluation).where(
+                select(RuleEvaluation)
+                .join(Rule, Rule.id == RuleEvaluation.rule_id)
+                .where(
                     RuleEvaluation.media_file_id == media_file.id,
                     ~RuleEvaluation.rule_id.in_(evaluated_rule_ids),
+                    Rule.enabled.is_(True),
                 )
             )
             for other in other_evals.scalars().all():
@@ -1186,6 +1198,77 @@ class RulesService:
             rule.last_match_count = match_counts.get(rule.id, 0)
 
         return len(files)
+
+    async def recompute_severity_from_evaluations(
+        self, file_ids: list[str] | None = None
+    ) -> int:
+        """Recompute ``MediaFile.severity`` from the ``rule_evaluations``
+        of currently-enabled rules only.
+
+        Fast path used when a rule is disabled (or re-enabled) — we
+        don't need to re-run the predicate, just re-aggregate from
+        the surviving rows. Pass ``file_ids`` to scope to the files
+        the rule actually matched; ``None`` recomputes every file
+        the rule engine has ever evaluated.
+
+        Returns the number of rows whose ``severity`` actually
+        changed (no-op rows aren't counted, so the caller can log
+        a meaningful number).
+        """
+        from sqlalchemy import func
+
+        scope = [MediaFile.id == fid for fid in (file_ids or [])]
+        agg_q = (
+            select(
+                RuleEvaluation.media_file_id,
+                func.max(RuleEvaluation.severity_rank).label("rank"),
+            )
+            .join(Rule, Rule.id == RuleEvaluation.rule_id)
+            .where(Rule.enabled.is_(True))
+            .group_by(RuleEvaluation.media_file_id)
+        )
+        if file_ids:
+            agg_q = agg_q.where(RuleEvaluation.media_file_id.in_(file_ids))
+        agg = await self._session.execute(agg_q)
+        max_rank_by_file: dict[str, int] = {
+            row[0]: int(row[1]) for row in agg.all()
+        }
+
+        # Map rank back to a severity string. Pick the LOWEST severity
+        # name with the matching rank so "high" wins over "warn" even
+        # when both share a rank (they shouldn't but the lookup is
+        # defensive).
+        rank_to_name = {
+            v: k
+            for k, v in sorted(
+                SEVERITY_LEVELS.items(), key=lambda kv: kv[1]
+            )
+        }
+
+        # Walk the affected MediaFiles + apply.
+        if file_ids:
+            files_stmt = select(MediaFile).where(MediaFile.id.in_(file_ids))
+        else:
+            # No scoped list — touch only rows that had an evaluation
+            # so we don't rewrite every row in the table.
+            files_stmt = select(MediaFile).where(
+                MediaFile.id.in_(
+                    select(RuleEvaluation.media_file_id).distinct()
+                )
+            )
+        files_rs = await self._session.execute(files_stmt)
+        ok_rank = SEVERITY_LEVELS["ok"]
+        updated = 0
+        for mf in files_rs.scalars().all():
+            new_rank = max_rank_by_file.get(mf.id, ok_rank)
+            new_sev = rank_to_name.get(new_rank, "ok")
+            if mf.severity_rank != new_rank or mf.severity != new_sev:
+                mf.severity = new_sev
+                mf.severity_rank = new_rank
+                updated += 1
+        if scope:
+            await self._session.flush()
+        return updated
 
     async def evaluate_all_libraries(self) -> tuple[int, int]:
         """Re-evaluate every file in every library against all enabled rules.
