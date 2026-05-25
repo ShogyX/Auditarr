@@ -232,8 +232,16 @@ async def _run_drain_vt_queue(
         options.get("monthly_quota") or VT_MONTHLY_CEILING_DEFAULT
     )
     timeout = float(options.get("timeout_seconds") or 10)
+    # v1.11 — ``lookups_per_minute`` lives on the integration's
+    # config. The drain tick fires every minute, so this is the
+    # per-tick ceiling. An explicit ``batch_size`` in ``args``
+    # (set when the operator manually drains via the Integrations
+    # page button) still wins so they can flush a large queue
+    # one-shot when they need to.
     batch_size = int(
-        args.get("batch_size") or VT_DRAIN_DEFAULT_BATCH_SIZE
+        args.get("batch_size")
+        or options.get("lookups_per_minute")
+        or VT_DRAIN_DEFAULT_BATCH_SIZE
     )
 
     counters = await drain_vt_queue(
@@ -365,37 +373,12 @@ def register_builtin_jobs(catalogue: JobCatalogue) -> None:
         )
     )
 
-    # ── Stage 10 (v1.7) — VirusTotal queue drain ─────────────────
-    catalogue.register(
-        JobSpec(
-            key="drain_vt_queue",
-            label="Drain VirusTotal queue",
-            description=(
-                "Pull up to N entries from vt_queue, look each up "
-                "against VirusTotal, and persist the result onto "
-                "the matched MediaFile. Honours the 3-window quota "
-                "(per-minute / per-day / per-month)."
-            ),
-            args_schema={
-                "type": "object",
-                "properties": {
-                    "batch_size": {
-                        "type": "integer",
-                        "title": "Batch size",
-                        "default": 20,
-                        "minimum": 1,
-                        "maximum": 200,
-                        "description": (
-                            "How many queue entries to process per "
-                            "tick. The free-tier per-minute ceiling "
-                            "is 4 — 20 batches comfortably inside a "
-                            "5-minute schedule."
-                        ),
-                    },
-                },
-            },
-            required_args=(),
-            timeout_seconds=300,
-            runner=_run_drain_vt_queue,
-        )
-    )
+    # v1.11 — Stage 10 (v1.7)'s "Drain VirusTotal queue" job is no
+    # longer registered with the Automation catalogue. The new
+    # ``drain_vt_queue_tick`` cron in :mod:`app.worker` runs the
+    # drain automatically every minute, scoped by the
+    # ``lookups_per_minute`` option on the VirusTotal integration
+    # config. Keeping ``_run_drain_vt_queue`` defined above is
+    # deliberate — the cron + the "manual drain now" button on
+    # the Integrations page both call it directly without going
+    # through the Automation surface.

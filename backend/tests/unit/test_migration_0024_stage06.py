@@ -130,7 +130,11 @@ def test_full_chain_reaches_head_without_errors(fresh_db: Path) -> None:
     # table so operators can pin extensions to subtitle / image /
     # metadata / junk; the static classifier still resolves
     # unrecognised extensions to ``unknown`` when no override is set.
-    assert row[0] == "0043_extension_category_override"
+    # v1.11 migration 0044 removes orphan ``drain_vt_queue`` rows
+    # from the ``schedules`` table — the VT drain moved off
+    # Automation into a per-minute cron + the VT integration's
+    # ``lookups_per_minute`` config option.
+    assert row[0] == "0044_drop_drain_vt_sched"
 
 
 def test_vt_status_column_exists(fresh_db: Path) -> None:

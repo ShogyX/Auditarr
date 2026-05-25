@@ -559,9 +559,14 @@ async def test_drain_job_runner_handles_no_integration(env) -> None:
 
     cat = JobCatalogue()
     register_builtin_jobs(cat)
-    # drain_vt_queue is registered.
+    # v1.11 — drain_vt_queue is no longer Automation-managed; the
+    # ``drain_vt_queue_tick`` cron in :mod:`app.worker` runs it every
+    # minute, scoped by the VT integration's ``lookups_per_minute``
+    # option. The runner stays callable directly (used by the cron
+    # and the "manual drain now" button) but is intentionally absent
+    # from the Automation catalogue.
     keys = {j.key for j in cat.list_all()}
-    assert "drain_vt_queue" in keys
+    assert "drain_vt_queue" not in keys
 
     # Runner returns a sentinel when no integration.
     async with env["db"].session() as session:
