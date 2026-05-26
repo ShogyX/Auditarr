@@ -110,6 +110,9 @@ action types:
  verbatim in the audit log.
 - `{ "type": "notify", "channel": "string", "message": "optional" }` —
  send a notification through the named channel.
+- `{ "type": "vt_lookup" }` — enqueue the file for a VirusTotal
+ hash lookup (no parameters). No-op when the VT plugin isn't
+ enabled.
 - `{ "type": "search_upstream", "target": "string", "integration_id": "string" }` —
  ask the configured *arr integration to re-search the file.
 
@@ -181,7 +184,8 @@ the **mass-import** flow described below.
 > `queue_optimization` (profile: string), `delete` (rule
 > body must also set `acknowledged_destructive: true`),
 > `notify` (channel: string, message: optional),
-> `search_upstream` (target: string, integration_id: string).*
+> `vt_lookup` (no parameters), `search_upstream` (target:
+> string, integration_id: string).*
 >
 > *— Combinators: `all` (AND) and `any` (OR), nestable.*
 >

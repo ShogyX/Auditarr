@@ -98,6 +98,45 @@ the active channel.
 The `channel` is required; `message` is optional (defaults to a
 generic format string derived from the rule name).
 
+### `vt_lookup`
+
+Enqueue the matched file for a VirusTotal hash lookup. The action
+takes no parameters — the file's SHA-256 is computed (or read from
+cache) and looked up against the configured VirusTotal API key.
+The result lands on the file's `vt_status` column (`clean` /
+`suspicious` / `malicious` / `not_found` / `error`).
+
+```json
+{ "type": "vt_lookup" }
+```
+
+Multiple rules firing `vt_lookup` against the same file produce one
+queue row (the `vt_queue` table has a unique constraint on
+`media_file_id`). Requires the VirusTotal plugin to be enabled; the
+action is a no-op on installs without it. See the VirusTotal
+integration setup in `docs/integrations/`.
+
+### `search_upstream`
+
+Trigger an upstream search on a configured Sonarr / Radarr /
+Bazarr integration for the matched file. Useful for "this file
+is orphaned → re-find it" or "this file is missing English subs →
+poke Bazarr."
+
+```json
+{
+ "type": "search_upstream",
+ "target": "sonarr",
+ "integration_id": "<integration-row-id>"
+}
+```
+
+`target` is one of `sonarr` / `radarr` / `bazarr`;
+`integration_id` selects which integration of that kind to call
+(operators can have multiple Sonarr instances). The full
+behaviour, dedup rules, and audit-log shape are documented in
+[`docs/rules/search-upstream.md`](search-upstream.md).
+
 ### `quarantine`
 
 **The `quarantine` action no longer exists.** It was retired
