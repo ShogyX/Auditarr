@@ -83,8 +83,19 @@ class PlaybackEvent(Base):
     # session row is the authoritative record and the event is
     # skipped in the analyzer's primary read pass (preserved
     # for diagnosability per caveat 4).
+    # v1.11 — gained an explicit FK to ``playback_sessions.id``
+    # with ``ondelete="SET NULL"``. Pre-fix the column was just a
+    # ``String(36)`` referencing the session by id name; deleting
+    # a session left dangling reconciliation references that
+    # silently broke the analyzer's "look up the session this
+    # event reconciled into" path (it would 404 on click-through
+    # in the playback drawer). ``SET NULL`` keeps the event row
+    # for diagnosability (per caveat 4) while removing the
+    # broken reference.
     reconciled_with_session_id: Mapped[str | None] = mapped_column(
-        String(36), nullable=True
+        String(36),
+        ForeignKey("playback_sessions.id", ondelete="SET NULL"),
+        nullable=True,
     )
     created_at: Mapped[_dt.datetime] = mapped_column(
         DateTime(timezone=True),
