@@ -141,9 +141,16 @@ def test_full_chain_reaches_head_without_errors(fresh_db: Path) -> None:
     # heap-scan-and-sort on every page load.
     # v1.11 migration 0046 adds ``ix_audit_log_actor_occurred``
     # so the audit viewer's ``WHERE actor_id = ? AND occurred_at
-    # BETWEEN ...`` predicate uses one composite index instead of
-    # an actor-index scan with a date-range row-by-row filter.
-    assert row[0] == "0046_audit_actor_occurred"
+    # BETWEEN ...`` predicate uses one composite index instead
+    # of an actor-index scan with a date-range row-by-row filter.
+    # v1.11 migration 0047 adds a foreign key constraint on
+    # ``playback_events.reconciled_with_session_id``. Pre-fix
+    # the column was just a string reference; deleting a session
+    # left dangling references that broke the analyzer's
+    # reconciliation lookup. ``ON DELETE SET NULL`` keeps the
+    # event row for diagnosability while removing the broken
+    # reference.
+    assert row[0] == "0047_playback_event_recon_fk"
 
 
 def test_vt_status_column_exists(fresh_db: Path) -> None:
