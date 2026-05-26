@@ -392,6 +392,30 @@ async def test_drain_abandons_row_after_max_attempts(
         mf = await session.get(MediaFile, media_id)
         assert mf.vt_status is None
 
+        # v1.11 — abandoning a row must leave an audit trail so
+        # the operator can see why a queue entry vanished without
+        # producing a verdict. Pre-fix the row was silently
+        # deleted after five failed attempts; an upstream outage
+        # could drain the queue with no record.
+        from app.models.audit_log import AuditLogEntry
+
+        audit_rows = (
+            await session.execute(
+                select(AuditLogEntry).where(
+                    AuditLogEntry.action == "virustotal.lookup.abandoned"
+                )
+            )
+        ).scalars().all()
+        assert len(audit_rows) == 1, (
+            "expected one audit row for the abandoned VT lookup"
+        )
+        entry = audit_rows[0]
+        assert entry.target_type == "media_file"
+        assert entry.target_id == media_id
+        meta = entry.metadata_ or {}
+        assert meta.get("path") == "/mnt/media/cursed.mkv"
+        assert meta.get("attempts") == VT_DRAIN_MAX_ATTEMPTS
+
 
 # ── Test 6 — Orphan queue rows (file deleted) → drop ────────
 

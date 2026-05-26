@@ -644,7 +644,7 @@ function SecuritySection({ file }: { file: MediaFileDetail }) {
                   <a
                     href={String(vt.permalink)}
                     target="_blank"
-                    rel="noreferrer"
+                    rel="noopener noreferrer"
                     className="ml-1 text-[11.5px] underline text-muted-2"
                   >
                     report ↗

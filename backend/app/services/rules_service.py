@@ -1623,7 +1623,17 @@ class RulesService:
                 mf.severity = new_sev
                 mf.severity_rank = new_rank
                 updated += 1
-        if scope:
+        # v1.11 — always flush when we made changes, regardless of
+        # whether ``file_ids`` was passed. The previous ``if scope:``
+        # gate was equivalent to ``if file_ids:`` (``scope`` is just
+        # the list comprehension over ``file_ids or []``) and meant
+        # the unscoped "recompute everything that has an evaluation"
+        # path silently relied on the caller's session-commit
+        # behaviour. A caller that read the affected rows back
+        # inside the same transaction would see the stale severity.
+        # Flushing only when we actually wrote keeps the trip free
+        # in the no-op case.
+        if updated:
             await self._session.flush()
         return updated
 

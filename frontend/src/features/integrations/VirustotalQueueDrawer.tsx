@@ -15,7 +15,7 @@
  * close the drawer and re-open it for a fresh fetch.
  */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import {
   Drawer,
@@ -53,6 +53,18 @@ export function VirustotalQueueDrawer({
   initialTab = "pending",
 }: VirustotalQueueDrawerProps) {
   const [tab, setTab] = useState<Tab>(initialTab);
+  // v1.11 — snap back to ``initialTab`` whenever the drawer opens.
+  // Without this, the tab state survives a close-and-reopen cycle:
+  // an operator opens to "Pending", switches to "Looked up", closes
+  // the drawer, then re-clicks "Files awaiting lookup" — and the
+  // drawer remembers the "Looked up" tab even though the trigger
+  // implies they want the pending queue. Resetting on every open
+  // keeps the caller's ``initialTab`` semantics honest.
+  useEffect(() => {
+    if (open) {
+      setTab(initialTab);
+    }
+  }, [open, initialTab]);
   const pending = useVirustotalQueue("pending", open && tab === "pending");
   const done = useVirustotalQueue("done", open && tab === "done");
   const drain = useVirustotalDrain();
