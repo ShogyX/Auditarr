@@ -32,6 +32,22 @@ class MediaFile(Base, TimestampMixin):
     __table_args__ = (
         Index("ix_media_files_library_category", "library_id", "category"),
         Index("ix_media_files_library_severity", "library_id", "severity"),
+        # v1.11 — composite index for the dominant Files-page
+        # query: ``WHERE library_id = :id ORDER BY severity_rank
+        # DESC, path``. The pre-existing ``library_id + severity``
+        # index covers the string column but the optimizer can't
+        # use it for the integer ``severity_rank`` sort — the
+        # plan falls back to a sort node after the library
+        # filter. Adding this composite lets the planner serve
+        # both the filter AND the ordered scan from one index.
+        # The Files page hits this on every page load; on 100k+
+        # file libraries the planner was heap-scanning the whole
+        # library partition for the sort.
+        Index(
+            "ix_media_files_library_severity_rank",
+            "library_id",
+            "severity_rank",
+        ),
         # Stage 06 (v1.7): the built-in "Probe failed" rule
         # matches on ``probe_failed = True``, and the rule engine
         # scans every library file on each pass. An index keeps
