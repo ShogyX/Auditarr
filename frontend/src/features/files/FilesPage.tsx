@@ -54,6 +54,25 @@ export function FilesPage() {
   const s = useFilesPageState();
   const totalFiles = s.list.data?.total ?? 0;
   const visibleFiles = s.list.data?.items.length ?? 0;
+  // v1.11 — surface when filter narrows the displayed total. The
+  // existing "50 of 157 files" header is technically correct, but
+  // 157 here means "157 files MATCHING the active severity filter"
+  // — on libraries with 100k+ rows that's a tiny slice and the
+  // header reads like "the library has 157 files". Detect any
+  // non-default chip / search state and switch the label to
+  // "50 of 157 files matching filters" so the operator's eye
+  // catches the discrepancy.
+  // Severity scope (Media vs Non-media vs All) doesn't itself
+  // mean "filter active" — it's the page's primary lens. We only
+  // flag chip toggles, library scope, search, or codec/container
+  // filters as making the count partial.
+  const SEVERITY_CHIP_COUNT = 6;
+  const isFilterActive =
+    s.activeSevs.size !== SEVERITY_CHIP_COUNT
+    || (s.libraryId ?? "").length > 0
+    || (s.search ?? "").trim().length > 0
+    || (s.activeCodecs?.size ?? 0) > 0
+    || (s.activeContainers?.size ?? 0) > 0;
   const visibleSize = (s.list.data?.items ?? []).reduce(
     (acc, item) => acc + (item.size_bytes ?? 0),
     0,
@@ -92,6 +111,7 @@ export function FilesPage() {
               style={{ marginTop: 6, fontSize: 13.5, color: "var(--muted)" }}
             >
               {fmtNum(visibleFiles)} of {fmtNum(totalFiles)} files
+              {isFilterActive ? " matching filters" : null}
               {s.selected.size > 0 ? ` · ${s.selected.size} selected` : null}
             </div>
           </div>

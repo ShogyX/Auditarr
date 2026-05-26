@@ -810,6 +810,8 @@ async def hash_pending_files_tick(ctx: dict[str, Any]) -> dict[str, Any]:
     db = ctx["db"]
     settings = ctx.get("settings")
 
+    from sqlalchemy import func as _func
+    from sqlalchemy import or_ as _or
     from sqlalchemy import select as _select
 
     from app.models.media import MediaFile
@@ -819,6 +821,20 @@ async def hash_pending_files_tick(ctx: dict[str, Any]) -> dict[str, Any]:
         should_auto_hash,
         utcnow as _hash_utcnow,
     )
+
+    # v1.11 — operator pause flag. Exit immediately when set so the
+    # tick doesn't even touch the DB. The "Run now" endpoint
+    # (``POST /system/hash-status/run-now``) bypasses this by
+    # calling the tick body directly with ``ctx["force"] = True``.
+    if not ctx.get("force") and getattr(settings, "hash_worker_paused", False):
+        log.info("hash_tick.skipped", reason="paused")
+        return {
+            "hashed": 0,
+            "failed": 0,
+            "skipped": 0,
+            "queued_for_vt": 0,
+            "paused": True,
+        }
 
     # Per-tick cap. Tuned for ~1 file/sec on local-ish storage so a
     # 60-row batch fills the minute. Large libraries still drain
@@ -837,19 +853,40 @@ async def hash_pending_files_tick(ctx: dict[str, Any]) -> dict[str, Any]:
     queued_for_vt = 0
 
     async with db.session() as session:
-        # Candidates: not yet hashed, not orphaned. We pull a slightly
-        # larger window than the batch size and filter in Python so
-        # the ``should_auto_hash`` policy (which combines static
-        # category + dynamic config) stays in one place.
+        # v1.11 follow-up — push the policy gate into SQL.
+        #
+        # Pre-fix the loop SELECTed any unhashed-non-orphan row with
+        # ``ORDER BY created_at ASC LIMIT 480`` and filtered in
+        # Python via :func:`should_auto_hash`. On the live library
+        # the 5k eligible rows are interleaved with ~90k
+        # policy-omitted media-format rows; every tick picked 480
+        # of the older omitted rows, all returned False from the
+        # policy gate, and the worker logged ``hashed=0
+        # skipped=480`` ad infinitum. The eligible newer rows
+        # never reached the window.
+        #
+        # The SQL filter below mirrors :func:`should_auto_hash` in
+        # the database so the tick only sees rows that the policy
+        # would actually accept. Result: the worker progresses
+        # through the eligible backlog at ``HASH_BATCH_SIZE``/min.
+        # The Python ``should_auto_hash`` call inside the loop is
+        # kept as a defence-in-depth (and as the source of truth
+        # if the SQL ever drifts from the helper).
+        eligibility_clauses = [_func.lower(MediaFile.category) == "unknown"]
+        if configured:
+            eligibility_clauses.append(
+                _func.lower(MediaFile.extension).in_(configured)
+            )
         rows = (
             await session.execute(
                 _select(MediaFile)
                 .where(
                     MediaFile.hash_sha256.is_(None),
                     MediaFile.is_orphaned.is_(False),
+                    _or(*eligibility_clauses),
                 )
                 .order_by(MediaFile.created_at.asc())
-                .limit(HASH_BATCH_SIZE * 8)
+                .limit(HASH_BATCH_SIZE * 4)
             )
         ).scalars().all()
 

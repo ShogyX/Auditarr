@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 
 from app.api.auth_deps import AdminUser, CurrentUser
-from app.api.dependencies import SessionDep
+from app.api.dependencies import RedisDep, SessionDep
 from app.core.exceptions import ConflictError, NotFoundError, ValidationError
 from app.models.extension_rule import MediaExtensionRule
 from app.services.media.classifier import (
@@ -380,6 +380,9 @@ class HashStatus(BaseModel):
     orphaned: int
     total: int
     configured_extensions: list[str]
+    # v1.11 — surface the worker pause state so the UI can render
+    # the correct pause/resume affordance without a second roundtrip.
+    paused: bool = False
 
 
 @router.get(
@@ -460,4 +463,92 @@ async def hash_status(
         orphaned=int(orphaned_unhashed),
         total=int(total),
         configured_extensions=sorted(configured),
+        paused=bool(getattr(settings, "hash_worker_paused", False)),
     )
+
+
+# ── v1.11 follow-up: pause / resume / run-now ─────────────────
+
+
+class HashWorkerToggle(BaseModel):
+    """Outcome of a hash-worker pause / resume transition."""
+
+    paused: bool
+
+
+async def _set_hash_pause(
+    *, session: SessionDep, paused: bool, user_id: str | None
+) -> bool:
+    from app.core.settings import get_settings as _get_settings
+    from app.services.runtime_settings import RuntimeSettingsService
+
+    service = RuntimeSettingsService(session=session, settings=_get_settings())
+    coerced = await service.set_override(
+        "hash_worker_paused", paused, set_by_user_id=user_id
+    )
+    return bool(coerced)
+
+
+@router.post(
+    "/hash-status/pause",
+    response_model=HashWorkerToggle,
+    summary="Pause the background hash worker (admin)",
+)
+async def pause_hash_worker(
+    admin: AdminUser, session: SessionDep
+) -> HashWorkerToggle:
+    """v1.11 follow-up — flip ``hash_worker_paused = True`` in the
+    runtime-settings overlay so the next tick exits immediately.
+
+    Backed by the same runtime settings the operator can also flip
+    from the Settings UI; the dedicated endpoint exists so the
+    Libraries page can wire a one-click toggle without a second
+    request through the runtime-settings PATCH plumbing.
+    """
+    paused = await _set_hash_pause(
+        session=session, paused=True, user_id=getattr(admin, "id", None)
+    )
+    return HashWorkerToggle(paused=paused)
+
+
+@router.post(
+    "/hash-status/resume",
+    response_model=HashWorkerToggle,
+    summary="Resume the background hash worker (admin)",
+)
+async def resume_hash_worker(
+    admin: AdminUser, session: SessionDep
+) -> HashWorkerToggle:
+    """v1.11 follow-up — clear the pause flag so the next per-minute
+    tick resumes draining the backlog."""
+    paused = await _set_hash_pause(
+        session=session, paused=False, user_id=getattr(admin, "id", None)
+    )
+    return HashWorkerToggle(paused=paused)
+
+
+class HashRunNowResult(BaseModel):
+    """Outcome of an operator-triggered immediate hash tick."""
+
+    enqueued: bool
+    job_id: str | None = None
+
+
+@router.post(
+    "/hash-status/run-now",
+    response_model=HashRunNowResult,
+    summary="Enqueue an immediate hash worker tick (admin)",
+)
+async def run_hash_worker_now(
+    _admin: AdminUser, redis: RedisDep
+) -> HashRunNowResult:
+    """v1.11 follow-up — enqueue a one-off ``hash_pending_files_tick``
+    that bypasses the pause flag (``ctx['force'] = True``) so an
+    operator can drain a backlog on demand without re-enabling the
+    scheduled tick. The tick still respects per-tick batch caps;
+    operators wanting a faster catch-up should also raise the
+    extension list / category coverage rather than calling this in
+    a loop.
+    """
+    job_id = await redis.enqueue("hash_pending_files_tick", force=True)
+    return HashRunNowResult(enqueued=job_id is not None, job_id=job_id)

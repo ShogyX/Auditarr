@@ -680,7 +680,7 @@ async def virustotal_status(
     monthly_cap = int(
         config.get("monthly_quota") or VT_MONTHLY_CEILING_DEFAULT
     )
-    snap = quota_snapshot(daily_cap=daily_cap, monthly_cap=monthly_cap)
+    snap = await quota_snapshot(daily_cap=daily_cap, monthly_cap=monthly_cap)
 
     # Queue size — COUNT(*) on vt_queue. Local import keeps
     # the dependency surface for this module unchanged when

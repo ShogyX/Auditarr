@@ -35,6 +35,16 @@ def _run_full_chain_to_head(db_path: Path) -> None:
     os.environ.setdefault(
         "AUDITARR_SECRET_KEY", "test-key-must-be-at-least-sixteen-chars"
     )
+    # v1.11 — clear the Settings cache so ``migrations/env.py`` (which
+    # calls ``get_settings()`` and overrides ``sqlalchemy.url`` with
+    # the resolved value) sees the fresh env var rather than the
+    # ``:memory:`` URL the conftest default leaks in. Without this
+    # the migration runs against ``:memory:`` and the test's
+    # ``sqlite3.connect(fresh_db)`` opens an empty file with no
+    # ``alembic_version`` table.
+    from app.core.settings import get_settings
+
+    get_settings.cache_clear()
     # Resolve alembic.ini relative to the backend dir — the test
     # may be run from any cwd.
     backend_dir = Path(__file__).resolve().parents[2]
@@ -150,7 +160,10 @@ def test_full_chain_reaches_head_without_errors(fresh_db: Path) -> None:
     # reconciliation lookup. ``ON DELETE SET NULL`` keeps the
     # event row for diagnosability while removing the broken
     # reference.
-    assert row[0] == "0047_playback_event_recon_fk"
+    # v1.11 follow-up — 0048 seeds the default ``evaluate_all_libraries``
+    # schedule so a fresh install picks up the convergence rule-eval
+    # pass without operator action.
+    assert row[0] == "0048_seed_eval_all_sched"
 
 
 def test_vt_status_column_exists(fresh_db: Path) -> None:

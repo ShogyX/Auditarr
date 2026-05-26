@@ -254,6 +254,22 @@ RUNTIME_EDITABLE: tuple[RuntimeFieldSpec, ...] = (
         impact="next_tick",
     ),
     RuntimeFieldSpec(
+        key="hash_worker_paused",
+        label="Pause hash worker",
+        description=(
+            "Pause the background SHA-256 hash worker. When True the "
+            "per-minute tick exits immediately without examining any "
+            "files. Use this to halt churn while you adjust the "
+            "extension list or while a one-off catch-up tick (via "
+            "POST /system/hash-status/run-now) drains the backlog."
+        ),
+        category="scanner",
+        field_type=bool,
+        field_default=False,
+        field_constraints={},
+        impact="next_tick",
+    ),
+    RuntimeFieldSpec(
         key="scanner_max_file_size_mb",
         label="Scanner max file size (MB)",
         description=(

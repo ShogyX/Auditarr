@@ -173,6 +173,65 @@ async def _run_evaluate_library(
     }
 
 
+# ── Rule evaluation across all libraries ──────────────────────
+async def _run_evaluate_all_libraries(
+    session: AsyncSession, args: dict[str, Any], ctx: dict[str, Any]
+) -> dict[str, Any]:
+    """v1.11 follow-up — run :meth:`evaluate_library` over every
+    library currently registered.
+
+    The default scheduled job for this entry runs at 02:00 UTC daily
+    (seeded by migration 0048). Webhook-driven targeted scans pass
+    ``run_rules=False`` to avoid stampedes on Sonarr/Radarr Download
+    events, so this is the catch-up pass that ensures every file
+    eventually has a rule evaluation against it.
+
+    Operator can edit / disable / delete the schedule via the
+    Automation UI — the seed only fires once.
+    """
+    libs = await LibraryRepository(session).list_all()
+    service = RulesService(
+        session=session,
+        event_bus=ctx["bus"],
+        registry=ctx.get("registry"),
+    )
+    total = 0
+    per_library: list[dict[str, Any]] = []
+    for lib in libs:
+        try:
+            count = await service.evaluate_library(lib.id)
+        except Exception as exc:  # noqa: BLE001
+            log.exception(
+                "automation.evaluate_all_libraries.lib_failed",
+                library_id=lib.id,
+                error=str(exc),
+                error_type=type(exc).__name__,
+            )
+            per_library.append(
+                {
+                    "library_id": lib.id,
+                    "library_name": lib.name,
+                    "status": "error",
+                    "error": str(exc),
+                }
+            )
+            continue
+        per_library.append(
+            {
+                "library_id": lib.id,
+                "library_name": lib.name,
+                "status": "ok",
+                "files_evaluated": count,
+            }
+        )
+        total += count
+    return {
+        "libraries_examined": len(libs),
+        "files_evaluated": total,
+        "per_library": per_library,
+    }
+
+
 # ── Stage 10 (v1.7) — VirusTotal queue drain ──────────────────
 async def _run_drain_vt_queue(
     session: AsyncSession,
@@ -370,6 +429,24 @@ def register_builtin_jobs(catalogue: JobCatalogue) -> None:
             required_args=("library_id",),
             timeout_seconds=600,
             runner=_run_evaluate_library,
+        )
+    )
+    catalogue.register(
+        JobSpec(
+            key="evaluate_all_libraries",
+            label="Evaluate rules across all libraries",
+            description=(
+                "Re-run every enabled rule against every file in every "
+                "library. Default schedule fires daily at 02:00 UTC; "
+                "operator can edit / disable / delete via Automation."
+            ),
+            args_schema={
+                "type": "object",
+                "properties": {},
+            },
+            required_args=(),
+            timeout_seconds=4 * 60 * 60,
+            runner=_run_evaluate_all_libraries,
         )
     )
 

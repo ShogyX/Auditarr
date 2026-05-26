@@ -66,6 +66,7 @@ async def lookup_by_hash(
     sha256: str,
     daily_quota: int,
     timeout: float = 10.0,
+    minute_cap: int = VT_MINUTE_CEILING,
 ) -> dict[str, Any] | None:
     """Legacy daily-cap-only wrapper.
 
@@ -74,12 +75,18 @@ async def lookup_by_hash(
     monthly cap set to the free-tier ceiling (which doesn't
     affect those callers' behaviour because they're nowhere
     near 15500 lookups in a test run).
+
+    v1.11 follow-up — ``minute_cap`` is plumbed through so
+    callers exercising the operator-tunable per-minute
+    ceiling can opt into a value other than the free-tier
+    default of 4/min.
     """
     return await _plugin_lookup_by_hash(
         api_key=api_key,
         sha256=sha256,
         daily_quota=daily_quota,
         monthly_quota=VT_MONTHLY_CEILING_DEFAULT,
+        minute_cap=minute_cap,
         timeout=timeout,
         event_bus=None,
     )
