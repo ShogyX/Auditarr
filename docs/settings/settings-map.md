@@ -45,7 +45,7 @@ hosts the editor.
 | `AUDITARR_UPDATE_APPLY_SENTINEL` | Process | env / `.env` | Inside-container path where the apply-request file is written for the host helper to pick up. |
 | `AUDITARR_UPDATE_APPLY_STATUS_PATH` | Process | env / `.env` | Inside-container path the host helper writes apply status to. |
 | `AUDITARR_UPDATE_INSTALL_MODE` | Process | env / `.env` | `auto` / `docker` / `bare-metal` / `unmanaged`. Drives the UI's apply-button copy + the apply gate. |
-| `AUDITARR_UPDATE_APPLY_TIMEOUT_SECONDS` | Process | env / `.env` | v1.9 — after this long in `requested`/`running`, an apply row is force-marked `failed` by the reaper. |
+| `AUDITARR_UPDATE_APPLY_TIMEOUT_SECONDS` | Process | env / `.env` | After this long in `requested` / `running`, an apply row is force-marked `failed` by the reaper. |
 | — | UI | Help & updates → Updates card | Check for updates · Apply · Roll back · Force-clear (visible on stuck applies > 5 min). |
 
 ## Libraries
@@ -69,8 +69,8 @@ hosts the editor.
 | Setting | Kind | Home | Notes |
 | ------------------------------- | -------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Integration list (Plex, Sonarr…) | Runtime | **Integrations page** | Add, edit, enable / disable, run a healthcheck, sync tags, generate webhook secret. |
-| VirusTotal config | Runtime | **Integrations → VirusTotal card** | API key (secret), enable / disable, quota windows. v1.9 deferral — some VT runtime settings still live on Settings → System → Runtime; consolidation moves to a later stage. |
-| Per-integration path mappings | Runtime | **Integrations page → Path mappings panel** | v1.9 — was on Settings → Integrations sub-tab; moved here. Surfaces every integration's `config.path_mappings` and the global mapping layer in one editor. |
+| VirusTotal config | Runtime | **Integrations → VirusTotal card** | API key (secret), enable / disable, quota windows. Some VT runtime knobs still live on Settings → System → Runtime; consolidation is incremental. |
+| Per-integration path mappings | Runtime | **Integrations page → Path mappings panel** | Surfaces every integration's `config.path_mappings` and the global mapping layer in one editor. |
 | Global path mappings | Runtime | **Integrations page → Path mappings panel** | Cross-integration fallback when no integration-scoped mapping matches. |
 | Webhook source allowlist | Runtime | Settings → System → Runtime | Comma-separated host/IP allowlist for inbound webhook calls. |
 
@@ -114,13 +114,13 @@ hosts the editor.
 | System config (read-only) | Process | Settings → System → System config | Read-only view of process settings (env vars). Useful to confirm what the running container actually loaded. |
 | Housekeeping cadence | Runtime | Settings → System → Housekeeping | TTL configuration for notification deliveries, update checks, rule evaluations, job runs. The arq worker prunes per these knobs. |
 | Reload docs index | Process | Settings → System → Housekeeping → SystemMaintenanceCard | Admin button — re-walks `docs/*.md` and rebuilds the in-process search index without restarting the server. |
-| **Factory reset** | Process | Settings → System → Housekeeping → SystemMaintenanceCard → Danger zone | v1.9 — wipes every table except `users` / `audit_log` / `alembic_version`, purges `data_dir/trash/`. Two-gate confirmation: `<details>` to reveal, then a typed-phrase modal. The operator's session is preserved. |
+| **Factory reset** | Process | Settings → System → Housekeeping → SystemMaintenanceCard → Danger zone | Wipes every table except `users` / `audit_log` / `alembic_version`, purges `data_dir/trash/`. Two-gate confirmation: `<details>` to reveal, then a typed-phrase modal. The operator's session is preserved. |
 
 ## Dashboard
 
 | Setting | Kind | Home | Notes |
 | ----------------------------- | ------- | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| Card visibility (per card) | UI prefs | Dashboard → each card's hamburger menu | v1.9 — every card now honours the same `useDashboardCardDisabled` hook. Pre-1.9 some cards were buggy and ignored the setting. |
+| Card visibility (per card) | UI prefs | Dashboard → each card's hamburger menu | Every card honours the same `useDashboardCardDisabled` hook. |
 | Card order | UI prefs | Dashboard → reorder via drag | Persisted in the local UI prefs store. |
 | Collapsed / expanded section | UI prefs | Dashboard → each card's chevron | Hidden cards stay in the active grid; disabled cards move to the rail. |
 

@@ -51,7 +51,7 @@ sudo rm -rf /opt/auditarr/backend
 sudo rm -rf /opt/auditarr/frontend
 sudo rm -rf /opt/auditarr/plugins
 sudo rm -rf /opt/auditarr/.venv
-sudo rm -rf /opt/auditarr/install-bare-metal.sh   # pre-v1.10 layout
+sudo rm -rf /opt/auditarr/install-bare-metal.sh   # legacy layout, if present
 sudo rm -rf /opt/auditarr/install.sh /opt/auditarr/scripts/install
 sudo rm -rf /opt/auditarr/*.tar.gz   # if you extracted there too
 ```

@@ -30,11 +30,11 @@ in `scripts/install/`. For the Docker path it walks you through
 prerequisites, secrets, the first admin user, library mounts, and
 starting the stack.
 
-> **v1.10 layout.** `install.sh` is the single entry point. The
-> per-type installers — `install-docker.sh`, `install-bare-metal.sh`,
-> `install-dev.sh` — moved into `scripts/install/`. You can still
-> invoke them directly if you want, but `install.sh --type docker`
-> is the recommended call shape.
+> **Layout.** `install.sh` at the repository root is the single
+> entry point. The per-type installers — `install-docker.sh`,
+> `install-bare-metal.sh`, `install-dev.sh` — live under
+> `scripts/install/`. You can invoke them directly if you want,
+> but `install.sh --type docker` is the recommended call shape.
 
 If you'd rather configure everything by hand, the **Manual setup**
 section below describes what the installer is doing under the hood.
@@ -242,12 +242,10 @@ See the **Updates** section above. The full reference (rollback
 flow, endpoint surface, mirror configuration) is in
 [`docs/updater/overview.md`](../updater/overview.md).
 
-## What's NOT in v1.0
+## What Auditarr does NOT ship
 
 - **TLS termination.** Put a reverse proxy (Caddy, nginx, Traefik) in
  front of port 8000.
 - **Multi-tenant.** One Auditarr instance serves one operator team.
-- **Native (non-Docker) packaging.** The compose stack is the only
- supported installation path.
 - **High availability.** Single instance, single Postgres. Use volume
  backups; Auditarr is not designed for active-active.

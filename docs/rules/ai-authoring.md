@@ -90,15 +90,31 @@ action types:
 
 - `{ "type": "set_severity", "severity": "ok|info|warn|high|error|crit" }` —
  classify the file's severity.
-- `{ "type": "tag", "tag": "string" }` — apply an
- Auditarr-side tag to the file.
-- `{ "type": "untag", "tag": "string" }` — remove a tag.
-- `{ "type": "delete", "acknowledged_destructive": true }` —
- mark the file for deletion on disk. **Requires the
- `acknowledged_destructive: true` flag** or the engine
- refuses the rule .
-- `{ "type": "notify", "channel_id": "string" }` — send a
- notification through a configured channel.
+- `{ "type": "add_tag", "tag": "string" }` — apply an
+ Auditarr-side tag to the file. Use one of the canonical
+ broad buckets (`video`, `audio`, `container`, `subtitle`,
+ `resolution`, `bitrate`, `frame-rate`, `hdr`,
+ `dolby-vision`, `integrity`, `security`, `metadata`,
+ `edge-case`) so the Files-page chip strip groups your rule
+ with related ones. A one-off tag works but won't filter
+ usefully.
+- `{ "type": "queue_optimization", "profile": "string" }` —
+ queue an optimization job using the named profile. The
+ profile must exist under Optimization → Profiles.
+- `{ "type": "delete", "reason": "string" }` —
+ move the file to the trash directory and remove its index
+ row. The rule body **must** carry
+ `"acknowledged_destructive": true` at the rule level (not on
+ the action) or the engine rejects it; see the delete example
+ in `docs/rules/actions.md`. `reason` is optional but lands
+ verbatim in the audit log.
+- `{ "type": "notify", "channel": "string", "message": "optional" }` —
+ send a notification through the named channel.
+- `{ "type": "vt_lookup" }` — enqueue the file for a VirusTotal
+ hash lookup (no parameters). No-op when the VT plugin isn't
+ enabled.
+- `{ "type": "search_upstream", "target": "string", "integration_id": "string" }` —
+ ask the configured *arr integration to re-search the file.
 
 ### Optional metadata
 
@@ -133,7 +149,7 @@ multiple rules match. Lower = earlier.
  },
  "actions": [
  { "type": "set_severity", "severity": "warn" },
- { "type": "tag", "tag": "plex:audio-transcode-likely" }
+ { "type": "add_tag", "tag": "audio" }
  ]
 }
 ```
@@ -161,10 +177,15 @@ the **mass-import** flow described below.
 > `not_matches`.*
 >
 > *— Actions: `set_severity` (severity:
-> `ok|info|warn|high|error|crit`), `tag` (tag: string),
-> `untag` (tag: string), `delete`
-> (acknowledged_destructive: true required), `notify`
-> (channel_id: string).*
+> `ok|info|warn|high|error|crit`), `add_tag` (tag: string —
+> prefer the canonical buckets: video, audio, container,
+> subtitle, resolution, bitrate, frame-rate, hdr,
+> dolby-vision, integrity, security, metadata, edge-case),
+> `queue_optimization` (profile: string), `delete` (rule
+> body must also set `acknowledged_destructive: true`),
+> `notify` (channel: string, message: optional),
+> `vt_lookup` (no parameters), `search_upstream` (target:
+> string, integration_id: string).*
 >
 > *— Combinators: `all` (AND) and `any` (OR), nestable.*
 >

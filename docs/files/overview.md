@@ -45,8 +45,8 @@ identifying a row.
 ## Severity meanings
 
 Severity reflects the most-severe rule that fired against a row.
- v1.7 aligned the column pill colour to the scope-bar
-swatch — both render from the same ``sev-*`` CSS variable.
+The column pill colour matches the scope-bar swatch — both render
+from the same ``sev-*`` CSS variable.
 
 | Severity | Meaning |
 |---|---|
@@ -57,7 +57,7 @@ swatch — both render from the same ``sev-*`` CSS variable.
 | `error` | Likely broken file (corrupt, unreadable). |
 | `crit` | Almost certainly a problem; e.g. executable in library, VirusTotal-flagged file. |
 
-## Per-column filters (v1.7+)
+## Per-column filters
 
 The filter-row toggle in the toolbar (small filter icon) reveals
 a row of inputs under the column headers. Type to narrow the

@@ -184,8 +184,8 @@ A typical run, top to bottom:
   },
   "actions": [
     { "type": "set_severity", "severity": "warn" },
-    { "type": "add_tag",      "tag": "fat-hevc" },
-    { "type": "notify",       "channels": ["slack-ops"] }
+    { "type": "add_tag",      "tag": "video" },
+    { "type": "notify",       "channel": "slack-ops" }
   ]
 }
 ```
@@ -197,6 +197,12 @@ Rules can also key off **integration-synced tags** — anything Sonarr / Radarr 
 ### Rule recommendations from real playback
 
 If you connect Plex or Jellyfin, Auditarr polls each one for playback events (which file, what decision, why — direct stream, direct play, transcode), analyzes the last 30 days nightly, and surfaces patterns as suggested rules on the dashboard. "Your audience transcoded these 12 titles 47 times this week. Here's a draft rule that would flag the underlying codec issue." One click deploys it; "Review" opens the visual builder pre-populated with the analyzer's draft plus an evidence tab showing the actual playback events.
+
+The nightly run is automatic; **Re-run recommendations** in the Rules page header (or **Run now** on the Dashboard's Rule suggestions card) triggers it on demand.
+
+### Plex / Jellyfin scoping
+
+The shipped rule catalog includes rules whose severity differs between Plex and Jellyfin (Opus direct-plays on Jellyfin but transcodes on Plex; some Dolby Vision profiles only play on one). The **Plex / Jellyfin / Both** toggle on the Rules page header tells the engine which scoped rules to fire. "Both" (the default) keeps everything firing so operators running both servers see the worst case; switching narrows the catalog to that client. Universal rules (no client scope) always fire. The setting is admin-only.
 
 ### Webhook ingress (push from the *arr stack)
 
@@ -325,7 +331,7 @@ Highlights:
 
 - [`docs/getting-started/`](docs/getting-started/) — installation, first scan, troubleshooting
 - [`docs/integrations/`](docs/integrations/) — per-service setup walkthroughs (Plex, Jellyfin, Sonarr, Radarr, Bazarr, Tdarr) and the webhook ingress guide
-- [`docs/rules/`](docs/rules/) — full rule DSL: fields, operators, actions, severity, integration-tag composition
+- [`docs/rules/`](docs/rules/) — full rule DSL: fields, operators, actions (canonical tag vocabulary), severity, templates, Plex / Jellyfin client scope
 - [`docs/automation/`](docs/automation/) — built-in jobs, cron syntax, tag scope
 - [`docs/optimization/`](docs/optimization/) — profile schema, supported codecs, queue state transitions
 - [`docs/notifications/`](docs/notifications/) — channel kinds (email, webhook, Discord, Slack, Apprise), template variables, thresholds

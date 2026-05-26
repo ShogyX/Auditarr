@@ -160,8 +160,9 @@ updates** and the watcher will:
 4. Stop services with a hard timeout (force-kill if a unit hangs).
 5. Re-run `scripts/install/install-bare-metal.sh --auto` from the
    extracted tree — the same idempotent installer you ran by hand
-   the first time (the watcher also accepts the pre-v1.10 layout
-   where the installer sat at the tarball root).
+   the first time. The watcher also accepts the legacy layout where
+   the installer sat at the tarball root, so older tarballs still
+   apply.
 6. Probe `/api/v1/health` until it responds, or roll back if not.
 
 If anything fails the snapshot is restored, services are restarted

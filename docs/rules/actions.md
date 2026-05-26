@@ -43,8 +43,34 @@ Add a tag to the file in Auditarr's index. Tags are de-duped across
 rules so the same tag from two rules doesn't create two rows.
 
 ```json
-{ "type": "add_tag", "tag": "needs-review" }
+{ "type": "add_tag", "tag": "video" }
 ```
+
+Rule-applied tags persist with `source="rule"` so disabling the
+rule cleanly removes only the tags it added (other sources —
+Sonarr / Radarr / Bazarr / operator-applied — are untouched).
+
+**Canonical tag vocabulary.** The shipped rule catalog uses a
+small set of broad buckets so the Files-page chip strip groups
+related rule matches under the same filter chip rather than
+producing one chip per rule. Operator-authored rules should reuse
+these buckets when possible:
+
+| Tag            | Covers                                                       |
+| -------------- | ------------------------------------------------------------ |
+| `video`        | Video codec / profile / level issues, unknown video codec    |
+| `audio`        | Audio codec issues, lossless tracks that won't direct-play   |
+| `container`    | Container-format issues (AVI, WMV, MPEG-TS, codec-in-wrong-container) |
+| `subtitle`     | Subtitle codec issues, missing subtitle tracks               |
+| `resolution`   | Resolution-related concerns (e.g. unusual 4K combinations)   |
+| `bitrate`      | Very high / very low bitrate concerns                        |
+| `frame-rate`   | Frame-rate concerns (VFR, unusual rates)                     |
+| `hdr`          | HDR10 / HDR10+ / HLG concerns                                |
+| `dolby-vision` | Dolby Vision profile concerns (4, 5, 6, 8.1, …)              |
+| `integrity`    | Data-integrity concerns: orphaned files, suspicious size, container/stream duration mismatch, missing seek index, MP4 moov-at-end, negative PTS/DTS, zero-packet streams, cover-art-as-video, extra video tracks |
+| `security`     | Security concerns: executables in library, VirusTotal hits   |
+| `metadata`     | Metadata oddities: split-part files, embedded-title issues   |
+| `edge-case`    | Rare conditions that don't fit the above buckets             |
 
 ### `queue_optimization`
 
@@ -72,11 +98,50 @@ the active channel.
 The `channel` is required; `message` is optional (defaults to a
 generic format string derived from the rule name).
 
-### `quarantine` 
+### `vt_lookup`
 
-**The `quarantine` action no longer exists.** It was retired in
- (of the) along with the rest
-of the quarantine workflow — "delete means delete."
+Enqueue the matched file for a VirusTotal hash lookup. The action
+takes no parameters — the file's SHA-256 is computed (or read from
+cache) and looked up against the configured VirusTotal API key.
+The result lands on the file's `vt_status` column (`clean` /
+`suspicious` / `malicious` / `not_found` / `error`).
+
+```json
+{ "type": "vt_lookup" }
+```
+
+Multiple rules firing `vt_lookup` against the same file produce one
+queue row (the `vt_queue` table has a unique constraint on
+`media_file_id`). Requires the VirusTotal plugin to be enabled; the
+action is a no-op on installs without it. See the VirusTotal
+integration setup in `docs/integrations/`.
+
+### `search_upstream`
+
+Trigger an upstream search on a configured Sonarr / Radarr /
+Bazarr integration for the matched file. Useful for "this file
+is orphaned → re-find it" or "this file is missing English subs →
+poke Bazarr."
+
+```json
+{
+ "type": "search_upstream",
+ "target": "sonarr",
+ "integration_id": "<integration-row-id>"
+}
+```
+
+`target` is one of `sonarr` / `radarr` / `bazarr`;
+`integration_id` selects which integration of that kind to call
+(operators can have multiple Sonarr instances). The full
+behaviour, dedup rules, and audit-log shape are documented in
+[`docs/rules/search-upstream.md`](search-upstream.md).
+
+### `quarantine`
+
+**The `quarantine` action no longer exists.** It was retired
+along with the rest of the quarantine workflow — "delete means
+delete."
 
 If your rule used to quarantine, you have two paths now:
 
@@ -85,18 +150,23 @@ If your rule used to quarantine, you have two paths now:
  * If you want the file gone, use a `delete` action with a
  descriptive `reason`. The audit log records every removal.
 
-The 0015 migration rewrites stored `type: "quarantine"`
-actions to `type: "delete"` automatically (the `reason` is
-preserved), so existing rules don't break on upgrade — but the
-behaviour change is significant: those rules now hard-delete
-instead of flagging. Review your rule set after upgrading.
+Stored `type: "quarantine"` actions from older databases are
+rewritten to `type: "delete"` on upgrade (the `reason` is
+preserved), so existing rules don't break — but the behaviour
+change is significant: those rules now hard-delete instead of
+flagging. Review your rule set after upgrading from any release
+that still had the quarantine action.
 
-### `delete` 
+### `delete`
 
 Move the file to the trash directory and remove its index row.
-**Unconditional** — retired the `confirm`
-flag that used to gate hard delete vs. soft delete (the soft
-path was quarantine, which is also gone).
+**Unconditional** — there is no `confirm` flag (the soft-delete
+path went away with the quarantine workflow).
+
+The rule body that contains any `delete` action **must** also
+set `"acknowledged_destructive": true` at the rule level (not on
+the action). Without that flag the engine rejects the rule. The
+flag is forbidden on rules that don't contain a delete action.
 
 ```json
 { "type": "delete", "reason": "Plex incompatible codec" }
