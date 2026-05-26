@@ -15,9 +15,19 @@ export function AppProviders({ children }: ProvidersProps) {
       new QueryClient({
         defaultOptions: {
           queries: {
-            staleTime: 30_000,
+            // v1.11 — bump default staleTime to 60s and re-enable
+            // ``refetchOnWindowFocus``. Pre-fix the operator could
+            // close their laptop at 5 PM, reopen at 8 AM the next
+            // morning, and the dashboard would still show the
+            // overnight cache because nothing invalidated it. The
+            // 60s gate prevents focus-thrash (navigating between
+            // panels doesn't re-fetch every shared query); the
+            // focus refetch covers laptop wake / tab-switch
+            // staleness.
+            staleTime: 60_000,
             retry: 1,
-            refetchOnWindowFocus: false,
+            refetchOnWindowFocus: true,
+            refetchOnReconnect: true,
           },
         },
       }),

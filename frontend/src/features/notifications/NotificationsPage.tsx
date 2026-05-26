@@ -13,7 +13,7 @@
  *     brand SVG icons.
  */
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { PageHeader } from "@/components/shell/PageHeader";
 import { useHelpKey } from "@/hooks/useHelpKey";
@@ -44,6 +44,24 @@ export function NotificationsPage() {
     null,
   );
   const [deliveriesOpen, setDeliveriesOpen] = useState(false);
+
+  // v1.11 — the "Last delivery" tile renders ``fmtAgo`` of the
+  // most-recent delivery timestamp. Without a periodic tick, the
+  // computed memo never re-runs unless ``channels.data`` changes,
+  // so once a delivery lands the tile froze at "just now" forever
+  // (or "1 minute ago" for files refreshed off-screen). Bumping
+  // a counter every 60s forces the memo + the tile's display
+  // string to recompute against the current clock. The tick is
+  // cheap (one re-render per minute) and stops when the
+  // component unmounts.
+  const [, _setMinuteTick] = useState(0);
+  useEffect(() => {
+    const id = window.setInterval(
+      () => _setMinuteTick((t) => t + 1),
+      60_000,
+    );
+    return () => window.clearInterval(id);
+  }, []);
 
   // Stage 33 — pulse-strip totals derived directly from the
   // channels list. ``last_delivery_at`` is per-channel; the most
