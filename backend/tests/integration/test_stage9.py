@@ -8,7 +8,7 @@ Stage 05 contract:
 
   1. Rule actions: ``Delete`` is unconditional. It records the
      file's path + a reason in the evaluator result, and the
-     service layer moves the file to ``data_dir/trash/``, drops
+     service layer moves the file to ``<library_root>/.auditarr-trash/`` (v1.11), drops
      the row, and writes a ``file.deleted`` audit-log entry.
      ``Quarantine`` action and the ``confirm`` flag are gone from
      the schema; this file's validation tests pin those rejections.
@@ -221,9 +221,16 @@ async def test_service_delete_action_hard_deletes_to_trash_and_audit_logs(
     session: AsyncSession, tmp_path: Path
 ) -> None:
     """Stage 05 (v1.7) — a rule with a Delete action moves the
-    file to ``data_dir/trash/``, removes the row, and writes an
+    file to a date-bucketed trash directory inside the source
+    file's library root, removes the row, and writes an
     audit log entry tagged ``file.deleted`` with the rule's
-    reason in the metadata."""
+    reason in the metadata.
+
+    v1.11: the trash root moved from ``data_dir/trash`` (container
+    rootfs) to ``<library_root>/.auditarr-trash/`` so the underlying
+    rename is same-fs and never copies the media payload through the
+    container.
+    """
     library_root = tmp_path / "lib"
     library_root.mkdir()
     target = library_root / "junk.mkv"
@@ -276,12 +283,10 @@ async def test_service_delete_action_hard_deletes_to_trash_and_audit_logs(
 
     # Source is gone from the library.
     assert not target.exists()
-    # File is in the trash directory under data_dir.
-    from app.core.settings import get_settings
-
-    trash_root = Path(get_settings().data_dir) / "trash"
+    # File is in the per-library trash directory.
+    trash_root = library_root / ".auditarr-trash"
     assert trash_root.exists()
-    moved = list(trash_root.glob(f"{media_id}__*"))
+    moved = list(trash_root.rglob("junk.mkv"))
     assert len(moved) == 1, f"expected one trashed file, got {moved}"
     # Row is gone from the DB.
     fresh = await MediaRepository(session).get(media_id)

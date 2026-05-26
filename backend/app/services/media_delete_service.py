@@ -29,9 +29,6 @@ Each deletion emits ``media.deleted`` so the UI's
 
 from __future__ import annotations
 
-import datetime as _dt
-import shutil
-import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -40,6 +37,11 @@ from app.core.logging import get_logger
 from app.events.types import MEDIA_DELETED
 from app.services.audit_service import AuditService
 from app.services.repositories import MediaRepository
+from app.services.trash_layout import (
+    TrashCrossFsError,
+    fresh_bucket_slug,
+    move_media_to_trash,
+)
 
 if TYPE_CHECKING:
     from app.core.settings import Settings
@@ -72,16 +74,21 @@ class DeleteResult:
 class MediaDeleteOSError(Exception):
     """Raised when ``remove_from_disk=True`` and the OS rejects the
     move-to-trash. The router translates this to 422 so the operator
-    sees the actual filesystem reason (EROFS / EACCES / …) instead of
-    a generic 500.
+    sees the actual filesystem reason (EROFS / EACCES / EXDEV / …)
+    instead of a generic 500.
 
     Common causes:
-      * The media root is a read-only mount (NAS, SMB share).
+      * The library root is read-only (NAS share mounted ro).
       * The systemd unit's ProtectSystem / ReadWritePaths doesn't list
-        the mount root, so the kernel returns EROFS even on a
+        the library root, so the kernel returns EROFS even on a
         writable filesystem.
       * The auditarr user doesn't own the file or its parent
         directory and so cannot unlink it.
+      * v1.11: EXDEV — the library root is on a different filesystem
+        than the source file (rare, only happens with union mounts /
+        per-subdir bind mounts). The trash layout deliberately won't
+        copy across filesystems; the operator must reorganise the
+        library or use ``remove_from_disk=false``.
 
     Suggest in the message that the operator either fix the
     underlying permission or re-issue the delete with
@@ -100,13 +107,17 @@ class MediaDeleteOSError(Exception):
 
         code = errorcode.get(self.errno) if self.errno is not None else None
         code_str = f" ({code})" if code else ""
+        # TrashCrossFsError already carries a precise, operator-friendly
+        # message; surface that verbatim rather than wrapping it.
+        if isinstance(self.os_error, TrashCrossFsError):
+            return str(self.os_error)
         return (
             f"Could not remove {self.path!r} from disk{code_str}: "
             f"{self.os_error.strerror or self.os_error!s}. Either fix the "
-            "filesystem permission (the media's parent directory must be "
-            "writable by the auditarr user, and its mount root must appear "
-            "in the API service's ReadWritePaths), or retry the delete "
-            "with remove_from_disk=false to drop only the index row."
+            "filesystem permission (the library root must be writable by "
+            "the auditarr user, and its mount root must appear in the API "
+            "service's ReadWritePaths), or retry the delete with "
+            "remove_from_disk=false to drop only the index row."
         )
 
 
@@ -144,7 +155,7 @@ class MediaDeleteService:
             actor_id=actor_id,
             remove_from_disk=remove_from_disk,
             reason=reason,
-            bucket_dir=None,
+            bucket_slug=None,
         )
 
     async def bulk_delete(
@@ -161,12 +172,13 @@ class MediaDeleteService:
         signal a row that's already gone produces).
 
         All disk-side deletes for one bulk call share a single trash
-        bucket so the operator can recover the whole batch by moving
-        one directory.
+        bucket slug. v1.11: the bucket *directory* now lives inside
+        each file's own library root (so the rename is same-fs and
+        never copies through the container), but the slug is shared
+        so an operator viewing trash sees the whole batch grouped by
+        the same uuid even when files spanned multiple libraries.
         """
-        bucket_dir = (
-            self._allocate_bucket_dir() if remove_from_disk else None
-        )
+        bucket_slug = fresh_bucket_slug() if remove_from_disk else None
         results: list[DeleteResult] = []
         for media_id in media_ids:
             record = await self._media.get(media_id)
@@ -179,31 +191,12 @@ class MediaDeleteService:
                     actor_id=actor_id,
                     remove_from_disk=remove_from_disk,
                     reason=reason,
-                    bucket_dir=bucket_dir,
+                    bucket_slug=bucket_slug,
                 )
             )
         return results
 
     # ── Internals ──────────────────────────────────────────────
-
-    def _allocate_bucket_dir(self) -> Path:
-        """Allocate a fresh ``trash/YYYY-MM-DD/<uuid>/`` directory.
-
-        We allocate once per bulk operation (or per single delete)
-        so all files from the same operator click cluster together.
-        The uuid keeps two concurrent operators from sharing a
-        bucket — important when they have overlapping
-        ``relative_path`` values.
-        """
-        today = _dt.datetime.now(_dt.UTC).strftime("%Y-%m-%d")
-        bucket = (
-            Path(self._settings.data_dir)
-            / "trash"
-            / today
-            / str(uuid.uuid4())
-        )
-        bucket.mkdir(parents=True, exist_ok=True)
-        return bucket
 
     async def _delete_record(
         self,
@@ -212,55 +205,46 @@ class MediaDeleteService:
         actor_id: str | None,
         remove_from_disk: bool,
         reason: str | None,
-        bucket_dir: Path | None,
+        bucket_slug: str | None,
     ) -> DeleteResult:
         trash_path: Path | None = None
         moved = False
 
         if remove_from_disk:
-            bucket = bucket_dir or self._allocate_bucket_dir()
-            src = Path(record.path)
-            if src.exists():
-                # Preserve the file's library-relative path inside
-                # the bucket so the operator can find what they
-                # removed by name. ``relative_path`` is what the
-                # scanner stored when it indexed the file; it's
-                # always safe to join with the bucket root.
-                dst = bucket / (record.relative_path or src.name)
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                try:
-                    shutil.move(str(src), str(dst))
-                    trash_path = dst
-                    moved = True
-                    log.info(
-                        "media.operator_delete.moved_to_trash",
-                        media_file_id=record.id,
-                        src=str(src),
-                        dst=str(dst),
-                        actor_id=actor_id,
-                    )
-                except OSError as exc:
-                    # Filesystem-level failure: read-only mount
-                    # (EROFS — common with NAS / SMB media stores
-                    # *or* a systemd ProtectSystem= unit that didn't
-                    # list the mount in ReadWritePaths), permission
-                    # denied (the auditarr user doesn't own the file
-                    # or its parent dir), or a cross-device move that
-                    # fell back to copy+unlink and the unlink failed.
-                    # The row stays — the operator should fix the
-                    # permission and retry, or pass remove_from_disk=
-                    # false to drop only the index row.
-                    log.error(
-                        "media.operator_delete.move_failed",
-                        media_file_id=record.id,
-                        error=str(exc),
-                        errno=getattr(exc, "errno", None),
-                    )
-                    raise MediaDeleteOSError(
-                        media_id=record.id,
-                        path=record.path,
-                        os_error=exc,
-                    ) from exc
+            slug = bucket_slug or fresh_bucket_slug()
+            try:
+                outcome = move_media_to_trash(record, bucket_slug=slug)
+            except OSError as exc:
+                # v1.11 layout change: the trash dir lives inside the
+                # source file's library root, so the rename is always
+                # same-fs and the container's rootfs is never touched.
+                # Failures that land here are now: EROFS (library root
+                # is read-only), EACCES (auditarr user can't write the
+                # library root), or EXDEV (library root crosses a
+                # filesystem boundary mid-tree — rare, only union/bind
+                # mounts). All three want the same operator response:
+                # fix the perms or use index-only delete.
+                log.error(
+                    "media.operator_delete.move_failed",
+                    media_file_id=record.id,
+                    error=str(exc),
+                    errno=getattr(exc, "errno", None),
+                )
+                raise MediaDeleteOSError(
+                    media_id=record.id,
+                    path=record.path,
+                    os_error=exc,
+                ) from exc
+            if outcome.moved and outcome.dest is not None:
+                trash_path = outcome.dest
+                moved = True
+                log.info(
+                    "media.operator_delete.moved_to_trash",
+                    media_file_id=record.id,
+                    src=record.path,
+                    dst=str(outcome.dest),
+                    actor_id=actor_id,
+                )
             else:
                 # File already gone from disk. The row remains
                 # ours to remove — that's still useful (an orphan

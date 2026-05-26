@@ -1078,34 +1078,31 @@ class RulesService:
         log entry tagged ``file.deleted`` with the operator-supplied
         reason. The entry persists even if the bus event later
         fails to dispatch — the audit trail is the source of truth.
+
+        v1.11: the trash now lives inside the source file's library
+        root (``<library_root>/.auditarr-trash/<date>/<slug>/``) so
+        the rename is always same-filesystem and the container's
+        rootfs never holds a copy of the media payload. See
+        :mod:`app.services.trash_layout` for the why.
         """
-        import shutil
-        from pathlib import Path
-
-        from app.core.settings import get_settings
         from app.services.audit_service import AuditService
+        from app.services.trash_layout import (
+            fresh_bucket_slug,
+            move_media_to_trash,
+        )
 
-        settings = get_settings()
-        # ``data_dir`` is the configured runtime data path. We carve a
-        # ``trash`` subdirectory there so a misconfigured rule is
-        # always recoverable — the operator can move the file back.
-        trash_root = Path(settings.data_dir) / "trash"
-        dst_path: Path | None = None
+        dst_path = None
         try:
-            trash_root.mkdir(parents=True, exist_ok=True)
-            src = Path(media_file.path)
-            if src.exists():
-                # Avoid collisions: include the media_file.id in the
-                # destination filename so two files of the same name
-                # in different libraries don't overwrite each other.
-                dst = trash_root / f"{media_file.id}__{src.name}"
-                shutil.move(str(src), str(dst))
-                dst_path = dst
+            outcome = move_media_to_trash(
+                media_file, bucket_slug=fresh_bucket_slug()
+            )
+            if outcome.moved and outcome.dest is not None:
+                dst_path = outcome.dest
                 log.info(
                     "rules.hard_delete.moved_to_trash",
                     media_file_id=media_file.id,
-                    src=str(src),
-                    dst=str(dst),
+                    src=media_file.path,
+                    dst=str(outcome.dest),
                 )
             else:
                 log.warning(
@@ -1118,6 +1115,7 @@ class RulesService:
                 "rules.hard_delete.failed",
                 media_file_id=media_file.id,
                 error=str(exc),
+                errno=getattr(exc, "errno", None),
             )
             # Don't remove the row if we couldn't trash the file —
             # otherwise the operator loses both the file and the

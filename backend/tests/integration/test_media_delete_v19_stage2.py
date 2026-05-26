@@ -4,7 +4,12 @@ Pins:
 
   1. ``DELETE /api/v1/media/{id}`` (admin) removes the row and, when
      ``remove_from_disk=true``, moves the on-disk file to a
-     date-bucketed trash directory under ``data_dir/trash/``.
+     date-bucketed trash directory under the source file's library
+     root (``<library_root>/.auditarr-trash/<YYYY-MM-DD>/<uuid>/``).
+     v1.11: the trash root used to be ``data_dir/trash`` but that's
+     on the container's rootfs, which forced ``shutil.move`` into a
+     cross-fs copy for every NAS-backed library. The same-fs layout
+     keeps the rename atomic and the container thin.
   2. ``POST /api/v1/media/bulk-delete`` (admin) handles a list of
      ids; unknown ids land in ``not_found`` and the call still
      succeeds for the rest.
@@ -193,13 +198,18 @@ async def test_delete_one_remove_from_disk_moves_to_dated_trash(
     client: AsyncClient, tmp_path: Path
 ) -> None:
     """``remove_from_disk=true``: file ends up in
-    ``data_dir/trash/<YYYY-MM-DD>/<uuid>/<relative_path>`` and the
-    row is removed."""
+    ``<library_root>/.auditarr-trash/<YYYY-MM-DD>/<uuid>/<relative_path>``
+    and the row is removed.
+
+    v1.11: the trash root moved from ``data_dir/trash`` to the source
+    file's library root so the underlying move stays same-fs and the
+    container never holds a copy of the media payload.
+    """
     headers, _ = await _admin_headers(client)
+    library_root = tmp_path / "lib1"
     media_id, file_path = await _seed_media(
-        tmp_path / "lib1", filename="movie.mkv"
+        library_root, filename="movie.mkv"
     )
-    data_dir = client._data_dir  # type: ignore[attr-defined]
     today = _dt.datetime.now(_dt.UTC).strftime("%Y-%m-%d")
 
     r = await client.request(
@@ -213,10 +223,10 @@ async def test_delete_one_remove_from_disk_moves_to_dated_trash(
     assert body["removed_from_disk"] is True
     assert body["trash_path"] is not None
     trash_path = Path(body["trash_path"])
-    # Trash path lives under data_dir/trash/<today>/<uuid>/...
+    # Trash path lives under <library_root>/.auditarr-trash/<today>/<uuid>/...
     assert trash_path.exists()
     assert not file_path.exists()
-    rel = trash_path.relative_to(data_dir / "trash")
+    rel = trash_path.relative_to(library_root / ".auditarr-trash")
     parts = rel.parts
     assert parts[0] == today
     # Second part is a uuid bucket; we don't pin the exact value
