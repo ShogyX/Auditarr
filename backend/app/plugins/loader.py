@@ -41,6 +41,7 @@ from app.events.bus import EventBus, get_event_bus
 from app.plugins.contracts import Plugin, PluginContext, PluginManifest
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable
     from fastapi import FastAPI
 
 log = get_logger("auditarr.plugins", category="plugin")
