@@ -139,7 +139,11 @@ def test_full_chain_reaches_head_without_errors(fresh_db: Path) -> None:
     # the Files page's default ``ORDER BY severity_rank DESC``
     # pagination can use an index-supported scan instead of a
     # heap-scan-and-sort on every page load.
-    assert row[0] == "0045_media_lib_sev_rank_idx"
+    # v1.11 migration 0046 adds ``ix_audit_log_actor_occurred``
+    # so the audit viewer's ``WHERE actor_id = ? AND occurred_at
+    # BETWEEN ...`` predicate uses one composite index instead of
+    # an actor-index scan with a date-range row-by-row filter.
+    assert row[0] == "0046_audit_actor_occurred"
 
 
 def test_vt_status_column_exists(fresh_db: Path) -> None:

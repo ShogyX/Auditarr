@@ -21,6 +21,24 @@ class AuditLogEntry(Base):
     __table_args__ = (
         Index("ix_audit_log_actor_action", "actor_id", "action"),
         Index("ix_audit_log_occurred_at", "occurred_at"),
+        # v1.11 — composite index for the audit viewer's
+        # most-common predicate combination:
+        # ``WHERE actor_id = ? AND occurred_at >= ?
+        #  AND occurred_at <= ? ORDER BY id DESC``. The two
+        # single-column indexes above each cover their own
+        # predicate; without the composite the planner picks
+        # one (usually the actor index) and applies the date
+        # range as a row-by-row filter. On installs with heavy
+        # audit traffic — operator-triggered scans, rule
+        # evaluations, integration syncs — that filter scan
+        # can dominate the viewer's load time. Compound
+        # ordering ``(actor_id, occurred_at DESC)`` matches the
+        # filter + sort directly.
+        Index(
+            "ix_audit_log_actor_occurred",
+            "actor_id",
+            "occurred_at",
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
