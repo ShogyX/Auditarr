@@ -595,6 +595,68 @@ async def automation_tick(ctx: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+# ── v1.11 follow-up: arq-driven manual catalogue dispatch ─────
+async def run_catalogue_job(
+    ctx: dict[str, Any],
+    *,
+    job_kind: str,
+    args: dict[str, Any] | None = None,
+    trigger: str = "manual",
+) -> dict[str, Any]:
+    """Fire a single catalogue job from the arq worker process.
+
+    Used by the API surface so a long-running operator action
+    (e.g. ``POST /rules/libraries/evaluate-all`` against a 100k-file
+    library, ~minutes to ~hours) doesn't block the HTTP request
+    thread and time out the browser. The API enqueues this
+    function and returns immediately with the arq job id; the
+    worker dispatches via :class:`Scheduler.run_job_now` which
+    creates a :class:`JobRun` row, invokes the catalogue runner,
+    and updates the row's status on completion — exactly the
+    same audit-trail shape the seeded schedules produce.
+
+    ``ctx`` carries the worker's runtime singletons (bus,
+    registry, ffprobe). Args default to an empty dict for
+    no-arg jobs like ``evaluate_all_libraries``.
+    """
+    db = ctx["db"]
+    from app.automation.scheduler import Scheduler
+
+    async with db.session() as session:
+        scheduler = Scheduler(session=session, event_bus=ctx["bus"])
+        runner_ctx = {
+            "registry": ctx["registry"],
+            "bus": ctx["bus"],
+            "ffprobe": ctx.get("ffprobe"),
+        }
+        try:
+            run = await scheduler.run_job_now(
+                job_kind=job_kind,
+                args=dict(args or {}),
+                ctx=runner_ctx,
+                trigger=trigger,
+            )
+        except Exception as exc:  # noqa: BLE001
+            log.warning(
+                "worker.run_catalogue_job.failed",
+                job_kind=job_kind,
+                error=str(exc),
+                error_type=type(exc).__name__,
+            )
+            return {"job_kind": job_kind, "error": str(exc)}
+    log.info(
+        "worker.run_catalogue_job.done",
+        job_kind=job_kind,
+        job_run_id=run.id,
+        status=run.status,
+    )
+    return {
+        "job_kind": job_kind,
+        "job_run_id": run.id,
+        "status": run.status,
+    }
+
+
 async def optimization_tick(ctx: dict[str, Any]) -> dict[str, Any]:
     """Cron tick: run one queued optimization item per minute.
 
@@ -815,6 +877,7 @@ async def hash_pending_files_tick(
     from sqlalchemy import func as _func
     from sqlalchemy import or_ as _or
     from sqlalchemy import select as _select
+    from sqlalchemy import update as _update
 
     from app.models.media import MediaFile
     from app.services.file_hash import (
@@ -857,33 +920,34 @@ async def hash_pending_files_tick(
     queued_for_vt = 0
 
     async with db.session() as session:
-        # v1.11 follow-up — push the policy gate into SQL.
-        #
-        # Pre-fix the loop SELECTed any unhashed-non-orphan row with
-        # ``ORDER BY created_at ASC LIMIT 480`` and filtered in
-        # Python via :func:`should_auto_hash`. On the live library
-        # the 5k eligible rows are interleaved with ~90k
-        # policy-omitted media-format rows; every tick picked 480
-        # of the older omitted rows, all returned False from the
-        # policy gate, and the worker logged ``hashed=0
-        # skipped=480`` ad infinitum. The eligible newer rows
-        # never reached the window.
-        #
-        # The SQL filter below mirrors :func:`should_auto_hash` in
-        # the database so the tick only sees rows that the policy
-        # would actually accept. Result: the worker progresses
-        # through the eligible backlog at ``HASH_BATCH_SIZE``/min.
-        # The Python ``should_auto_hash`` call inside the loop is
-        # kept as a defence-in-depth (and as the source of truth
-        # if the SQL ever drifts from the helper).
+        # v1.11 follow-up — push the policy gate into SQL AND
+        # stream candidates as plain column rows (no ORM
+        # instances). The previous shape pulled
+        # ``_select(MediaFile).scalars().all()`` and iterated
+        # ORM rows; the second ``session.execute(...)`` for the
+        # VT integration row triggered an autoflush that
+        # expired every loaded row's attribute state, and the
+        # next ``mf.extension`` access in the for-loop tripped
+        # ``MissingGreenlet`` (the lazy-load needs the connection
+        # in an async context, but the attribute getter is sync).
+        # Same fault PR #125 hit in ``rules_service``; same fix.
+        # Now we SELECT only the columns we need and apply
+        # writes via raw UPDATE.
         eligibility_clauses = [_func.lower(MediaFile.category) == "unknown"]
         if configured:
             eligibility_clauses.append(
                 _func.lower(MediaFile.extension).in_(configured)
             )
-        rows = (
+        cand_rows = (
             await session.execute(
-                _select(MediaFile)
+                _select(
+                    MediaFile.id,
+                    MediaFile.path,
+                    MediaFile.extension,
+                    MediaFile.category,
+                    MediaFile.is_orphaned,
+                    MediaFile.vt_status,
+                )
                 .where(
                     MediaFile.hash_sha256.is_(None),
                     MediaFile.is_orphaned.is_(False),
@@ -892,7 +956,7 @@ async def hash_pending_files_tick(
                 .order_by(MediaFile.created_at.asc())
                 .limit(HASH_BATCH_SIZE * 4)
             )
-        ).scalars().all()
+        ).all()
 
         # Pre-import the VT plugin's enqueue helper once; the
         # per-file branch below uses it for files that pass the
@@ -921,30 +985,58 @@ async def hash_pending_files_tick(
             if isinstance(cfg, dict):
                 vt_options = cfg.get("options") if isinstance(cfg.get("options"), dict) else None
 
-        for mf in rows:
+        for cand in cand_rows:
             if hashed >= HASH_BATCH_SIZE:
                 break
+            # Plain ``Row`` — no ORM identity map, no lazy-load
+            # risk. Attribute access is pure tuple/dict lookup.
+            cand_id = cand.id
+            cand_path = cand.path
+            cand_ext = cand.extension
+            cand_cat = cand.category
+            cand_orphan = cand.is_orphaned
+            cand_vt_status = cand.vt_status
             if not should_auto_hash(
-                extension=mf.extension,
-                category=mf.category,
-                is_orphaned=mf.is_orphaned,
+                extension=cand_ext,
+                category=cand_cat,
+                is_orphaned=cand_orphan,
                 configured_extensions=configured,
             ):
                 skipped += 1
                 continue
             try:
-                digest = await compute_sha256(mf.path)
+                digest = await compute_sha256(cand_path)
             except (FileNotFoundError, PermissionError) as exc:
                 log.warning(
                     "hash_tick.failed",
-                    media_file_id=mf.id,
-                    path=mf.path,
+                    media_file_id=cand_id,
+                    path=cand_path,
                     error=str(exc),
                 )
                 failed += 1
                 continue
-            mf.hash_sha256 = digest
-            mf.hash_computed_at = _hash_utcnow()
+            await session.execute(
+                _update(MediaFile)
+                .where(MediaFile.id == cand_id)
+                .values(
+                    hash_sha256=digest,
+                    hash_computed_at=_hash_utcnow(),
+                )
+            )
+            # v1.11 follow-up — commit the UPDATE before invoking
+            # ``enqueue_for_vt_lookup``. The pre-existing enqueue
+            # helper uses the SQLite-dialect ``on_conflict_do_nothing``
+            # ``INSERT`` shape; on Postgres that raises, the generic
+            # ``except Exception`` branch in the helper triggers a
+            # ``session.rollback()``, and any pending UPDATE issued
+            # earlier in this loop iteration is silently lost. The
+            # symptom was the worker logging ``hashed=60`` every
+            # minute while ``media_files.hash_sha256`` stayed NULL —
+            # the same 60 candidates kept reappearing.
+            # Committing first persists the hash; if the enqueue
+            # later rolls back, only the queue insert is lost (and
+            # the next tick's background sweep re-enqueues).
+            await session.commit()
             hashed += 1
 
             # Hand the hash off to the VT queue when VT is enabled
@@ -953,18 +1045,17 @@ async def hash_pending_files_tick(
             # to the conservative no-tag path so we don't surprise
             # the operator with VT lookups on files they didn't
             # explicitly want scanned.
-            if vt_enabled and mf.vt_status is None:
+            if vt_enabled and cand_vt_status is None:
                 if file_passes_vt_scan_scope(
-                    extension=mf.extension,
-                    category=mf.category,
+                    extension=cand_ext,
+                    category=cand_cat,
                     tags=[],
                     vt_options=vt_options,
                 ):
                     if await enqueue_for_vt_lookup(
-                        session, media_file_id=mf.id
+                        session, media_file_id=cand_id
                     ):
                         queued_for_vt += 1
-        await session.commit()
 
     log.info(
         "hash_tick.complete",
@@ -1372,6 +1463,7 @@ class WorkerSettings:
         reap_stale_scans,
         hash_pending_files_tick,
         drain_vt_queue_tick,
+        run_catalogue_job,
     ]
     cron_jobs = [
         cron(

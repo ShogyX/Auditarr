@@ -119,8 +119,16 @@ class RuleEvaluateRuleResponse(BaseModel):
 
 
 class RuleEvaluateAllLibrariesResponse(BaseModel):
+    """v1.11 follow-up — the endpoint now enqueues an async arq
+    job instead of running inline. ``libraries_evaluated`` and
+    ``files_evaluated`` are kept for backwards compat with older
+    UI builds (they read these fields and show a toast); fresh
+    UIs should ignore the zeros and use ``job_id`` to subscribe
+    to progress via the Automation Runs surface."""
+
     libraries_evaluated: int
     files_evaluated: int
+    job_id: str | None = None
 
 
 # ── Stage 15: rule vocabulary ────────────────────────────────

@@ -7,7 +7,7 @@ from pydantic import BaseModel, ValidationError as PydanticValidationError
 from sqlalchemy import select
 
 from app.api.auth_deps import AdminUser, CurrentUser
-from app.api.dependencies import EventBusDep, RegistryDep, SessionDep
+from app.api.dependencies import EventBusDep, RedisDep, RegistryDep, SessionDep
 from app.core.exceptions import ConflictError, NotFoundError, ValidationError
 from app.core.logging import get_logger
 from app.models.rule import Rule
@@ -1168,14 +1168,50 @@ async def evaluate_library(
 )
 async def evaluate_all_libraries(
     _admin: AdminUser,
-    session: SessionDep,
-    bus: EventBusDep,
-    registry: RegistryDep,
+    redis: RedisDep,
 ) -> RuleEvaluateAllLibrariesResponse:
-    service = RulesService(session=session, event_bus=bus, registry=registry)
-    libs, files = await service.evaluate_all_libraries()
+    """v1.11 follow-up — enqueues an arq job instead of running
+    inline.
+
+    Pre-fix this handler blocked the HTTP request thread for the
+    full evaluation run. On a 100k-file install with N libraries
+    each driving Sonarr/Radarr metadata fetches per file, the
+    walk can take ~minutes to ~hours — well past every default
+    browser / proxy timeout. The UI's "Evaluate all libraries"
+    button never saw a 200; it timed out and the operator
+    assumed the trigger broke.
+
+    The work continued server-side in those cases (the request
+    was disconnected but the eval thread kept going), so the
+    operator also couldn't safely re-click without spawning a
+    second concurrent run that hammered the same Sonarr/Radarr
+    APIs.
+
+    Now we enqueue the existing ``evaluate_all_libraries``
+    catalogue job (worker side), return immediately with a
+    JobRun id, and let the UI poll the Automation Runs surface
+    for progress. Arq dedupes via the ``_job_id`` so a confused
+    operator clicking twice in the same minute collapses to one
+    run.
+    """
+    import time as _time
+
+    dedupe_id = f"evaluate-all-libraries:{int(_time.time() // 60)}"
+    job_id = await redis.enqueue(
+        "run_catalogue_job",
+        job_kind="evaluate_all_libraries",
+        args={},
+        trigger="manual",
+        _job_id=dedupe_id,
+    )
+    # v1.11 follow-up — we don't have the eval counts up front
+    # (the work runs in the worker now). Return zeros for the
+    # legacy shape so older UI builds keep parsing the
+    # response, and surface the arq job id alongside.
     return RuleEvaluateAllLibrariesResponse(
-        libraries_evaluated=libs, files_evaluated=files
+        libraries_evaluated=0,
+        files_evaluated=0,
+        job_id=job_id,
     )
 
 
