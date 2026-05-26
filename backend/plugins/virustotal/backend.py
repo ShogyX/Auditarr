@@ -280,20 +280,39 @@ def quota_snapshot(
 ) -> dict[str, Any]:
     """Read-only snapshot of the quota state. Used by the
     status endpoint to surface usage to the operator without
-    needing async coordination."""
+    needing async coordination.
+
+    v1.11 — capture every interesting field into local variables
+    BEFORE deriving any response value. The previous shape read
+    ``_quota.minute_counter`` (etc.) once per dict-key, which
+    meant ``_rotate_windows`` firing between two of the reads
+    (e.g. minute rollover while we're mid-snapshot) could expose
+    an internally inconsistent dict where the minute counter has
+    reset but the day counter still reflects pre-rollover state.
+    The race window is microseconds and CPython's GIL makes each
+    attribute read atomic on its own — bounding the cross-field
+    drift to a single instant by copying up-front is enough to
+    keep the operator's status panel coherent without converting
+    this sync helper to async (which would ripple through every
+    caller).
+    """
+    minute_used = _quota.minute_counter
+    day_used = _quota.day_counter
+    month_used = _quota.month_counter
+    last_check_at = _quota.last_check_at
     return {
-        "minute_used": _quota.minute_counter,
+        "minute_used": minute_used,
         "minute_cap": minute_cap,
-        "minute_remaining": max(0, minute_cap - _quota.minute_counter),
-        "day_used": _quota.day_counter,
+        "minute_remaining": max(0, minute_cap - minute_used),
+        "day_used": day_used,
         "day_cap": daily_cap,
-        "day_remaining": max(0, daily_cap - _quota.day_counter),
-        "month_used": _quota.month_counter,
+        "day_remaining": max(0, daily_cap - day_used),
+        "month_used": month_used,
         "month_cap": monthly_cap,
-        "month_remaining": max(0, monthly_cap - _quota.month_counter),
+        "month_remaining": max(0, monthly_cap - month_used),
         "last_check_at": (
-            _quota.last_check_at.isoformat()
-            if _quota.last_check_at is not None
+            last_check_at.isoformat()
+            if last_check_at is not None
             else None
         ),
     }
@@ -638,12 +657,24 @@ class VirusTotalProvider(IntegrationProvider):
                 detail=f"VirusTotal unreachable: {exc!s}",
             )
         if response.status_code in (401, 403):
+            # v1.11 — surface auth failures as ``error``, not
+            # ``degraded``. A bad / expired / revoked API key is
+            # an actionable configuration problem: every lookup
+            # will fail until the operator rotates the key, but
+            # the previous ``degraded`` posture caused the
+            # integrations grid to render a warning chip the
+            # operator could glance past for hours. ``error``
+            # paints the tile red and surfaces "needs attention"
+            # at the top of the dashboard so the rotation
+            # actually happens.
             return HealthReport(
-                status="degraded",
+                status="error",
                 detail=(
-                    "VirusTotal rejected the API key. Generate a fresh "
-                    "key at https://www.virustotal.com/gui/my-apikey and "
-                    "re-save the integration."
+                    "VirusTotal rejected the API key (HTTP "
+                    f"{response.status_code}). Generate a fresh "
+                    "key at https://www.virustotal.com/gui/my-apikey "
+                    "and re-save the integration — lookups will "
+                    "fail until the key is rotated."
                 ),
             )
         if response.status_code >= 400:
