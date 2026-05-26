@@ -38,9 +38,9 @@ places:
 * **Rules → Suggestions tab → Run analyzer** — same trigger, lives
   inside the Suggestions grid header.
 * **Rules page header → Re-run recommendations** — always
-  visible regardless of which Rules tab is active (the Custom +
-  Built-in tabs were merged in v1.10; the analyzer trigger is now
-  reachable from Templates and the merged Rules tab too).
+  visible regardless of which Rules tab is active, so the
+  analyzer trigger is reachable from the Templates tab and the
+  merged Rules tab too, not just from Suggestions.
 
 All three call `POST /api/v1/rules/analyze-playback/run` and
 surface a toast with the run's counts (events examined,

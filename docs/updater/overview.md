@@ -91,11 +91,11 @@ When the operator clicks **Apply** (or hits `POST /api/v1/updater/apply`):
    verifies the optional checksum, extracts to a staging dir,
    snapshots `/opt/auditarr/{backend,frontend,plugins}` to a
    rollback dir, stops services with a hard timeout, then hands
-   off to the installer from the extracted tree. v1.10+ tarballs
-   ship the installer at `scripts/install/install-bare-metal.sh`;
-   the watcher also accepts the pre-v1.10 path
+   off to the installer from the extracted tree. Tarballs ship
+   the installer at `scripts/install/install-bare-metal.sh`; the
+   watcher also accepts the legacy path
    (`install-bare-metal.sh` at the tarball root) for backward
-   compatibility.
+   compatibility with older release artifacts.
 5. The installer does what it always did: file swap, venv refresh,
    `alembic upgrade head`, `systemctl restart auditarr-api
    auditarr-worker`, and a health probe. With `--auto` set, the
@@ -226,10 +226,10 @@ previous tag and recreating the container.
   without explicit consent. Even with a passing healthcheck,
   automatic deployment of new code isn't something a self-hosted
   box should do at 3am unattended.
-- **In-container Docker apply** (removed in v1.9.1). Containers
-  recreating themselves required socket access; replacing the
-  helper-script flow with `git pull && docker compose up -d
-  --force-recreate` keeps the container's blast radius bounded.
+- **In-container Docker apply.** Containers recreating themselves
+  would require socket access; the supported flow is `git pull &&
+  docker compose up -d --force-recreate` from outside the
+  container, which keeps the container's blast radius bounded.
 - **Image signature verification.** The updater trusts the source
   the release URL (or compose file) points at. For supply-chain
   assurance, use a private mirror with checksums (and configure

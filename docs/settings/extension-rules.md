@@ -51,13 +51,11 @@ reason. This bypasses the rule engine's normal escalation —
 operators see the file flagged from the moment of scan and can
 take action via the rules page or the file detail drawer.
 
-> **Note (v1.7).** this disposition also "quarantined"
-> the file via a dedicated quarantine column. removed
-> the quarantine surface; the disposition now flags at `crit`
-> only. To take action (delete, move, etc.) write a rule that
-> matches on the `malicious-extension` tag — see
-> [rules/actions](/help/rules/actions) for the available
-> action types.
+> **Note.** This disposition flags the file at `crit` only —
+> there is no separate quarantine surface. To take action (delete,
+> move, etc.) write a rule that matches on the
+> `malicious-extension` tag; see [rules/actions](/help/rules/actions)
+> for the available action types.
 
 Use for: known-dangerous extensions on systems where executable
 content shouldn't appear (`.exe`, `.scr`, etc.).

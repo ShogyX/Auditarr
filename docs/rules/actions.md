@@ -100,9 +100,9 @@ generic format string derived from the rule name).
 
 ### `quarantine`
 
-**The `quarantine` action no longer exists.** It was retired in
-v1.7 Stage 05 along with the rest of the quarantine workflow —
-"delete means delete."
+**The `quarantine` action no longer exists.** It was retired
+along with the rest of the quarantine workflow — "delete means
+delete."
 
 If your rule used to quarantine, you have two paths now:
 
@@ -111,18 +111,18 @@ If your rule used to quarantine, you have two paths now:
  * If you want the file gone, use a `delete` action with a
  descriptive `reason`. The audit log records every removal.
 
-The 0015 migration rewrites stored `type: "quarantine"`
-actions to `type: "delete"` automatically (the `reason` is
-preserved), so existing rules don't break on upgrade — but the
-behaviour change is significant: those rules now hard-delete
-instead of flagging. Review your rule set after upgrading.
+Stored `type: "quarantine"` actions from older databases are
+rewritten to `type: "delete"` on upgrade (the `reason` is
+preserved), so existing rules don't break — but the behaviour
+change is significant: those rules now hard-delete instead of
+flagging. Review your rule set after upgrading from any release
+that still had the quarantine action.
 
 ### `delete`
 
 Move the file to the trash directory and remove its index row.
-**Unconditional** — v1.7 Stage 05 retired the `confirm` flag that
-used to gate hard delete vs. soft delete (the soft path was
-quarantine, which is also gone).
+**Unconditional** — there is no `confirm` flag (the soft-delete
+path went away with the quarantine workflow).
 
 The rule body that contains any `delete` action **must** also
 set `"acknowledged_destructive": true` at the rule level (not on
