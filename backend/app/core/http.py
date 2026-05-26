@@ -69,4 +69,22 @@ def async_client(*args: Any, **kwargs: Any) -> httpx.AsyncClient:
                 error=str(exc),
             )
             kwargs["verify"] = False
+    # v1.11 — bound the per-client connection pool. httpx's
+    # defaults are unbounded for ``max_connections``, which on
+    # an integration that flips between healthy and slow can
+    # accumulate sockets indefinitely against the upstream and
+    # exhaust local FDs. The cap below is generous enough for
+    # every parallel pattern we have today (tag sync N=20, scan
+    # ffprobe N=8, drain N=batch_size capped at ~30) yet still
+    # caps the per-client footprint to a comprehensible number.
+    # Callers that need bespoke limits can pass ``limits=...``
+    # explicitly; we only set the default.
+    kwargs.setdefault(
+        "limits",
+        httpx.Limits(
+            max_connections=64,
+            max_keepalive_connections=16,
+            keepalive_expiry=30.0,
+        ),
+    )
     return httpx.AsyncClient(*args, **kwargs)
