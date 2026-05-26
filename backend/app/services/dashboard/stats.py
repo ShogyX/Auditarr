@@ -18,7 +18,7 @@ from __future__ import annotations
 import datetime as _dt
 from dataclasses import dataclass, field
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.integration import Integration
@@ -190,38 +190,102 @@ class DashboardStats:
 
     # ── Overview ────────────────────────────────────────────────
     async def overview(self) -> DashboardOverview:
+        # v1.11 — collapse the per-table COUNT(*) round-trips into
+        # one query per table. The previous shape issued ~11
+        # sequential statements (file count, library count, two
+        # integration counts, two rule counts, severity grouped,
+        # issues_open, optimization grouped, last_scan, size_sum);
+        # SQLAlchemy AsyncSession is not concurrent-safe so we can't
+        # gather them in parallel, but we *can* compute multiple
+        # aggregates over the same table in one statement. Each
+        # table now contributes a single round trip and the totals
+        # are derived from those aggregates in Python.
         out = DashboardOverview()
 
-        out.file_count = await self._scalar_count(MediaFile)
-        out.library_count = await self._scalar_count(Library)
-        out.integration_count = await self._scalar_count(Integration)
-        out.integration_ok_count = await self._scalar_count(
-            Integration, Integration.health_status == "ok"
+        # media_files: severity buckets + size sum in one grouped
+        # query. ``file_count`` and ``total_size_bytes`` fall out of
+        # the same result, and (when a threshold is set)
+        # ``issues_open`` is computed from the buckets so we don't
+        # need a separate COUNT.
+        sev_rows = await self._session.execute(
+            select(
+                MediaFile.severity,
+                func.count(MediaFile.id),
+                func.coalesce(func.sum(MediaFile.size_bytes), 0),
+            ).group_by(MediaFile.severity)
         )
-        out.rule_count = await self._scalar_count(Rule)
-        out.rule_enabled_count = await self._scalar_count(
-            Rule, Rule.enabled.is_(True)
+        severity_counts = SeverityCounts()
+        total_size_bytes = 0
+        issues_open_threshold = (
+            0
+            if self._issue_min_rank is None
+            else self._issue_min_rank
         )
-
-        out.severity_counts = await self._severity_counts(library_id=None)
-        # Stage 4 (audit follow-up): ``issues_open`` is now computed
-        # from a configurable threshold (default ``warn`` ⇒ rank 40)
-        # rather than the legacy ``total - ok`` (which included ``info``).
-        # The threshold is whitelisted by ``dashboard_issue_min_severity``
-        # in the runtime settings schema; the API layer resolves it
-        # and passes the rank into the constructor.
+        issues_open_count = 0
+        for severity, count, size_sum in sev_rows.all():
+            count = int(count)
+            severity_counts.total += count
+            total_size_bytes += int(size_sum or 0)
+            if severity in SEVERITY_LABELS:
+                setattr(
+                    severity_counts,
+                    severity,
+                    getattr(severity_counts, severity) + count,
+                )
+            rank = (
+                SEVERITY_LEVELS.get(severity, 0)
+                if isinstance(severity, str)
+                else 0
+            )
+            if rank >= issues_open_threshold and issues_open_threshold > 0:
+                issues_open_count += count
+        out.severity_counts = severity_counts
+        out.file_count = severity_counts.total
+        out.total_size_bytes = total_size_bytes
+        # Stage 4 (audit follow-up): ``issues_open`` honours the
+        # configured threshold when one is set; without one we keep
+        # the legacy ``total - ok`` wire-format.
         if self._issue_min_rank is None:
-            # Backwards-compatible default for callers that don't
-            # opt in: anything past 'ok' (rank > 10) counts. Matches
-            # the pre-Stage-4 wire-format exactly.
             out.issues_open = (
-                out.severity_counts.total - out.severity_counts.ok
+                severity_counts.total - severity_counts.ok
             )
         else:
-            out.issues_open = await self._scalar_count(
-                MediaFile, MediaFile.severity_rank >= self._issue_min_rank
-            )
+            out.issues_open = issues_open_count
 
+        # integrations: total + ok-only in one statement.
+        int_row = await self._session.execute(
+            select(
+                func.count(Integration.id),
+                func.coalesce(
+                    func.sum(
+                        case(
+                            (Integration.health_status == "ok", 1),
+                            else_=0,
+                        )
+                    ),
+                    0,
+                ),
+            )
+        )
+        int_total, int_ok = int_row.one()
+        out.integration_count = int(int_total or 0)
+        out.integration_ok_count = int(int_ok or 0)
+
+        # rules: total + enabled-only in one statement.
+        rule_row = await self._session.execute(
+            select(
+                func.count(Rule.id),
+                func.coalesce(
+                    func.sum(case((Rule.enabled.is_(True), 1), else_=0)),
+                    0,
+                ),
+            )
+        )
+        rule_total, rule_enabled = rule_row.one()
+        out.rule_count = int(rule_total or 0)
+        out.rule_enabled_count = int(rule_enabled or 0)
+
+        out.library_count = await self._scalar_count(Library)
         out.optimization_counts = await self._optimization_counts()
 
         last_scan = await self._session.execute(
@@ -230,12 +294,6 @@ class DashboardStats:
             )
         )
         out.last_scan_at = last_scan.scalar()
-
-        # Stage 14.1: total bytes across all media files.
-        size_row = await self._session.execute(
-            select(func.coalesce(func.sum(MediaFile.size_bytes), 0))
-        )
-        out.total_size_bytes = int(size_row.scalar() or 0)
 
         return out
 
