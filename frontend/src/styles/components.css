@@ -1266,7 +1266,13 @@ select.settings-input {
   top: 0;
   right: 0;
   bottom: 0;
-  width: min(520px, 100vw);
+  /* v1.10 — was a flat min(520px, 100vw). On a 1920px display
+     that left a busy file (12 matched rules + tags + ffprobe)
+     cramped with truncated rule names. ``clamp`` scales the
+     drawer with the viewport so wider screens get more room,
+     while small screens still collapse cleanly. */
+  width: clamp(420px, 38vw, 720px);
+  max-width: 100vw;
   background: var(--surface);
   border-left: 1px solid var(--border);
   box-shadow: var(--shadow-lg);

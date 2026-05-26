@@ -641,6 +641,17 @@ class MediaRepository:
                     )
                     .join(Rule, Rule.id == RuleEvaluation.rule_id)
                     .where(RuleEvaluation.media_file_id.in_(ids))
+                    # v1.10 — only surface eval rows whose rule is
+                    # currently enabled. RuleEvaluation rows persist
+                    # for disabled rules so the per-file evaluations
+                    # endpoint can show historical context; the Files
+                    # table's Rules column should only ever show
+                    # rules that are actually firing. Without this
+                    # join filter, a disabled rule's name keeps
+                    # appearing on every file it ever matched with
+                    # no inactive indicator. Matches the detail
+                    # endpoint's behavior (api/v1/media.py:679).
+                    .where(Rule.enabled.is_(True))
                     .order_by(
                         RuleEvaluation.media_file_id,
                         RuleEvaluation.severity_rank.desc(),

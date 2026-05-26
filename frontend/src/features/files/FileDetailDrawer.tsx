@@ -261,54 +261,16 @@ export function FileDetailDrawer({ file, onClose }: FileDetailDrawerProps) {
             </div>
           ) : null}
 
-          {/* Matched rules */}
-          <div className="file-drawer-section">
-            <div className="file-drawer-section-head">
-              <span>Matched rules</span>
-              <span className="text-muted text-[11.5px] font-normal">
-                {evals.isLoading
-                  ? "loading…"
-                  : `${evals.data?.length ?? 0}`}
-              </span>
-            </div>
-            {evals.isLoading ? (
-              <div className="px-3 py-4">
-                <LoadingState label="Loading evaluations…" />
-              </div>
-            ) : (evals.data?.length ?? 0) === 0 ? (
-              <p className="px-3 py-3 text-[12.5px] text-muted italic m-0">
-                No rules matched this file. Run an evaluation, or check
-                whether any rules are enabled.
-              </p>
-            ) : (
-              <ul className="m-0 p-0 list-none">
-                {evals.data!.map((ev) => (
-                  <li
-                    key={ev.rule_id}
-                    className="flex items-center justify-between gap-2 px-3 py-2 border-t border-border first:border-t-0"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="text-[13px] truncate flex items-center gap-1.5">
-                        {ev.rule_name}
-                        {!ev.rule_enabled ? (
-                          <span
-                            className="text-[10.5px] uppercase tracking-wide text-muted-2 font-semibold"
-                            title="This rule has been disabled since the evaluation ran"
-                          >
-                            inactive
-                          </span>
-                        ) : null}
-                      </div>
-                      <div className="text-[11px] text-muted-2 font-mono">
-                        {formatActionsSummary(ev.actions_summary)}
-                      </div>
-                    </div>
-                    <Pill sev={ev.severity}>{ev.severity}</Pill>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
+          {/* Matched rules — split active vs. inactive so the
+              header count and severity pills reflect what's actually
+              firing. Inactive rows (rule disabled since the
+              evaluation ran) live behind a disclosure so the
+              historical context is preserved without polluting the
+              active surface. */}
+          <MatchedRulesSection
+            isLoading={evals.isLoading}
+            evaluations={evals.data ?? []}
+          />
 
           {/* Stage 13 (audit follow-up): tags grouped by source.
               Hidden entirely when the file has no tags — same
@@ -473,6 +435,153 @@ export function FileDetailDrawer({ file, onClose }: FileDetailDrawerProps) {
         isPending={deleteMedia.isPending}
       />
     </>
+  );
+}
+
+/**
+ * Matched-rules section with active / inactive split.
+ *
+ * Pre-v1.10 this section rendered every RuleEvaluation row the
+ * backend returned, with an inline "inactive" badge on rows whose
+ * rule had since been disabled. The header count and the severity
+ * pills both treated inactive rows as first-class matches, so a
+ * file with 6 active + 6 inactive matches read as "12 matched
+ * rules" with 12 severity pills — operators couldn't tell which
+ * severities were actually contributing to the file's rollup.
+ *
+ * The new shape:
+ *   * Header count reflects ACTIVE matches only.
+ *   * Active rows render in the main list above the fold.
+ *   * Inactive rows hide behind a "Show N inactive" disclosure so
+ *     the historical context is preserved one click away.
+ *   * When EVERY match is inactive (rule was disabled after the
+ *     evaluation ran), surface a one-line note in place of the
+ *     active list so the empty state is honest about why.
+ */
+function MatchedRulesSection({
+  isLoading,
+  evaluations,
+}: {
+  isLoading: boolean;
+  evaluations: ReadonlyArray<{
+    rule_id: string;
+    rule_name: string;
+    rule_enabled: boolean;
+    severity: string;
+    actions_summary: Record<string, unknown>;
+  }>;
+}) {
+  const [showInactive, setShowInactive] = useState(false);
+  const active = evaluations.filter((ev) => ev.rule_enabled);
+  const inactive = evaluations.filter((ev) => !ev.rule_enabled);
+
+  return (
+    <div className="file-drawer-section">
+      <div className="file-drawer-section-head">
+        <span>Matched rules</span>
+        <span className="text-muted text-[11.5px] font-normal">
+          {isLoading ? "loading…" : `${active.length}`}
+        </span>
+      </div>
+      {isLoading ? (
+        <div className="px-3 py-4">
+          <LoadingState label="Loading evaluations…" />
+        </div>
+      ) : evaluations.length === 0 ? (
+        <p className="px-3 py-3 text-[12.5px] text-muted italic m-0">
+          No rules matched this file. Run an evaluation, or check
+          whether any rules are enabled.
+        </p>
+      ) : active.length === 0 ? (
+        <p className="px-3 py-3 text-[12.5px] text-muted italic m-0">
+          No currently-enabled rules match this file.{" "}
+          {inactive.length} inactive evaluation
+          {inactive.length === 1 ? "" : "s"} preserved below.
+        </p>
+      ) : (
+        <ul className="m-0 p-0 list-none">
+          {active.map((ev) => (
+            <MatchedRuleRow key={ev.rule_id} ev={ev} inactive={false} />
+          ))}
+        </ul>
+      )}
+      {inactive.length > 0 && active.length > 0 ? (
+        <div className="border-t border-border">
+          <button
+            type="button"
+            onClick={() => setShowInactive((v) => !v)}
+            className="w-full flex items-center gap-1.5 px-3 py-2 text-[11.5px] text-muted-2 hover:text-text"
+            aria-expanded={showInactive}
+            title="Rules that matched but have since been disabled"
+          >
+            <Icon
+              name={showInactive ? "minus" : "plus"}
+              size={11}
+            />
+            <span>
+              {showInactive ? "Hide" : "Show"} {inactive.length} inactive
+              {inactive.length === 1 ? " match" : " matches"}
+            </span>
+          </button>
+          {showInactive ? (
+            <ul className="m-0 p-0 list-none">
+              {inactive.map((ev) => (
+                <MatchedRuleRow key={ev.rule_id} ev={ev} inactive={true} />
+              ))}
+            </ul>
+          ) : null}
+        </div>
+      ) : inactive.length > 0 && active.length === 0 ? (
+        // active.length === 0 case: the inline message above already
+        // told the operator why; just list the inactive rows below
+        // it so they're discoverable without a disclosure click.
+        <ul className="m-0 p-0 list-none border-t border-border">
+          {inactive.map((ev) => (
+            <MatchedRuleRow key={ev.rule_id} ev={ev} inactive={true} />
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
+function MatchedRuleRow({
+  ev,
+  inactive,
+}: {
+  ev: {
+    rule_id: string;
+    rule_name: string;
+    severity: string;
+    actions_summary: Record<string, unknown>;
+  };
+  inactive: boolean;
+}) {
+  return (
+    <li
+      className={cn(
+        "flex items-center justify-between gap-2 px-3 py-2 border-t border-border first:border-t-0",
+        inactive && "opacity-60",
+      )}
+    >
+      <div className="min-w-0 flex-1">
+        <div className="text-[13px] truncate flex items-center gap-1.5">
+          {ev.rule_name}
+          {inactive ? (
+            <span
+              className="text-[10.5px] uppercase tracking-wide text-muted-2 font-semibold"
+              title="This rule has been disabled since the evaluation ran"
+            >
+              inactive
+            </span>
+          ) : null}
+        </div>
+        <div className="text-[11px] text-muted-2 font-mono">
+          {formatActionsSummary(ev.actions_summary)}
+        </div>
+      </div>
+      <Pill sev={ev.severity}>{ev.severity}</Pill>
+    </li>
   );
 }
 
