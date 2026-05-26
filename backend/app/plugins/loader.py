@@ -22,7 +22,7 @@ import json
 import shutil
 import sys
 import zipfile
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 

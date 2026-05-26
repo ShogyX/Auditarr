@@ -57,7 +57,6 @@ from app.models.operator_context import OperatorContext
 from app.models.playback import PlaybackEvent
 from app.models.playback_device import PlaybackDevice
 from app.services.proactive.device_specs import (
-    UNKNOWN_CLIENT,
     DeviceCapability,
     match_device_spec,
 )

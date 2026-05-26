@@ -53,6 +53,8 @@ def _terminate_active_at_exit() -> None:
             if proc.returncode is None:
                 proc.terminate()
         except (ProcessLookupError, OSError):
+            # Process already exited (or its pidfile vanished
+            # under us) — the cleanup goal is achieved either way.
             pass
 
 
