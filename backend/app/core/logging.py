@@ -206,13 +206,6 @@ def _build_shared_file_handler(
     path = Path(raw_path)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        # Guard against unbounded growth without depending on
-        # external logrotate. Truncate when exceeding the bound;
-        # do this BEFORE opening the handler so the inode is
-        # preserved (truncate-in-place rather than unlink + recreate).
-        if path.exists() and path.stat().st_size > _LOG_FILE_TRUNCATE_BYTES:
-            with open(path, "r+b") as fp:
-                fp.truncate(0)
         # Touch the file so multiple processes opening concurrently
         # see a stable inode.
         path.touch(exist_ok=True)
@@ -230,8 +223,22 @@ def _build_shared_file_handler(
             structlog.processors.JSONRenderer(),
         ],
     )
-    file_handler = logging.handlers.WatchedFileHandler(
-        str(path), encoding="utf-8"
+    # v1.11 — switch from ``WatchedFileHandler`` (single growing
+    # file, truncated only on process startup) to ``RotatingFileHandler``
+    # so the live process bounds growth continuously. The pre-fix
+    # shape only ran the size check at startup, which meant a busy
+    # scan + rule-eval pass could push the file past 50MB and keep
+    # growing for days until the next deploy. The new handler
+    # rotates at 50MB with 3 backups (``auditarr.log.1``,
+    # ``.log.2``, ``.log.3``), capping disk usage at ~200MB across
+    # all rolls. The /system/logs endpoint still tails the active
+    # ``auditarr.log`` file; rotated backups stay on disk for the
+    # operator to grep manually.
+    file_handler = logging.handlers.RotatingFileHandler(
+        str(path),
+        maxBytes=_LOG_FILE_TRUNCATE_BYTES,
+        backupCount=3,
+        encoding="utf-8",
     )
     file_handler.setFormatter(formatter)
     return file_handler

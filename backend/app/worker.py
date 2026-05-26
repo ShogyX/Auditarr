@@ -1459,8 +1459,23 @@ class WorkerSettings:
     on_startup = startup
     on_shutdown = shutdown
     max_jobs = 8
-    job_timeout = int(timedelta(hours=1).total_seconds())
-    keep_result = int(timedelta(days=1).total_seconds())
+    # v1.11 — bump job_timeout from 1h to 4h. ``scan_library`` on a
+    # 500k+ file library across slow NFS can legitimately take
+    # longer than an hour; the previous timeout silently killed
+    # the worker mid-scan and left the ``ScanRun`` row at
+    # ``running`` status until the per-5-minute stale-scan reaper
+    # marked it failed — an operator who triggered a "scan now"
+    # on a big library waited up to two hours before they could
+    # try again.
+    job_timeout = int(timedelta(hours=4).total_seconds())
+    # v1.11 — keep ARQ job results for 7 days instead of 1. A
+    # scan queued at 11 PM that completes at 1 AM had its result
+    # dropped at 1 AM the next day; an operator checking the
+    # queue late on day 2 saw "queued" in the UI's cached state
+    # and would re-enqueue, doubling work. Seven days covers a
+    # weekend + the operator catching up at the start of the
+    # next week.
+    keep_result = int(timedelta(days=7).total_seconds())
 
     # arq reads ``WorkerSettings.__dict__["redis_settings"]`` directly
     # (see ``arq.worker.get_kwargs``) and passes the value to
