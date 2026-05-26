@@ -133,7 +133,17 @@ def install_middleware(app: FastAPI, settings: Settings) -> None:
         CORSMiddleware,
         allow_origins=settings.allowed_origins,
         allow_credentials=True,
-        allow_methods=["*"],
+        # v1.11 — narrow ``allow_methods`` from ``["*"]`` to the
+        # explicit verb set the API actually serves. Admin
+        # endpoints accept Bearer auth from the ``Authorization``
+        # header (not cookies) so they aren't auto-sent on a
+        # cross-origin request, but a wildcard policy still
+        # advertises every verb to misbehaving / curious clients
+        # and complicates blue/red audits of which methods the
+        # CORS policy permits. The list below covers every verb
+        # the FastAPI routers register; ``OPTIONS`` keeps the
+        # preflight contract intact.
+        allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
         allow_headers=["*"],
         expose_headers=["x-request-id", "x-response-time-ms"],
     )
