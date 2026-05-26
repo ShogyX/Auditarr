@@ -35,6 +35,16 @@ def _run_full_chain_to_head(db_path: Path) -> None:
     os.environ.setdefault(
         "AUDITARR_SECRET_KEY", "test-key-must-be-at-least-sixteen-chars"
     )
+    # v1.11 — clear the Settings cache so ``migrations/env.py`` (which
+    # calls ``get_settings()`` and overrides ``sqlalchemy.url`` with
+    # the resolved value) sees the fresh env var rather than the
+    # ``:memory:`` URL the conftest default leaks in. Without this
+    # the migration runs against ``:memory:`` and the test's
+    # ``sqlite3.connect(fresh_db)`` opens an empty file with no
+    # ``alembic_version`` table.
+    from app.core.settings import get_settings
+
+    get_settings.cache_clear()
     # Resolve alembic.ini relative to the backend dir — the test
     # may be run from any cwd.
     backend_dir = Path(__file__).resolve().parents[2]
@@ -150,7 +160,10 @@ def test_full_chain_reaches_head_without_errors(fresh_db: Path) -> None:
     # reconciliation lookup. ``ON DELETE SET NULL`` keeps the
     # event row for diagnosability while removing the broken
     # reference.
-    assert row[0] == "0047_playback_event_recon_fk"
+    # v1.11 follow-up — 0048 seeds the default ``evaluate_all_libraries``
+    # schedule so a fresh install picks up the convergence rule-eval
+    # pass without operator action.
+    assert row[0] == "0048_seed_eval_all_sched"
 
 
 def test_vt_status_column_exists(fresh_db: Path) -> None:
@@ -251,3 +264,41 @@ def test_quarantine_columns_are_gone(fresh_db: Path) -> None:
         assert forbidden not in col_names, (
             f"column {forbidden!r} still present after 0023 migration"
         )
+
+
+def test_eval_all_libraries_schedule_seeded_with_next_run_at(
+    fresh_db: Path,
+) -> None:
+    """v1.11 follow-up — migration 0048 seeds the daily
+    ``evaluate_all_libraries`` schedule. Critically the row must
+    have a non-NULL ``next_run_at``: the scheduler's ``list_due``
+    query uses ``next_run_at <= now``, and SQL NULL comparisons
+    are UNKNOWN (never true). A seeded schedule without
+    ``next_run_at`` would sit dormant forever and defeat the
+    entire rule-eval convergence fix.
+    """
+    conn = sqlite3.connect(fresh_db)
+    try:
+        rows = conn.execute(
+            "SELECT name, job_kind, cron, next_run_at, enabled "
+            "FROM schedules WHERE job_kind = 'evaluate_all_libraries'"
+        ).fetchall()
+    finally:
+        conn.close()
+    assert len(rows) == 1, (
+        f"expected exactly one evaluate_all_libraries seed; got "
+        f"{len(rows)}"
+    )
+    name, job_kind, cron, next_run_at, enabled = rows[0]
+    assert name == "Evaluate rules nightly"
+    assert job_kind == "evaluate_all_libraries"
+    assert next_run_at is not None, (
+        "next_run_at must be primed at seed time; NULL means the "
+        "scheduler will never pick this row up"
+    )
+    assert bool(enabled) is True
+    # Cron payload is the JSON shape the scheduler expects.
+    import json as _json
+
+    parsed = _json.loads(cron)
+    assert parsed == {"hour": 2, "minute": 0}

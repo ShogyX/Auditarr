@@ -55,6 +55,7 @@ on a fixture row."
 from __future__ import annotations
 
 import asyncio
+import json
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -164,6 +165,151 @@ class _QuotaState:
 _quota = _QuotaState()
 
 
+# v1.11 follow-up — Redis-backed state shared between the arq
+# worker process (which fires every lookup) and the gunicorn API
+# process (which reads the snapshot for the Integrations page).
+#
+# The in-process ``_quota`` above stays as the worker's atomic
+# increment surface; we mirror a JSON snapshot to Redis after
+# every successful increment so the API process has something to
+# render. ``_RATE_LIMIT_KEY`` carries the "rate-limited until UTC
+# midnight" timestamp set when VT returns 429.
+_REDIS_SNAPSHOT_KEY = "vt:quota:snapshot"
+_REDIS_RATE_LIMIT_KEY = "vt:quota:rate_limited_until"
+
+# v1.11 follow-up — in-memory mirror of the rate-limit timestamp.
+# In production both API and worker processes have a shared Redis
+# so the Redis key is the source of truth. In tests Redis may be
+# absent / unreachable, so we also keep the timestamp in module
+# state — same-process unit tests still see the backoff after
+# ``lookup_by_hash`` records a 429. Reset by
+# :func:`reset_quota_for_tests`.
+_rate_limit_until_inproc: datetime | None = None
+
+
+async def _redis_client_or_none() -> Any:
+    """Lazily resolve the singleton Redis client. Returns ``None``
+    in test environments where redis isn't reachable so callers
+    can degrade gracefully (worker continues, API falls back to
+    the in-process snapshot)."""
+    try:
+        from app.storage.cache import get_redis
+
+        client = get_redis()
+        if client is None:
+            return None
+        # ``get_redis()`` returns a wrapper; the underlying async
+        # redis client is on ``_redis`` once connected.
+        await client.connect()
+        return client._redis  # noqa: SLF001
+    except Exception:  # noqa: BLE001
+        return None
+
+
+async def _publish_snapshot_to_redis(snapshot: dict[str, Any]) -> None:
+    """Best-effort write of the current quota snapshot. Failures
+    are swallowed — Redis being down should not fail a lookup."""
+    client = await _redis_client_or_none()
+    if client is None:
+        return
+    try:
+        await client.set(_REDIS_SNAPSHOT_KEY, json.dumps(snapshot))
+    except Exception:  # noqa: BLE001
+        return
+
+
+async def _read_snapshot_from_redis() -> dict[str, Any] | None:
+    """Read the most recently published snapshot. Returns ``None``
+    when Redis is unreachable or the key hasn't been written yet."""
+    client = await _redis_client_or_none()
+    if client is None:
+        return None
+    try:
+        raw = await client.get(_REDIS_SNAPSHOT_KEY)
+        if raw is None:
+            return None
+        if isinstance(raw, bytes):
+            raw = raw.decode("utf-8")
+        return json.loads(raw)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _next_utc_midnight(now: datetime) -> datetime:
+    """Return the next UTC midnight strictly after ``now``."""
+    return (now + timedelta(days=1)).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+
+
+async def _read_rate_limit_until() -> datetime | None:
+    """Return the rate-limit expiry timestamp, or ``None`` when no
+    backoff is active.
+
+    Checks Redis first (cross-process source of truth) and falls
+    back to the in-process mirror so the worker still honours its
+    own most-recent 429 even if Redis is temporarily unavailable.
+    """
+    client = await _redis_client_or_none()
+    if client is not None:
+        try:
+            raw = await client.get(_REDIS_RATE_LIMIT_KEY)
+            if raw is not None:
+                if isinstance(raw, bytes):
+                    raw = raw.decode("utf-8")
+                parsed = datetime.fromisoformat(raw)
+                if parsed.tzinfo is None:
+                    parsed = parsed.replace(tzinfo=UTC)
+                return parsed
+        except Exception:  # noqa: BLE001
+            pass
+    if _rate_limit_until_inproc is not None:
+        if _rate_limit_until_inproc > datetime.now(UTC):
+            return _rate_limit_until_inproc
+    return None
+
+
+async def clear_rate_limit() -> bool:
+    """v1.11 follow-up — operator escape hatch for the 429 backoff.
+
+    Clears both the in-process mirror and the Redis-backed
+    ``vt:quota:rate_limited_until`` key so the next drain tick
+    resumes consuming the queue. Returns ``True`` when at least
+    one source had a backoff set (i.e. the action did something).
+    """
+    global _rate_limit_until_inproc
+    had_inproc = _rate_limit_until_inproc is not None
+    _rate_limit_until_inproc = None
+    had_redis = False
+    client = await _redis_client_or_none()
+    if client is not None:
+        try:
+            removed = await client.delete(_REDIS_RATE_LIMIT_KEY)
+            had_redis = bool(removed)
+        except Exception:  # noqa: BLE001
+            pass
+    return had_inproc or had_redis
+
+
+async def _set_rate_limit_until(until: datetime) -> None:
+    """Persist the backoff expiry to Redis with an automatic TTL
+    that matches the wall-clock window so we can never leak a
+    stale block past its expiry. Also caches in-process so
+    same-process tests + Redis-down scenarios still honour the
+    backoff."""
+    global _rate_limit_until_inproc
+    _rate_limit_until_inproc = until
+    client = await _redis_client_or_none()
+    if client is None:
+        return
+    try:
+        delta = until - datetime.now(UTC)
+        ttl = max(1, int(delta.total_seconds()))
+        await client.set(_REDIS_RATE_LIMIT_KEY, until.isoformat(), ex=ttl)
+    except Exception:  # noqa: BLE001
+        return
+
+
 def _rotate_windows(state: _QuotaState, now: datetime) -> None:
     """Advance window counters that have rolled over.
 
@@ -206,15 +352,32 @@ async def _check_and_increment_quota(
     Returns ``(True, None)`` when the caller may proceed.
     Returns ``(False, window_name)`` when at least one window
     is exhausted; ``window_name`` is ``"minute"``, ``"day"``,
-    or ``"month"`` so the caller can surface which limit hit.
+    ``"month"``, or ``"rate_limited"`` so the caller can surface
+    which limit hit.
 
     When a window is freshly exhausted (the first call that
     hits the cap), fires the ``virustotal.quota_exhausted``
     event on the bus. Subsequent calls within the same window
     don't re-fire — operators only need one notification per
     window.
+
+    v1.11 follow-up — also honours the Redis-backed
+    ``vt:quota:rate_limited_until`` key set by the 429 handler
+    in :func:`lookup_by_hash`. While that timestamp is in the
+    future the function short-circuits without touching the
+    counters, which prevents the worker from burning attempt-
+    count retries against an exhausted upstream key.
     """
     now = datetime.now(UTC)
+
+    # v1.11 follow-up — 429 backoff gate. VT's free tier has a
+    # hard daily ceiling that's lower than our internal day_cap;
+    # when VT starts returning 429 we stop calling until next
+    # UTC midnight (when VT's day window also rolls over).
+    rate_limit_until = await _read_rate_limit_until()
+    if rate_limit_until is not None and now < rate_limit_until:
+        return False, "rate_limited"
+
     async with _quota.lock:
         _rotate_windows(_quota, now)
 
@@ -273,60 +436,132 @@ async def _check_and_increment_quota(
         _quota.day_counter += 1
         _quota.month_counter += 1
         _quota.last_check_at = now
-        return True, None
+        snapshot = {
+            "minute_used": _quota.minute_counter,
+            "minute_cap": minute_cap,
+            "minute_remaining": max(
+                0, minute_cap - _quota.minute_counter
+            ),
+            "day_used": _quota.day_counter,
+            "day_cap": daily_cap,
+            "day_remaining": max(0, daily_cap - _quota.day_counter),
+            "month_used": _quota.month_counter,
+            "month_cap": monthly_cap,
+            "month_remaining": max(
+                0, monthly_cap - _quota.month_counter
+            ),
+            "last_check_at": now.isoformat(),
+        }
+    # v1.11 follow-up — publish AFTER the lock so the Redis
+    # round-trip doesn't widen the critical section. The
+    # snapshot is point-in-time and may briefly lag by one
+    # in-flight increment; the API only renders this once per
+    # status poll so the slight latency is invisible.
+    await _publish_snapshot_to_redis(snapshot)
+    return True, None
 
 
-def quota_snapshot(
+async def quota_snapshot(
     *,
     minute_cap: int = VT_MINUTE_CEILING,
     daily_cap: int = VT_DAILY_CEILING_DEFAULT,
     monthly_cap: int = VT_MONTHLY_CEILING_DEFAULT,
 ) -> dict[str, Any]:
     """Read-only snapshot of the quota state. Used by the
-    status endpoint to surface usage to the operator without
-    needing async coordination.
+    status endpoint to surface usage to the operator.
 
-    v1.11 — capture every interesting field into local variables
-    BEFORE deriving any response value. The previous shape read
-    ``_quota.minute_counter`` (etc.) once per dict-key, which
-    meant ``_rotate_windows`` firing between two of the reads
-    (e.g. minute rollover while we're mid-snapshot) could expose
-    an internally inconsistent dict where the minute counter has
-    reset but the day counter still reflects pre-rollover state.
-    The race window is microseconds and CPython's GIL makes each
-    attribute read atomic on its own — bounding the cross-field
-    drift to a single instant by copying up-front is enough to
-    keep the operator's status panel coherent without converting
-    this sync helper to async (which would ripple through every
-    caller).
+    v1.11 follow-up — reads the snapshot from Redis first. The
+    arq worker process publishes a fresh snapshot to
+    ``vt:quota:snapshot`` after every successful increment so
+    the gunicorn API process (which runs ``_quota`` as its own
+    in-process singleton with all-zero counters) has something
+    accurate to render. When Redis is unreachable (or no
+    snapshot has ever been published, e.g. on a fresh install)
+    we fall back to the in-process state — the same answer as
+    before, kept for tests + the cold-start case.
+
+    Also surfaces ``rate_limited_until`` from the 429 backoff
+    key so the UI can render an explicit "VirusTotal is
+    rate-limiting us until <time> UTC" badge instead of just
+    showing zeros.
     """
-    minute_used = _quota.minute_counter
-    day_used = _quota.day_counter
-    month_used = _quota.month_counter
-    last_check_at = _quota.last_check_at
-    return {
-        "minute_used": minute_used,
-        "minute_cap": minute_cap,
-        "minute_remaining": max(0, minute_cap - minute_used),
-        "day_used": day_used,
-        "day_cap": daily_cap,
-        "day_remaining": max(0, daily_cap - day_used),
-        "month_used": month_used,
-        "month_cap": monthly_cap,
-        "month_remaining": max(0, monthly_cap - month_used),
-        "last_check_at": (
-            last_check_at.isoformat()
-            if last_check_at is not None
-            else None
-        ),
-    }
+    redis_snap = await _read_snapshot_from_redis()
+    out: dict[str, Any] | None = None
+    if isinstance(redis_snap, dict):
+        # v1.11 follow-up — defend against a corrupt / poisoned
+        # Redis blob. The snapshot is operator-readable on the
+        # Integrations page and anything that 500s the status
+        # endpoint takes the dashboard down. If coercion fails,
+        # fall through to the in-process state.
+        try:
+            minute_used = int(redis_snap.get("minute_used", 0))
+            day_used = int(redis_snap.get("day_used", 0))
+            month_used = int(redis_snap.get("month_used", 0))
+            last_check_at = redis_snap.get("last_check_at")
+            out = {
+                "minute_used": minute_used,
+                "minute_cap": minute_cap,
+                "minute_remaining": max(0, minute_cap - minute_used),
+                "day_used": day_used,
+                "day_cap": daily_cap,
+                "day_remaining": max(0, daily_cap - day_used),
+                "month_used": month_used,
+                "month_cap": monthly_cap,
+                "month_remaining": max(0, monthly_cap - month_used),
+                "last_check_at": (
+                    last_check_at
+                    if isinstance(last_check_at, str) or last_check_at is None
+                    else None
+                ),
+            }
+        except (TypeError, ValueError):
+            out = None
+    if out is None:
+        # Fallback path — in-process snapshot. Capture every
+        # field into a local up-front so the dict is
+        # internally consistent even if a window rotation
+        # fires mid-read (see the pre-1.11 race fix).
+        minute_used = _quota.minute_counter
+        day_used = _quota.day_counter
+        month_used = _quota.month_counter
+        last_check_at = _quota.last_check_at
+        out = {
+            "minute_used": minute_used,
+            "minute_cap": minute_cap,
+            "minute_remaining": max(0, minute_cap - minute_used),
+            "day_used": day_used,
+            "day_cap": daily_cap,
+            "day_remaining": max(0, daily_cap - day_used),
+            "month_used": month_used,
+            "month_cap": monthly_cap,
+            "month_remaining": max(0, monthly_cap - month_used),
+            "last_check_at": (
+                last_check_at.isoformat()
+                if last_check_at is not None
+                else None
+            ),
+        }
+
+    # v1.11 follow-up — rate-limited-until surface for the UI.
+    rate_limit_until = await _read_rate_limit_until()
+    out["rate_limited_until"] = (
+        rate_limit_until.isoformat() if rate_limit_until is not None else None
+    )
+    return out
 
 
 def reset_quota_for_tests() -> None:
     """Test-only helper called by the autouse fixture in
     conftest (addendum C.5). Zeroes every window counter +
     last_check_at + the per-window alert flags. NOT exported
-    via __all__ — tests reach for it explicitly."""
+    via __all__ — tests reach for it explicitly.
+
+    v1.11 follow-up — the Redis-backed snapshot and rate-limit
+    keys live in a separate process for normal operation, but
+    tests sometimes run with a real (test-database 15) Redis
+    attached. Best-effort drop those keys too so a previous
+    test run can't leak state into the next.
+    """
     now = datetime.now(UTC)
     _quota.minute_counter = 0
     _quota.minute_window_started = now
@@ -338,6 +573,38 @@ def reset_quota_for_tests() -> None:
     _quota.month_window = (now.year, now.month)
     _quota.month_quota_alerted = False
     _quota.last_check_at = None
+    # Clear the in-process rate-limit mirror so a previous test's
+    # 429 doesn't leak into the next.
+    global _rate_limit_until_inproc
+    _rate_limit_until_inproc = None
+    # Best-effort wipe of the cross-process keys. Async work
+    # inside a sync helper — schedule on whichever loop is
+    # current and swallow if there isn't one (e.g. when called
+    # from a sync test fixture before the event loop spins up).
+    try:
+        loop = asyncio.get_running_loop()
+        loop.create_task(_drop_cross_process_keys())
+    except RuntimeError:
+        # No running loop — fall back to a blocking run if one
+        # can be spun up briefly. Tests that call this from a
+        # sync fixture exercise this path.
+        try:
+            asyncio.run(_drop_cross_process_keys())
+        except Exception:  # noqa: BLE001
+            pass
+    except Exception:  # noqa: BLE001
+        pass
+
+
+async def _drop_cross_process_keys() -> None:
+    client = await _redis_client_or_none()
+    if client is None:
+        return
+    try:
+        await client.delete(_REDIS_SNAPSHOT_KEY)
+        await client.delete(_REDIS_RATE_LIMIT_KEY)
+    except Exception:  # noqa: BLE001
+        return
 
 
 # ── Lookup logic ─────────────────────────────────────────────────
@@ -371,6 +638,7 @@ async def lookup_by_hash(
     sha256: str,
     daily_quota: int = VT_DAILY_CEILING_DEFAULT,
     monthly_quota: int = VT_MONTHLY_CEILING_DEFAULT,
+    minute_cap: int = VT_MINUTE_CEILING,
     timeout: float = 10.0,
     event_bus: EventBus | None = None,
 ) -> dict[str, Any] | None:
@@ -384,11 +652,18 @@ async def lookup_by_hash(
 
     Fires ``virustotal.result`` on the event bus with the
     outcome so the rule engine + audit log can react.
+
+    v1.11 follow-up — ``minute_cap`` is configurable so the
+    drain caller can plumb the integration's
+    ``lookups_per_minute`` option through instead of always
+    using the free-tier 4/min ceiling. A 429 from VT trips the
+    Redis-backed backoff key that suspends every subsequent
+    call (worker + manual drain) until the next UTC midnight.
     """
     if not api_key or not sha256:
         return None
     allowed, exhausted_window = await _check_and_increment_quota(
-        minute_cap=VT_MINUTE_CEILING,
+        minute_cap=minute_cap,
         daily_cap=daily_quota,
         monthly_cap=monthly_quota,
         event_bus=event_bus,
@@ -433,11 +708,37 @@ async def lookup_by_hash(
         # sees this via the healthcheck endpoint instead.
         return None
     if response.status_code == 429:
-        # VT applied its own rate limit. Don't persist; let the
-        # caller retry later. The 429 is independent from our
-        # internal quota state (it can fire even when our
-        # counters say there's room — VT's server-side count
-        # may differ slightly).
+        # VT applied its own rate limit. v1.11 follow-up — VT's
+        # 429 means we've blown its daily ceiling (the public
+        # API's free-tier is 500/day on a single key but the
+        # actual limits drift). The previous shape returned
+        # None per-call and the drain would just keep firing
+        # 4/min for the next 24 hours; the operator saw
+        # "API key accepted" on the dashboard the whole time.
+        #
+        # New behaviour: suspend every subsequent lookup until
+        # next UTC midnight (when VT's day window also resets),
+        # emit a structured event so the UI can surface the
+        # backoff, and let ``drain_vt_queue`` see ``None`` and
+        # leave the queue row untouched until the backoff
+        # expires.
+        next_reset = _next_utc_midnight(datetime.now(UTC))
+        await _set_rate_limit_until(next_reset)
+        if event_bus is not None:
+            await event_bus.publish(
+                DomainEvent(
+                    name="virustotal.rate_limited",
+                    source="virustotal",
+                    payload={
+                        "rate_limited_until": next_reset.isoformat(),
+                        "reason": "vt_server_429",
+                    },
+                )
+            )
+        log.warning(
+            "vt.rate_limited",
+            rate_limited_until=next_reset.isoformat(),
+        )
         return None
     if response.status_code >= 400:
         return None
@@ -895,10 +1196,25 @@ async def drain_vt_queue(
         "skipped_missing_file": 0,
         "skipped_missing_hash": 0,
         "skipped_quota_exhausted": 0,
+        "skipped_rate_limited": 0,
         "attempts_incremented": 0,
         "rows_abandoned_max_attempts": 0,
         "rows_deleted_after_lookup": 0,
     }
+
+    # v1.11 follow-up — bail early if the rate-limit backoff is
+    # active. Without this guard the drain would iterate every
+    # queued row, get ``None`` from each ``lookup_by_hash`` (the
+    # backoff gate short-circuits before any HTTP call), bump
+    # ``attempt_count`` per row, and after five ticks abandon
+    # the entire queue — at 4/min that wipes ~1100 queued items
+    # per day of backoff. Skipping the drain entirely keeps the
+    # queue intact so it resumes draining cleanly the moment
+    # the backoff key expires at next UTC midnight.
+    rate_limit_until = await _read_rate_limit_until()
+    if rate_limit_until is not None:
+        counters["skipped_rate_limited"] = 1
+        return counters
 
     # FIFO drain — oldest entries first via the
     # ix_vt_queue_enqueued_at index.
@@ -935,15 +1251,24 @@ async def drain_vt_queue(
             )
             continue
 
-        counters["looked_up"] += 1
         result = await lookup_by_hash(
             api_key=api_key,
             sha256=media.hash_sha256,
             daily_quota=daily_quota,
             monthly_quota=monthly_quota,
+            # v1.11 follow-up — honour the operator's
+            # ``lookups_per_minute`` (passed in as ``batch_size``)
+            # instead of the hardcoded 4/min free-tier ceiling.
+            minute_cap=batch_size,
             timeout=timeout,
             event_bus=event_bus,
         )
+        # v1.11 follow-up — count only attempts that actually
+        # reached VT. Pre-fix this counter incremented BEFORE the
+        # call so quota-skipped + backed-off ticks were tallied
+        # too, which made the "looked_up" metric meaningless.
+        if result is not None:
+            counters["looked_up"] += 1
 
         if result is None:
             # Transient error / quota exhausted / auth error.

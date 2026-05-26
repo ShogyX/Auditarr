@@ -317,6 +317,11 @@ class Settings(BaseSettings):
         "docm,dotm,xlsm,xltm,pptm,potm,ppam,xlam,"
         "swf,jnlp,scf,url,lnk,reg"
     )
+    # v1.11 — operator pause flag for the background hash worker.
+    # When True the tick exits immediately. Pairs with the run-now
+    # endpoint so operators can clear a backlog on demand without
+    # leaving the worker enabled.
+    hash_worker_paused: bool = False
 
     # ── Webhook notification tunables (Stage 21) ──────────────
     # Default HTTP timeout when delivering a webhook notification.

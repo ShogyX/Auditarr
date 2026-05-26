@@ -479,6 +479,15 @@ class DashboardStats:
         section the rows. We deliberately ship both video_codec and
         container groupings in one response — they're cheap
         aggregations and the dashboard renders them together.
+
+        v1.11 — both groupings are scoped to ``category == "media"``
+        rows. Sidecar files (subtitle / image / metadata / junk)
+        have NULL ``video_codec`` and NULL ``container``, so the
+        previous unscoped aggregation produced an "unknown" bucket
+        dominated by sidecars (~85% in production), which made the
+        card useless. Matches the scoping
+        :class:`LibraryCompositionService.build` already uses for
+        the codec-mix card.
         """
         out: list[CategoryBreakdown] = []
         for column, group in (
@@ -491,6 +500,7 @@ class DashboardStats:
                     func.count(MediaFile.id),
                     func.coalesce(func.sum(MediaFile.size_bytes), 0),
                 )
+                .where(MediaFile.category == "media")
                 .group_by(column)
                 .order_by(func.coalesce(func.sum(MediaFile.size_bytes), 0).desc())
                 .limit(limit)

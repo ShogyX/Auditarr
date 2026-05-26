@@ -262,6 +262,71 @@ async def test_categories_requires_auth(client: AsyncClient) -> None:
 
 
 @pytest.mark.asyncio
+async def test_categories_excludes_non_media_rows(client: AsyncClient) -> None:
+    """v1.11 — sidecar files (subtitle / image / metadata / junk)
+    have NULL video_codec AND NULL container, so an unfiltered
+    aggregation dumps them all into the "unknown" bucket. The
+    fix scopes the codec / container queries to
+    ``category == "media"`` rows.
+
+    Seed one subtitle row alongside the standard media set and
+    assert it doesn't inflate either group's "unknown" bucket.
+    """
+    await _seed_library()
+    now = utcnow()
+    async with get_database().session() as sess:
+        from sqlalchemy import select as _select
+        lib_id = (
+            await sess.execute(_select(Library.id).limit(1))
+        ).scalar_one()
+        sess.add(
+            MediaFile(
+                library_id=lib_id,
+                path="/data/a.en.srt",
+                relative_path="a.en.srt",
+                filename="a.en.srt",
+                extension="srt",
+                size_bytes=10_000,
+                mtime=now,
+                category="subtitle",  # ← sidecar
+                severity="ok",
+                severity_rank=10,
+                video_codec=None,
+                container=None,
+                has_subtitles=False,
+                seen_at=now,
+                is_orphaned=False,
+            )
+        )
+        await sess.commit()
+
+    headers = await _user_headers(client)
+    response = await client.get("/api/v1/dashboard/categories", headers=headers)
+    rows = response.json()
+
+    # The subtitle row's NULL container is already collapsed into
+    # "unknown" by the existing test; without the category filter
+    # it would be a count of 2 (one media av1 with NULL container
+    # + one subtitle). With the filter it should stay at 1.
+    container_unknown = next(
+        (r for r in rows if r["group"] == "container" and r["key"] == "unknown"),
+        None,
+    )
+    assert container_unknown is not None
+    assert container_unknown["file_count"] == 1, (
+        "subtitle sidecar with NULL container leaked into the "
+        "container 'unknown' bucket"
+    )
+    # video_codec has no "unknown" because all three seeded media
+    # files have a codec set — the subtitle's NULL must not appear.
+    video_keys = {r["key"] for r in rows if r["group"] == "video_codec"}
+    assert "unknown" not in video_keys, (
+        "subtitle sidecar with NULL video_codec leaked into the "
+        "video_codec 'unknown' bucket"
+    )
+
+
+@pytest.mark.asyncio
 async def test_categories_non_admin_can_read(client: AsyncClient) -> None:
     """Composition isn't admin-only. Confirmed explicitly because the
     audit team will want to see codec breakdowns without elevated rights."""

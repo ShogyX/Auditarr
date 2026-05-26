@@ -101,3 +101,122 @@ async def test_lookup_returns_none_when_quota_exhausted() -> None:
         api_key="key", sha256="c" * 64, daily_quota=3
     )
     assert result is None
+
+
+# ── v1.11 follow-up — 429 backoff + minute_cap plumbing ────────
+
+
+@pytest.mark.asyncio
+async def test_429_response_suspends_further_lookups_until_midnight(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When VT returns 429, the rate-limit backoff key is set to
+    next UTC midnight and every subsequent ``lookup_by_hash`` call
+    short-circuits without hitting the network until the key
+    expires."""
+    from datetime import datetime, timedelta, UTC
+
+    reset_quota_for_tests()
+
+    # First call: VT returns 429. Plugin must set the backoff key
+    # and return None.
+    real_init = httpx.AsyncClient.__init__
+
+    def patched_429(self, *args, **kwargs):
+        kwargs.setdefault("transport", _mock_transport(429))
+        real_init(self, *args, **kwargs)
+
+    monkeypatch.setattr(httpx.AsyncClient, "__init__", patched_429)
+    first = await lookup_by_hash(
+        api_key="key", sha256="d" * 64, daily_quota=500
+    )
+    assert first is None
+
+    # Now monkeypatch a 200 transport — if the backoff didn't fire
+    # the second call would succeed; instead it must return None.
+    body_200 = {
+        "data": {
+            "attributes": {
+                "last_analysis_stats": {
+                    "malicious": 0,
+                    "suspicious": 0,
+                    "harmless": 50,
+                    "undetected": 5,
+                }
+            }
+        }
+    }
+
+    def patched_200(self, *args, **kwargs):
+        kwargs.setdefault("transport", _mock_transport(200, body_200))
+        real_init(self, *args, **kwargs)
+
+    monkeypatch.setattr(httpx.AsyncClient, "__init__", patched_200)
+    second = await lookup_by_hash(
+        api_key="key", sha256="e" * 64, daily_quota=500
+    )
+    # If 429-backoff worked, the 200 transport is never invoked
+    # and we get None. If the backoff is broken this returns a
+    # parsed result.
+    assert second is None, (
+        "lookup_by_hash should short-circuit after a 429; got "
+        f"{second!r} instead — the backoff key is not in effect"
+    )
+
+    # Sanity: the quota_snapshot surfaces the backoff timestamp
+    # so the UI can render an explicit badge.
+    from app.services.virustotal import quota_snapshot
+
+    snap = await quota_snapshot()
+    assert snap.get("rate_limited_until") is not None
+    parsed = datetime.fromisoformat(snap["rate_limited_until"])
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    # Backoff must end at next UTC midnight, never further out.
+    assert parsed > datetime.now(UTC)
+    assert parsed <= datetime.now(UTC) + timedelta(hours=24, minutes=1)
+
+
+@pytest.mark.asyncio
+async def test_minute_cap_plumbs_through_to_quota_check(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The operator's ``lookups_per_minute`` (passed through as
+    ``minute_cap``) gates per-minute spend instead of the
+    hardcoded free-tier 4/min ceiling. Set ``minute_cap=2`` and
+    burn 2 calls; the 3rd must return None."""
+    reset_quota_for_tests()
+
+    body_200 = {
+        "data": {
+            "attributes": {
+                "last_analysis_stats": {
+                    "malicious": 0,
+                    "suspicious": 0,
+                    "harmless": 50,
+                    "undetected": 5,
+                }
+            }
+        }
+    }
+    real_init = httpx.AsyncClient.__init__
+
+    def patched(self, *args, **kwargs):
+        kwargs.setdefault("transport", _mock_transport(200, body_200))
+        real_init(self, *args, **kwargs)
+
+    monkeypatch.setattr(httpx.AsyncClient, "__init__", patched)
+
+    first = await lookup_by_hash(
+        api_key="key", sha256="f" * 64, daily_quota=500, minute_cap=2
+    )
+    second = await lookup_by_hash(
+        api_key="key", sha256="0" * 64, daily_quota=500, minute_cap=2
+    )
+    third = await lookup_by_hash(
+        api_key="key", sha256="1" * 64, daily_quota=500, minute_cap=2
+    )
+    assert first is not None
+    assert second is not None
+    # Per-minute window full at 2; third call exhausted.
+    assert third is None
