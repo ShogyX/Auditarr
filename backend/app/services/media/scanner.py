@@ -23,6 +23,7 @@ from app.events.bus import EventBus
 from app.models.library import Library
 from app.models.media import MediaFile
 from app.models.scan_run import ScanRun
+from app.rules.schema import SEVERITY_LEVELS
 from app.services.media.classifier import ClassifyResult, classify, should_probe
 from app.services.media.ffprobe import FfprobeResult, FfprobeService
 from app.services.repositories import (
@@ -353,40 +354,43 @@ class Scanner:
                 # apply the remaining three extension-rule dispositions
                 # BEFORE the upsert so the row lands with the right
                 # initial state:
-                #   - ``malicious``  → severity=crit. Stage 05 retired
+                #   - ``malicious``  → severity=crit (canonical
+                #                       rank=100). Stage 05 retired
                 #                       the quarantine flag (Section
                 #                       A.0 — "delete means delete");
-                #                       the row's ``crit`` severity is
-                #                       what surfaces the file to the
-                #                       operator now. Operators who
-                #                       want auto-delete on malicious
-                #                       extensions write a rule that
-                #                       matches ``severity eq crit``
-                #                       AND ``tags contains malicious``
-                #                       and applies a Delete action.
-                #   - ``accepted``   → severity capped at ok (the
-                #                       rule engine still re-runs but
-                #                       won't escalate this row)
-                #   - ``stats_only`` → indexed (so dashboard counts
-                #                       see it) but flagged so the
-                #                       rule engine + notifier skip
-                #                       further escalation. We use
-                #                       ``severity=info`` so the row
-                #                       doesn't get a warn/high badge.
+                #                       the row's ``crit`` severity
+                #                       is what surfaces the file to
+                #                       the operator now. Operators
+                #                       who want auto-delete on
+                #                       malicious extensions write a
+                #                       rule that matches ``severity
+                #                       eq crit`` AND ``tags contains
+                #                       malicious`` and applies a
+                #                       Delete action.
+                #   - ``accepted`` / ``stats_only`` — DO NOT touch
+                #     severity. v1.11 follow-up: the previous
+                #     implementation stamped ``severity=info,
+                #     rank=1`` on every ``stats_only`` row and
+                #     ``rank=0`` on every ``accepted`` row, which
+                #     surfaced 17k+ subtitle files as "info" in the
+                #     Files page with no rule attached — exactly
+                #     the noise we tried to avoid. The disposition
+                #     is informational; severity is rule-driven.
+                #     Both branches leave the model default
+                #     (``severity='ok'``, ``rank=10``) in place so
+                #     the rule engine remains the single source of
+                #     truth for the severity column.
                 # The rule engine's existing aggregation honours
                 # explicit severity values set here.
                 if disposition == "malicious":
                     mf.severity = "crit"
-                    mf.severity_rank = 5
-                elif disposition == "accepted":
-                    mf.severity = "ok"
-                    mf.severity_rank = 0
-                elif disposition == "stats_only":
-                    # The rule engine will still see this row, but
-                    # the explicit ``info`` makes it a soft hint
-                    # rather than a warn/high escalation.
-                    mf.severity = "info"
-                    mf.severity_rank = 1
+                    # SEVERITY_LEVELS["crit"] = 100; the prior
+                    # rank=5 was a non-canonical magic value that
+                    # actively excluded malicious files from the
+                    # dashboard's issues-open counter
+                    # (``severity_rank >= 40`` was the threshold,
+                    # rank=5 fell below ``ok``).
+                    mf.severity_rank = SEVERITY_LEVELS["crit"]
 
                 pre_existing = await self._media.get_by_path(str(abs_path))
                 saved = await self._media.upsert_by_path(mf)

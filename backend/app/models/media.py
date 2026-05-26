@@ -193,7 +193,12 @@ class MediaFile(Base, TimestampMixin):
     dovi_el_present: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     dovi_rpu_present: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     audio_channels: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    audio_channel_layout: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # v1.11 — widened from String(32) to String(128). ffprobe can
+    # emit verbose channel-layout strings like
+    # ``"8 channels (FL+FR+FC+LFE+SL+SR+TFL+TFR)"`` (39 chars) that
+    # overflowed the 32-char limit and aborted the scanner's whole
+    # batch INSERT with ``StringDataRightTruncationError``.
+    audio_channel_layout: Mapped[str | None] = mapped_column(String(128), nullable=True)
     audio_sample_rate: Mapped[int | None] = mapped_column(Integer, nullable=True)
     audio_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
     subtitle_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
