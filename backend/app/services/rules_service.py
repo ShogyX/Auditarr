@@ -1574,7 +1574,6 @@ class RulesService:
         """
         from sqlalchemy import func
 
-        scope = [MediaFile.id == fid for fid in (file_ids or [])]
         agg_q = (
             select(
                 RuleEvaluation.media_file_id,

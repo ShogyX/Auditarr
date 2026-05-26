@@ -466,6 +466,9 @@ class OptimizationWorker:
                     try:
                         tmp_output.unlink(missing_ok=True)
                     except OSError:
+                        # Best-effort temp cleanup — if it's gone
+                        # (or unwritable) we still need to fail the
+                        # item with the original placement error.
                         pass
                     return await self._fail(
                         item,

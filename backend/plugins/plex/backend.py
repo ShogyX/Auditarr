@@ -1345,6 +1345,9 @@ class PlexProvider(IntegrationProvider):
                             progress = max(0, min(99, int(p)))
                             break
                 except (httpx.HTTPError, ValueError):
+                    # Sessions endpoint may be transiently unavailable
+                    # or return a malformed payload; fall through and
+                    # report "running" without a progress hint.
                     pass
 
                 return TranscodeJobStatus(
@@ -2379,6 +2382,8 @@ def _resolve_target_tag_id(
             if isinstance(t, dict) and int(t.get("id", -1)) == wanted:
                 return wanted
     except (TypeError, ValueError):
+        # Needle wasn't numeric (or a tag's id was malformed);
+        # fall through to the case-insensitive name match below.
         pass
     # Name match (case-insensitive substring).
     needle_lc = needle.lower()

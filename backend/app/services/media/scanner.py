@@ -156,46 +156,13 @@ class Scanner:
         )
 
         added = updated = orphaned = probe_failures = seen = 0
-        # Stage 10 (v1.7) — check VT integration enablement
-        # ONCE at scan start. The result gates the per-file
-        # ``vt_queue`` insert below so we don't run a SELECT
-        # per file. ``vt_enabled`` is True iff at least one
-        # integration row with ``kind="virustotal"`` and
-        # ``enabled=True`` exists.
-        #
-        # v1.9 Stage 4.6 — also fetch the integration's options
-        # dict so we can apply the scan-scope filter
-        # (vt_scan_extensions / categories / required_tags) before
-        # enqueuing. Cheap: same query, one extra column.
-        from sqlalchemy import select as _select
-
-        from app.models.integration import Integration as _Integration
-
-        _vt_check = await self._session.execute(
-            _select(_Integration.id, _Integration.config)
-            .where(_Integration.kind == "virustotal")
-            .where(_Integration.enabled.is_(True))
-            .limit(1)
-        )
-        _vt_row = _vt_check.first()
-        vt_enabled = _vt_row is not None
-        # ``config`` is the JSONB blob keyed under
-        # ``options`` / ``secrets``. The scope filter lives under
-        # options. NoneType-safe so a config from a pre-1.9
-        # install (missing the keys entirely) doesn't trip the
-        # filter.
-        vt_options: dict[str, Any] | None = None
-        if _vt_row is not None:
-            _vt_config = _vt_row[1] or {}
-            if isinstance(_vt_config, dict):
-                _opts = _vt_config.get("options")
-                if isinstance(_opts, dict):
-                    vt_options = _opts
-        # Counter so the scan report can surface "N files
-        # enqueued for VT lookup" in a future stage. Tracked
-        # locally; not persisted on the ScanRun row to avoid
-        # a migration in Stage 10.
-        vt_enqueued = 0
+        # v1.11 — the VT enqueue path used to live inside the scan
+        # loop and was gated by a one-shot check of the VirusTotal
+        # integration's enable state + options. The hashing rework
+        # (PRs #105 / #106) moved enqueue to a dedicated background
+        # job that pulls from the hash queue, so the scanner no
+        # longer needs to know about VT. The previous block was
+        # dead code (counters set but never read).
 
         # Stage 8 (audit follow-up): emit a progress event every
         # PROGRESS_EVERY files so the UI gets a real progress bar
