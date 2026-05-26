@@ -163,7 +163,10 @@ def test_full_chain_reaches_head_without_errors(fresh_db: Path) -> None:
     # v1.11 follow-up — 0048 seeds the default ``evaluate_all_libraries``
     # schedule so a fresh install picks up the convergence rule-eval
     # pass without operator action.
-    assert row[0] == "0048_seed_eval_all_sched"
+    # v1.11 follow-up — 0049 widens audio_channel_layout +
+    # normalizes scanner-set severity ranks (stats_only no longer
+    # stamps info/rank=1 on subtitle rows).
+    assert row[0] == "0049_audio_layout_and_severity_normalize"
 
 
 def test_vt_status_column_exists(fresh_db: Path) -> None:
