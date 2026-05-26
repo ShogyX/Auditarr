@@ -264,3 +264,41 @@ def test_quarantine_columns_are_gone(fresh_db: Path) -> None:
         assert forbidden not in col_names, (
             f"column {forbidden!r} still present after 0023 migration"
         )
+
+
+def test_eval_all_libraries_schedule_seeded_with_next_run_at(
+    fresh_db: Path,
+) -> None:
+    """v1.11 follow-up — migration 0048 seeds the daily
+    ``evaluate_all_libraries`` schedule. Critically the row must
+    have a non-NULL ``next_run_at``: the scheduler's ``list_due``
+    query uses ``next_run_at <= now``, and SQL NULL comparisons
+    are UNKNOWN (never true). A seeded schedule without
+    ``next_run_at`` would sit dormant forever and defeat the
+    entire rule-eval convergence fix.
+    """
+    conn = sqlite3.connect(fresh_db)
+    try:
+        rows = conn.execute(
+            "SELECT name, job_kind, cron, next_run_at, enabled "
+            "FROM schedules WHERE job_kind = 'evaluate_all_libraries'"
+        ).fetchall()
+    finally:
+        conn.close()
+    assert len(rows) == 1, (
+        f"expected exactly one evaluate_all_libraries seed; got "
+        f"{len(rows)}"
+    )
+    name, job_kind, cron, next_run_at, enabled = rows[0]
+    assert name == "Evaluate rules nightly"
+    assert job_kind == "evaluate_all_libraries"
+    assert next_run_at is not None, (
+        "next_run_at must be primed at seed time; NULL means the "
+        "scheduler will never pick this row up"
+    )
+    assert bool(enabled) is True
+    # Cron payload is the JSON shape the scheduler expects.
+    import json as _json
+
+    parsed = _json.loads(cron)
+    assert parsed == {"hour": 2, "minute": 0}

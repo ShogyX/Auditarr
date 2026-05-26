@@ -550,5 +550,14 @@ async def run_hash_worker_now(
     extension list / category coverage rather than calling this in
     a loop.
     """
-    job_id = await redis.enqueue("hash_pending_files_tick", force=True)
+    # v1.11 follow-up — coarse arq dedupe so a confused admin
+    # holding the button can't queue 20 forced ticks; the
+    # 60-second bucket means two clicks inside the same minute
+    # collapse to one enqueue.
+    import time as _time
+
+    dedupe_id = f"hash-tick-run-now:{int(_time.time() // 60)}"
+    job_id = await redis.enqueue(
+        "hash_pending_files_tick", force=True, _job_id=dedupe_id
+    )
     return HashRunNowResult(enqueued=job_id is not None, job_id=job_id)

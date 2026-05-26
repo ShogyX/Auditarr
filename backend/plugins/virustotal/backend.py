@@ -269,6 +269,28 @@ async def _read_rate_limit_until() -> datetime | None:
     return None
 
 
+async def clear_rate_limit() -> bool:
+    """v1.11 follow-up — operator escape hatch for the 429 backoff.
+
+    Clears both the in-process mirror and the Redis-backed
+    ``vt:quota:rate_limited_until`` key so the next drain tick
+    resumes consuming the queue. Returns ``True`` when at least
+    one source had a backoff set (i.e. the action did something).
+    """
+    global _rate_limit_until_inproc
+    had_inproc = _rate_limit_until_inproc is not None
+    _rate_limit_until_inproc = None
+    had_redis = False
+    client = await _redis_client_or_none()
+    if client is not None:
+        try:
+            removed = await client.delete(_REDIS_RATE_LIMIT_KEY)
+            had_redis = bool(removed)
+        except Exception:  # noqa: BLE001
+            pass
+    return had_inproc or had_redis
+
+
 async def _set_rate_limit_until(until: datetime) -> None:
     """Persist the backoff expiry to Redis with an automatic TTL
     that matches the wall-clock window so we can never leak a
@@ -464,26 +486,37 @@ async def quota_snapshot(
     showing zeros.
     """
     redis_snap = await _read_snapshot_from_redis()
-    if redis_snap is not None:
-        out = {
-            "minute_used": int(redis_snap.get("minute_used", 0)),
-            "minute_cap": minute_cap,
-            "minute_remaining": max(
-                0, minute_cap - int(redis_snap.get("minute_used", 0))
-            ),
-            "day_used": int(redis_snap.get("day_used", 0)),
-            "day_cap": daily_cap,
-            "day_remaining": max(
-                0, daily_cap - int(redis_snap.get("day_used", 0))
-            ),
-            "month_used": int(redis_snap.get("month_used", 0)),
-            "month_cap": monthly_cap,
-            "month_remaining": max(
-                0, monthly_cap - int(redis_snap.get("month_used", 0))
-            ),
-            "last_check_at": redis_snap.get("last_check_at"),
-        }
-    else:
+    out: dict[str, Any] | None = None
+    if isinstance(redis_snap, dict):
+        # v1.11 follow-up — defend against a corrupt / poisoned
+        # Redis blob. The snapshot is operator-readable on the
+        # Integrations page and anything that 500s the status
+        # endpoint takes the dashboard down. If coercion fails,
+        # fall through to the in-process state.
+        try:
+            minute_used = int(redis_snap.get("minute_used", 0))
+            day_used = int(redis_snap.get("day_used", 0))
+            month_used = int(redis_snap.get("month_used", 0))
+            last_check_at = redis_snap.get("last_check_at")
+            out = {
+                "minute_used": minute_used,
+                "minute_cap": minute_cap,
+                "minute_remaining": max(0, minute_cap - minute_used),
+                "day_used": day_used,
+                "day_cap": daily_cap,
+                "day_remaining": max(0, daily_cap - day_used),
+                "month_used": month_used,
+                "month_cap": monthly_cap,
+                "month_remaining": max(0, monthly_cap - month_used),
+                "last_check_at": (
+                    last_check_at
+                    if isinstance(last_check_at, str) or last_check_at is None
+                    else None
+                ),
+            }
+        except (TypeError, ValueError):
+            out = None
+    if out is None:
         # Fallback path — in-process snapshot. Capture every
         # field into a local up-front so the dict is
         # internally consistent even if a window rotation
@@ -1163,10 +1196,25 @@ async def drain_vt_queue(
         "skipped_missing_file": 0,
         "skipped_missing_hash": 0,
         "skipped_quota_exhausted": 0,
+        "skipped_rate_limited": 0,
         "attempts_incremented": 0,
         "rows_abandoned_max_attempts": 0,
         "rows_deleted_after_lookup": 0,
     }
+
+    # v1.11 follow-up — bail early if the rate-limit backoff is
+    # active. Without this guard the drain would iterate every
+    # queued row, get ``None`` from each ``lookup_by_hash`` (the
+    # backoff gate short-circuits before any HTTP call), bump
+    # ``attempt_count`` per row, and after five ticks abandon
+    # the entire queue — at 4/min that wipes ~1100 queued items
+    # per day of backoff. Skipping the drain entirely keeps the
+    # queue intact so it resumes draining cleanly the moment
+    # the backoff key expires at next UTC midnight.
+    rate_limit_until = await _read_rate_limit_until()
+    if rate_limit_until is not None:
+        counters["skipped_rate_limited"] = 1
+        return counters
 
     # FIFO drain — oldest entries first via the
     # ix_vt_queue_enqueued_at index.

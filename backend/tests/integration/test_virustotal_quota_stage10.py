@@ -279,7 +279,9 @@ async def test_quota_snapshot_surfaces_all_three_windows() -> None:
             minute_cap=4, daily_cap=500, monthly_cap=15500, event_bus=None
         )
 
-    snap = quota_snapshot(minute_cap=4, daily_cap=500, monthly_cap=15500)
+    snap = await quota_snapshot(
+        minute_cap=4, daily_cap=500, monthly_cap=15500
+    )
     # All three windows present + counters + caps + remaining.
     for prefix in ("minute", "day", "month"):
         assert f"{prefix}_used" in snap
@@ -445,7 +447,9 @@ async def test_autouse_quota_reset_fixture_provides_clean_state() -> None:
     fixture in conftest zeros the singleton between tests.
     This test runs LAST in the file but starts with a clean
     snapshot because of the autouse reset."""
-    snap = quota_snapshot(minute_cap=4, daily_cap=500, monthly_cap=15500)
+    snap = await quota_snapshot(
+        minute_cap=4, daily_cap=500, monthly_cap=15500
+    )
     assert snap["minute_used"] == 0
     assert snap["day_used"] == 0
     assert snap["month_used"] == 0

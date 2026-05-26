@@ -773,7 +773,9 @@ async def housekeeping_tick(ctx: dict[str, Any]) -> dict[str, Any]:
 
 
 # ── v1.11: background SHA-256 hash tick ──────────────────────
-async def hash_pending_files_tick(ctx: dict[str, Any]) -> dict[str, Any]:
+async def hash_pending_files_tick(
+    ctx: dict[str, Any], *, force: bool = False
+) -> dict[str, Any]:
     """Hash a batch of unhashed media files out of band.
 
     Pre-1.11 the scanner called ``compute_sha256`` inside the
@@ -824,9 +826,11 @@ async def hash_pending_files_tick(ctx: dict[str, Any]) -> dict[str, Any]:
 
     # v1.11 — operator pause flag. Exit immediately when set so the
     # tick doesn't even touch the DB. The "Run now" endpoint
-    # (``POST /system/hash-status/run-now``) bypasses this by
-    # calling the tick body directly with ``ctx["force"] = True``.
-    if not ctx.get("force") and getattr(settings, "hash_worker_paused", False):
+    # (``POST /system/hash-status/run-now``) enqueues the tick with
+    # ``force=True`` so the pause flag is bypassed for that single
+    # invocation — operators can drain a backlog on demand without
+    # un-pausing the scheduled tick.
+    if not force and getattr(settings, "hash_worker_paused", False):
         log.info("hash_tick.skipped", reason="paused")
         return {
             "hashed": 0,

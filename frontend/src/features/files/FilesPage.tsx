@@ -37,6 +37,7 @@ import { fmtBytes, fmtNum } from "@/lib/format";
 
 import { FileDetailDrawer } from "./FileDetailDrawer";
 import { FilesPager } from "./FilesPager";
+import { SEVERITY_KEYS } from "./filesShared";
 import { FilesRunScanButton } from "./FilesRunScanButton";
 import { FilesScanErrorBanner } from "./FilesScanErrorBanner";
 import { FilesScopeBar } from "./FilesScopeBar";
@@ -66,9 +67,8 @@ export function FilesPage() {
   // mean "filter active" — it's the page's primary lens. We only
   // flag chip toggles, library scope, search, or codec/container
   // filters as making the count partial.
-  const SEVERITY_CHIP_COUNT = 6;
   const isFilterActive =
-    s.activeSevs.size !== SEVERITY_CHIP_COUNT
+    s.activeSevs.size !== SEVERITY_KEYS.length
     || (s.libraryId ?? "").length > 0
     || (s.search ?? "").trim().length > 0
     || (s.activeCodecs?.size ?? 0) > 0

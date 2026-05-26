@@ -721,7 +721,36 @@ async def virustotal_status(
         # "Active" states.
         "enabled": bool(vt_integration and vt_integration.enabled),
         "configured": vt_integration is not None,
+        # v1.11 follow-up — when VT returned 429 the plugin
+        # suspends every lookup until next UTC midnight; surface
+        # the expiry timestamp so the UI can render an explicit
+        # badge and an admin Clear-backoff control.
+        "rate_limited_until": snap.get("rate_limited_until"),
     }
+
+
+# ── v1.11 follow-up — VT rate-limit escape hatch ──────────────
+
+
+@router.post(
+    "/virustotal/clear-backoff",
+    summary="Clear the VT rate-limit backoff (admin)",
+)
+async def virustotal_clear_backoff(_admin: AdminUser) -> dict[str, Any]:
+    """Operator escape hatch for the 429 backoff.
+
+    When VT returns 429 the plugin sets a Redis-backed key
+    ``vt:quota:rate_limited_until`` to next UTC midnight, after
+    which every lookup short-circuits and the drain skips the
+    queue entirely. If the operator believes the underlying
+    cause is resolved (key swap, quota reset, etc.) they can
+    POST here to clear the key immediately. The next drain tick
+    then resumes consuming the queue.
+    """
+    from plugins.virustotal.backend import clear_rate_limit
+
+    cleared = await clear_rate_limit()
+    return {"cleared": cleared}
 
 
 # ── Stage 32 — VT queue listing for the inline drawer ─────────
