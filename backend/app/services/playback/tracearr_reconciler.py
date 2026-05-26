@@ -42,7 +42,7 @@ import datetime as _dt
 import difflib
 import re
 from dataclasses import dataclass
-from typing import Any, Iterable
+from typing import Iterable
 
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -350,21 +350,29 @@ def _score_filename(
 async def _shadow_tracearr_against_other_sources(
     session: AsyncSession, *, cutoff: _dt.datetime
 ) -> int:
-    """v1.9.x — Iterate Plex (and Jellyfin) playback records that
-    have a resolved ``media_file_id`` and find Tracearr events at
+    """v1.11 — Iterate Plex (and Jellyfin) ``PlaybackSession`` rows
+    with a resolved ``media_file_id`` and find Tracearr events at
     ±60s that observed the same play. Set the Tracearr row's
     ``media_file_id`` (if not already set) and
-    ``reconciled_with_session_id`` (to the matched row's id) so
-    the analyzer's existing ``IS NULL`` filter skips the Tracearr
-    duplicate.
+    ``reconciled_with_session_id`` (to the matched session's id)
+    so the analyzer's existing ``IS NULL`` filter skips the
+    Tracearr duplicate.
 
     Returns the count of Tracearr events shadowed in this pass.
 
-    Why iterate Plex (not Tracearr)? Plex history is a bounded
-    small set (typically <100 rows in production); Tracearr can
-    have thousands. The reverse direction would re-process the
-    same Tracearr rows every tick because we don't currently
-    have a "this row was dedup-checked" tracking column.
+    v1.11 — only pairs against ``PlaybackSession`` rows. Earlier
+    revisions also iterated other-source ``PlaybackEvent`` rows
+    and wrote ``source_row.id`` into ``reconciled_with_session_id``
+    — that stored an *event* id into a *session* FK column, so the
+    UI's "look up the session this event reconciled into" path
+    404'd. Migration 0047 added a real FK
+    (``fk_playback_events_recon_session``) which now correctly
+    rejects those writes with an ``IntegrityError`` every tick.
+    The fix: pair only against sessions (the authoritative SSE
+    record). Plex history-event same-play overlap is left
+    un-shadowed; Plex SSE sessions cover the same play anyway,
+    and the analyzer's media_file_id grouping handles the
+    remaining duplication at read time.
 
     Caveats:
       * Only matches Tracearr rows whose
@@ -372,25 +380,7 @@ async def _shadow_tracearr_against_other_sources(
         an already-shadowed row would be a no-op anyway.
       * Score threshold is the same ``_TITLE_MATCH_THRESHOLD`` used
         elsewhere — substring containment + small ratio fallback.
-        Plex's filename + Tracearr's synthesised pseudo-path both
-        carry the title; the scorer parses the pseudo-path
-        identity and matches it against the Plex filename.
     """
-    # Bounded set: events from non-tracearr integrations with a
-    # resolved media_file_id in the analysis window.
-    plex_rows = (
-        await session.execute(
-            select(PlaybackEvent, MediaFile.filename)
-            .join(MediaFile, PlaybackEvent.media_file_id == MediaFile.id)
-            .join(Integration, PlaybackEvent.integration_id == Integration.id)
-            .where(
-                Integration.kind != "tracearr",
-                PlaybackEvent.media_file_id.is_not(None),
-                PlaybackEvent.started_at >= cutoff,
-                MediaFile.category == "media",
-            )
-        )
-    ).all()
     session_rows = (
         await session.execute(
             select(PlaybackSession, MediaFile.filename)
@@ -407,12 +397,8 @@ async def _shadow_tracearr_against_other_sources(
     ).all()
 
     shadowed = 0
-    # Single loop over both source kinds — they expose the
-    # ``.id``, ``.started_at``, ``.media_file_id`` surface the
-    # match needs.
-    candidates: list[tuple[Any, str]] = [
-        *((row[0], row[1]) for row in plex_rows),
-        *((row[0], row[1]) for row in session_rows),
+    candidates: list[tuple[PlaybackSession, str]] = [
+        (row[0], row[1]) for row in session_rows
     ]
     for source_row, filename in candidates:
         # v1.9.x — same-play window. Plex credits viewedAt near
