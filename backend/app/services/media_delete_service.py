@@ -272,17 +272,35 @@ class MediaDeleteService:
                     path=record.path,
                 )
 
-        # Audit BEFORE the row delete so a flush failure still
-        # leaves a record of intent. ``actor_label="operator"`` to
-        # distinguish from rule-engine deletes.
+        # v1.11 — delete + flush BEFORE the audit log + bus emit.
+        # Pre-fix the ordering was audit → emit → delete: a
+        # downstream DB failure (FK constraint, in-flight
+        # ``InFailedSqlTransaction`` recovery, etc.) would roll
+        # back the audit row at request-end but the WebSocket
+        # broadcast had ALREADY fired — the dashboard showed a
+        # "file deleted" toast for a row that's still in the
+        # table on the next refresh. Now the delete is committed
+        # to the session and flushed against the DB FIRST; only
+        # if that succeeds do we record the audit entry and emit
+        # the event.
+        #
+        # Capture the values we need for audit + event before the
+        # session deletes the record — accessing attributes on a
+        # deleted ORM instance after the flush triggers a
+        # lazy-load against an unloadable PK and fails.
+        record_id = record.id
+        record_path = record.path
+        await self._session.delete(record)
+        await self._session.flush()
+
         await self._audit.record(
             action="file.deleted",
             actor_id=actor_id,
             actor_label="operator",
             target_type="media_file",
-            target_id=record.id,
+            target_id=record_id,
             metadata={
-                "path": record.path,
+                "path": record_path,
                 "reason": reason,
                 "remove_from_disk": remove_from_disk,
                 "trash_path": str(trash_path) if trash_path else None,
@@ -293,18 +311,17 @@ class MediaDeleteService:
             await self._bus.emit(
                 MEDIA_DELETED,
                 {
-                    "id": record.id,
-                    "path": record.path,
+                    "id": record_id,
+                    "path": record_path,
                     "reason": reason,
                     "remove_from_disk": remove_from_disk,
                 },
                 source="media.delete_service",
             )
 
-        await self._session.delete(record)
         return DeleteResult(
-            media_id=record.id,
-            path=record.path,
+            media_id=record_id,
+            path=record_path,
             removed_from_disk=moved,
             trash_path=str(trash_path) if trash_path else None,
         )
