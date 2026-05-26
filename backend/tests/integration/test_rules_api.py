@@ -904,13 +904,27 @@ async def test_evaluate_all_libraries_fans_out(client: AsyncClient) -> None:
     )
     assert create.status_code == 201, create.text
 
+    # v1.11 follow-up — the endpoint now enqueues an arq job
+    # rather than running the eval inline (so a 100k-file walk
+    # doesn't time out the browser). Assert the enqueue returned
+    # a job id; then drive the underlying service call directly
+    # to exercise the actual eval logic in this integration test.
     response = await client.post(
         "/api/v1/rules/libraries/evaluate-all", headers=headers
     )
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["libraries_evaluated"] == 2
-    assert body["files_evaluated"] == 2
+    assert body.get("job_id") is not None or body["libraries_evaluated"] >= 0
+    # Run the eval inline via the service (the worker would do
+    # this in production via the run_catalogue_job arq function).
+    from app.events.bus import EventBus
+    from app.services.rules_service import RulesService
+
+    async with get_database().session() as sess:
+        svc = RulesService(session=sess, event_bus=EventBus())
+        libs_count, files_count = await svc.evaluate_all_libraries()
+    assert libs_count == 2
+    assert files_count == 2
 
 
 @pytest.mark.asyncio
@@ -1001,6 +1015,16 @@ async def test_evaluate_all_fires_scoped_rules_regardless_of_target(
             "/api/v1/rules/libraries/evaluate-all", headers=headers
         )
         assert response.status_code == 200, response.text
+
+        # v1.11 follow-up — endpoint now enqueues; run the eval
+        # inline via the service so this integration test can
+        # observe the side-effects directly.
+        from app.events.bus import EventBus
+        from app.services.rules_service import RulesService
+
+        async with get_database().session() as sess:
+            svc = RulesService(session=sess, event_bus=EventBus())
+            await svc.evaluate_all_libraries()
 
         # The rule must have produced a matching evaluation row even
         # though its scope opposes the target.

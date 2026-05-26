@@ -595,6 +595,68 @@ async def automation_tick(ctx: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+# ── v1.11 follow-up: arq-driven manual catalogue dispatch ─────
+async def run_catalogue_job(
+    ctx: dict[str, Any],
+    *,
+    job_kind: str,
+    args: dict[str, Any] | None = None,
+    trigger: str = "manual",
+) -> dict[str, Any]:
+    """Fire a single catalogue job from the arq worker process.
+
+    Used by the API surface so a long-running operator action
+    (e.g. ``POST /rules/libraries/evaluate-all`` against a 100k-file
+    library, ~minutes to ~hours) doesn't block the HTTP request
+    thread and time out the browser. The API enqueues this
+    function and returns immediately with the arq job id; the
+    worker dispatches via :class:`Scheduler.run_job_now` which
+    creates a :class:`JobRun` row, invokes the catalogue runner,
+    and updates the row's status on completion — exactly the
+    same audit-trail shape the seeded schedules produce.
+
+    ``ctx`` carries the worker's runtime singletons (bus,
+    registry, ffprobe). Args default to an empty dict for
+    no-arg jobs like ``evaluate_all_libraries``.
+    """
+    db = ctx["db"]
+    from app.automation.scheduler import Scheduler
+
+    async with db.session() as session:
+        scheduler = Scheduler(session=session, event_bus=ctx["bus"])
+        runner_ctx = {
+            "registry": ctx["registry"],
+            "bus": ctx["bus"],
+            "ffprobe": ctx.get("ffprobe"),
+        }
+        try:
+            run = await scheduler.run_job_now(
+                job_kind=job_kind,
+                args=dict(args or {}),
+                ctx=runner_ctx,
+                trigger=trigger,
+            )
+        except Exception as exc:  # noqa: BLE001
+            log.warning(
+                "worker.run_catalogue_job.failed",
+                job_kind=job_kind,
+                error=str(exc),
+                error_type=type(exc).__name__,
+            )
+            return {"job_kind": job_kind, "error": str(exc)}
+    log.info(
+        "worker.run_catalogue_job.done",
+        job_kind=job_kind,
+        job_run_id=run.id,
+        status=run.status,
+    )
+    return {
+        "job_kind": job_kind,
+        "job_run_id": run.id,
+        "status": run.status,
+    }
+
+
 async def optimization_tick(ctx: dict[str, Any]) -> dict[str, Any]:
     """Cron tick: run one queued optimization item per minute.
 
@@ -1401,6 +1463,7 @@ class WorkerSettings:
         reap_stale_scans,
         hash_pending_files_tick,
         drain_vt_queue_tick,
+        run_catalogue_job,
     ]
     cron_jobs = [
         cron(
