@@ -230,3 +230,101 @@ async def test_scan_unknown_library_404(media_client: AsyncClient) -> None:
         json={"mode": "full"},
     )
     assert response.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_get_media_detail_populates_matched_rules_and_tags(
+    media_client: AsyncClient,
+) -> None:
+    """v1.11 — ``GET /media/{id}`` populates ``matched_rules`` and ``tags``.
+
+    Pre-fix: the detail endpoint returned the bare ``MediaFile``
+    row with the schema-default ``[]`` for both fields. Operators
+    looking at the Files page detail drawer saw "no matched
+    rules" even when ``GET /media/{id}/evaluations`` had real
+    rows for the file, and concluded their severity rating was
+    stale when in fact the row genuinely matched real rules.
+    """
+    from app.models.library import Library
+    from app.models.media import MediaFile
+    from app.models.rule import Rule
+    from app.models.rule_evaluation import RuleEvaluation
+    from app.models.tag import MediaTag
+    from app.utils.datetime import utcnow
+
+    headers = await _admin_headers(media_client)
+
+    # Seed library, file, enabled rule, eval row, and tag.
+    async with get_database().session() as sess:
+        lib = Library(name="Movies", root_path="/data/m", kind="movies")
+        sess.add(lib)
+        await sess.flush()
+        mf = MediaFile(
+            library_id=lib.id,
+            path="/data/m/file.mkv",
+            relative_path="file.mkv",
+            filename="file.mkv",
+            extension="mkv",
+            size_bytes=1_000_000,
+            mtime=utcnow(),
+            category="media",
+            severity="high",
+            severity_rank=60,
+            container="matroska",
+            audio_codec="opus",
+            seen_at=utcnow(),
+            is_orphaned=False,
+        )
+        sess.add(mf)
+        rule = Rule(
+            name="Opus audio",
+            description="",
+            enabled=True,
+            priority=100,
+            definition={
+                "match": {
+                    "field": "audio_codec",
+                    "op": "eq",
+                    "value": "opus",
+                },
+                "actions": [
+                    {"type": "set_severity", "severity": "high"}
+                ],
+            },
+        )
+        sess.add(rule)
+        await sess.flush()
+        sess.add(
+            RuleEvaluation(
+                media_file_id=mf.id,
+                rule_id=rule.id,
+                severity="high",
+                severity_rank=60,
+                actions_summary={
+                    "add_tags": ["audio"],
+                    "queue_optimizations": [],
+                    "notifications": [],
+                },
+                evaluated_at=utcnow(),
+            )
+        )
+        sess.add(
+            MediaTag(media_file_id=mf.id, name="audio", source="rule")
+        )
+        await sess.commit()
+        media_id = mf.id
+
+    response = await media_client.get(
+        f"/api/v1/media/{media_id}", headers=headers
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    matched = body.get("matched_rules") or []
+    assert len(matched) == 1, (
+        f"expected one matched_rules entry, got {matched}"
+    )
+    assert matched[0]["rule_name"] == "Opus audio"
+    assert matched[0]["severity"] == "high"
+    assert "audio" in (body.get("tags") or []), (
+        f"expected 'audio' in tags, got {body.get('tags')}"
+    )

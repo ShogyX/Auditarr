@@ -1372,20 +1372,39 @@ class RulesService:
         offset = 0
         total = 0
 
-        # Pre-cache the set of file IDs that already have at least
-        # one rule_evaluation row. Those need the persist branch
-        # even when no rule matches on this pass (so stale eval
-        # rows get cleaned up). One SELECT for the whole library
-        # is cheaper than one per file.
-        files_with_evals_q = await self._session.execute(
-            select(RuleEvaluation.media_file_id)
-            .join(MediaFile, MediaFile.id == RuleEvaluation.media_file_id)
-            .where(MediaFile.library_id == library_id)
-            .distinct()
-        )
-        files_with_evals: set[str] = {
-            r[0] for r in files_with_evals_q.all()
-        }
+        # v1.11 — the raw-SQL inner loop below runs the
+        # eval-row DELETE + INSERT and tag upsert for EVERY file,
+        # so there's no longer a ``needs_persist`` gate or
+        # pre-cached "files with stale severity" set the way the
+        # pre-refactor ORM path required. The final pure-SQL
+        # severity sweep at the tail of this method handles both
+        # case A (no surviving enabled-rule evals → reset to
+        # ``ok``) and case B (recompute from the max enabled-eval
+        # rank) in two batched ``UPDATE`` statements.
+
+        # v1.11 — extract a plain-data view of the rule set right
+        # after ``load_enabled`` so the inner loop never has to
+        # touch the ORM-attached Rule instances again. After the
+        # paged ``select(*cols)`` queries below run, the Rule rows
+        # can drift into a detached state and the next attribute
+        # read (``rule_entry.id``) trips the same ``MissingGreenlet``
+        # the eval refactor was supposed to escape. ``inspect``'s
+        # identity tuple is set when the row entered the session
+        # and survives detachment — read the PK off that instead
+        # of the attribute. ``rule_entry.name`` is still touched
+        # by ``evaluate_file`` for the side-effect side, but the
+        # main raw-SQL path no longer cares about anything beyond
+        # the id and the parsed ``RuleDefinition`` we already
+        # have in the tuple.
+        from sqlalchemy import inspect as _sa_rule_inspect
+
+        rule_data: list[tuple[str, RuleDefinition]] = []
+        for rule_entry, definition in rules:
+            ident = _sa_rule_inspect(rule_entry).identity
+            rid = ident[0] if ident else None
+            if rid is None:
+                continue
+            rule_data.append((rid, definition))
 
         # Columns the evaluator needs. Listed explicitly so the
         # query touches only what's relevant and so an EvaluationInput
@@ -1496,33 +1515,128 @@ class RulesService:
             for fid, name in tag_rows.all():
                 tags_by_id.setdefault(fid, []).append(name)
 
+            from sqlalchemy import delete as sa_delete
+            from sqlalchemy import insert as sa_insert
+
+            rule_ids_in_pass = [rid for rid, _ in rule_data]
+            now = utcnow()
+
+            # v1.11 — files that match a side-effecting rule action
+            # (``delete`` / ``vt_lookup`` / ``search_upstream`` /
+            # ``notify``) are collected here and processed in a
+            # separate best-effort loop after the main raw-SQL
+            # pass. Keeping the matching + persist path pure SQL
+            # means severity / eval-row / tag updates land for
+            # every file even when the ORM-side side-effect path
+            # fails — which is what the user kept hitting with the
+            # MissingGreenlet cascade.
+            side_effect_files: list[str] = []
+
             for row in rows:
                 total += 1
                 try:
                     eval_input = _eval_input_from_row(
                         row, tags_by_id.get(row.id, [])
                     )
-                    # Pure evaluation — find which rules match.
-                    matched_any = False
-                    for _rule, definition in rules:
-                        if evaluate(definition, eval_input).matched:
-                            matched_any = True
-                            break
-                    needs_persist = (
-                        matched_any or row.id in files_with_evals
-                    )
-                    if not needs_persist:
-                        continue
-                    # ORM fetch only for files that need it. Fresh
-                    # instance means attached + fully populated, so
-                    # the existing :meth:`evaluate_file` persist
-                    # branch works without detachment surprises.
-                    media_file = await self._session.get(
-                        MediaFile, row.id
-                    )
-                    if media_file is None:
-                        continue
-                    await self.evaluate_file(media_file, rules)
+                    # Pure evaluation — capture every match and the
+                    # full :class:`EvaluationResult` so we can persist
+                    # the eval rows + tag additions via raw SQL
+                    # below without going through the ORM. Iterates
+                    # the pre-extracted ``rule_data`` (id, definition)
+                    # so no attribute access on the ORM-bound Rule
+                    # rows can trip the detachment fault.
+                    matched: list[tuple[str, Any]] = []
+                    needs_side_effects = False
+                    for rid, definition in rule_data:
+                        result = evaluate(definition, eval_input)
+                        if not result.matched:
+                            continue
+                        matched.append((rid, result))
+                        if (
+                            result.delete_paths
+                            or result.vt_lookup_requested
+                            or result.search_upstream_requests
+                            or result.notifications
+                            or result.queue_optimizations
+                        ):
+                            needs_side_effects = True
+                    matched_rule_ids = [rid for rid, _ in matched]
+
+                    # v1.11 — DELETE every eval row for this file
+                    # whose referenced rule is in the current pass.
+                    # This wipes both stale-no-longer-matching rows
+                    # AND matched rows; the matched ones are
+                    # immediately re-inserted below with fresh
+                    # severity / actions_summary. Single-statement
+                    # cleanup means even if the rule's severity was
+                    # lowered the new value lands; the old approach
+                    # (only delete the non-matched ones, ORM-upsert
+                    # the matched ones) failed silently when the
+                    # ORM upsert crashed on MissingGreenlet.
+                    if rule_ids_in_pass:
+                        await self._session.execute(
+                            sa_delete(RuleEvaluation).where(
+                                RuleEvaluation.media_file_id == row.id,
+                                RuleEvaluation.rule_id.in_(rule_ids_in_pass),
+                            )
+                        )
+
+                    # Re-insert matched eval rows via raw bulk
+                    # INSERT. Bypasses the ORM identity map so the
+                    # detachment-induced MissingGreenlet can't
+                    # fire here.
+                    if matched:
+                        await self._session.execute(
+                            sa_insert(RuleEvaluation),
+                            [
+                                {
+                                    "media_file_id": row.id,
+                                    "rule_id": rid,
+                                    "severity": result.severity or "ok",
+                                    "severity_rank": result.severity_rank,
+                                    "actions_summary": {
+                                        "add_tags": result.add_tags,
+                                        "queue_optimizations": result.queue_optimizations,
+                                        "notifications": result.notifications,
+                                    },
+                                    "evaluated_at": now,
+                                }
+                                for rid, result in matched
+                            ],
+                        )
+
+                    # Add new tags from matched rules. Use an
+                    # ``INSERT … SELECT … WHERE NOT EXISTS`` pattern
+                    # so we don't need dialect-specific ON CONFLICT
+                    # syntax and don't risk an integrity error
+                    # poisoning the transaction.
+                    all_new_tags: set[str] = set()
+                    for _rule_entry, result in matched:
+                        all_new_tags.update(result.add_tags)
+                    if all_new_tags:
+                        existing_tag_rows = await self._session.execute(
+                            select(MediaTag.name)
+                            .where(MediaTag.media_file_id == row.id)
+                            .where(MediaTag.name.in_(list(all_new_tags)))
+                            .where(MediaTag.source == "rule")
+                        )
+                        existing = {n for (n,) in existing_tag_rows.all()}
+                        new_tags = [t for t in all_new_tags if t not in existing]
+                        if new_tags:
+                            await self._session.execute(
+                                sa_insert(MediaTag),
+                                [
+                                    {
+                                        "media_file_id": row.id,
+                                        "name": t,
+                                        "source": "rule",
+                                    }
+                                    for t in new_tags
+                                ],
+                            )
+
+                    if needs_side_effects:
+                        side_effect_files.append(row.id)
                 except Exception as exc:  # noqa: BLE001
                     log.error(
                         "rules.evaluate_file_failed",
@@ -1530,9 +1644,6 @@ class RulesService:
                         error=str(exc),
                         error_type=type(exc).__name__,
                     )
-                    # Clear asyncpg's ``InFailedSqlTransaction`` so
-                    # the next file in the page doesn't inherit a
-                    # poisoned transaction.
                     try:
                         await self._session.rollback()
                     except Exception as rb_exc:  # noqa: BLE001
@@ -1541,9 +1652,62 @@ class RulesService:
                             error=str(rb_exc),
                         )
 
+            # v1.11 — best-effort VT-lookup enqueue for files whose
+            # matched rules requested it. This is the only side
+            # effect we still drive from the bulk eval path —
+            # delete / notify / search_upstream / queue_optimization
+            # require service-level orchestration the raw-SQL fast
+            # path can't replicate and are tracked as a follow-up.
+            # VT enqueue is just an INSERT into ``vt_queue`` with
+            # idempotent semantics, so the raw enqueue function
+            # works directly off the file id.
+            for sid in side_effect_files:
+                try:
+                    from plugins.virustotal.backend import (
+                        enqueue_for_vt_lookup,
+                    )
+
+                    await enqueue_for_vt_lookup(
+                        self._session, media_file_id=sid
+                    )
+                except ImportError:
+                    # VT plugin absent — operator has rules that
+                    # request vt_lookup but the plugin isn't
+                    # installed. Silent skip; the rules layer
+                    # doesn't have a hard dependency on the
+                    # plugin.
+                    break
+                except Exception as exc:  # noqa: BLE001
+                    log.warning(
+                        "rules.vt_enqueue_failed",
+                        media_file_id=sid,
+                        error=str(exc),
+                        error_type=type(exc).__name__,
+                    )
+                    try:
+                        await self._session.rollback()
+                    except Exception:  # noqa: BLE001
+                        pass
+
             if len(rows) < PAGE_SIZE:
                 break
             offset += PAGE_SIZE
+
+        # v1.11 — pure-SQL safety net. Reconcile every file in the
+        # library against the surviving enabled-rule evaluation
+        # rows via raw UPDATE statements (no ORM, no lazy-load,
+        # no risk of detachment-induced MissingGreenlet). Belt-
+        # and-suspenders backstop for the ORM persist branch above:
+        #   * Files with no enabled-rule eval row → reset severity
+        #     to ``ok``. Catches the "rule was deleted" case where
+        #     CASCADE wipes the eval rows but leaves the
+        #     ``media_files.severity`` column untouched.
+        #   * Files whose current ``severity_rank`` doesn't match
+        #     the max enabled-eval rank → write the recomputed
+        #     value. Catches the "rule severity was lowered" case
+        #     where the eval row carries the new severity but the
+        #     ``media_files`` write got rolled back upstream.
+        await self._sweep_severity_via_evals(library_id)
 
         # Update rule-level "last evaluated" tracking. One grouped
         # COUNT(*) instead of N per-rule SELECTs.
@@ -1555,6 +1719,102 @@ class RulesService:
             rule.last_match_count = match_counts.get(rule.id, 0)
 
         return total
+
+    async def _sweep_severity_via_evals(self, library_id: str) -> int:
+        """Reconcile ``media_files.severity`` against surviving
+        enabled-rule ``rule_evaluations`` for one library.
+
+        Pure SQL — no ORM identity map, so cannot hit the
+        detachment-induced ``MissingGreenlet`` that the per-file
+        ORM persist branch is prone to under heavy load. Two
+        updates:
+
+          1. Files in the library whose ``severity_rank`` sits
+             above ``ok`` AND whose only matching evaluations are
+             for disabled / deleted rules (or who have no
+             evaluations at all) → reset to ``ok``.
+          2. Files whose current ``severity_rank`` differs from
+             the max ``severity_rank`` across their enabled-rule
+             evaluations → write the recomputed values.
+
+        Returns the number of media_files rows the sweep updated.
+        Called at the tail of :meth:`evaluate_library` so the
+        user's "stale severity won't reset" report is fixed even
+        when the per-file persist branch failed to flush.
+        """
+        from sqlalchemy import func
+        from sqlalchemy import update as sa_update
+
+        ok_rank = SEVERITY_LEVELS["ok"]
+        rank_to_name = {v: k for k, v in SEVERITY_LEVELS.items()}
+
+        # Compute max enabled-eval severity_rank per file in this
+        # library. One grouped SELECT — cheap on the
+        # ``ix_rule_eval_severity`` index.
+        agg_q = (
+            select(
+                RuleEvaluation.media_file_id,
+                func.max(RuleEvaluation.severity_rank).label("max_rank"),
+            )
+            .select_from(RuleEvaluation)
+            .join(Rule, Rule.id == RuleEvaluation.rule_id)
+            .join(MediaFile, MediaFile.id == RuleEvaluation.media_file_id)
+            .where(MediaFile.library_id == library_id)
+            .where(Rule.enabled.is_(True))
+            .group_by(RuleEvaluation.media_file_id)
+        )
+        max_rank_by_file: dict[str, int] = {
+            row[0]: int(row[1])
+            for row in (await self._session.execute(agg_q)).all()
+        }
+
+        files_with_eval_ids: list[str] = list(max_rank_by_file.keys())
+        updated = 0
+
+        # Step 1: Reset to ok any file with no enabled-rule eval
+        # AND a current non-ok severity.
+        reset_where = [
+            MediaFile.library_id == library_id,
+            MediaFile.severity_rank > ok_rank,
+        ]
+        if files_with_eval_ids:
+            reset_where.append(~MediaFile.id.in_(files_with_eval_ids))
+        reset_result = await self._session.execute(
+            sa_update(MediaFile)
+            .where(*reset_where)
+            .values(severity="ok", severity_rank=ok_rank)
+        )
+        updated += int(reset_result.rowcount or 0)
+
+        # Step 2: For files that DO have enabled-rule evals but
+        # whose current severity_rank doesn't match the computed
+        # max, write the corrected severity. Batch by rank to
+        # collapse the per-file updates into one statement per
+        # distinct severity level.
+        by_rank: dict[int, list[str]] = {}
+        for fid, rank in max_rank_by_file.items():
+            by_rank.setdefault(rank, []).append(fid)
+        for rank, fids in by_rank.items():
+            sev_name = rank_to_name.get(rank, "ok")
+            sync_result = await self._session.execute(
+                sa_update(MediaFile)
+                .where(MediaFile.id.in_(fids))
+                .where(
+                    (MediaFile.severity_rank != rank)
+                    | (MediaFile.severity != sev_name)
+                )
+                .values(severity=sev_name, severity_rank=rank)
+            )
+            updated += int(sync_result.rowcount or 0)
+
+        if updated:
+            log.info(
+                "rules.severity_sweep",
+                library_id=library_id,
+                rows_reset=int(reset_result.rowcount or 0),
+                rows_corrected=updated - int(reset_result.rowcount or 0),
+            )
+        return updated
 
     async def recompute_severity_from_evaluations(
         self, file_ids: list[str] | None = None

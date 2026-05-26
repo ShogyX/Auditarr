@@ -650,7 +650,59 @@ async def get_media(
     record = await MediaRepository(session).get(media_id)
     if record is None:
         raise NotFoundError("Media file not found")
-    return MediaFileDetail.model_validate(record)
+
+    # v1.11 — populate ``matched_rules`` and ``tags`` on the detail
+    # response. The list endpoint accepts ``include_matched_rules``
+    # to opt into the join; the detail endpoint was returning the
+    # bare ``MediaFile`` row with the schema default ``[]`` for
+    # both fields, so the Files page detail drawer rendered an
+    # empty "matched rules" panel even when the file legitimately
+    # matched a rule. Operators concluded their severity ratings
+    # were stale when in fact the row matched real rules — the
+    # join was just never run for the detail call. One query each.
+    from sqlalchemy import select as _select
+
+    from app.models.rule import Rule
+    from app.models.rule_evaluation import RuleEvaluation
+    from app.models.tag import MediaTag
+
+    matched_rows = (
+        await session.execute(
+            _select(
+                RuleEvaluation.rule_id,
+                Rule.name,
+                RuleEvaluation.severity,
+                RuleEvaluation.severity_rank,
+            )
+            .join(Rule, Rule.id == RuleEvaluation.rule_id)
+            .where(RuleEvaluation.media_file_id == media_id)
+            .where(Rule.enabled.is_(True))
+            .order_by(RuleEvaluation.severity_rank.desc(), Rule.name)
+        )
+    ).all()
+    matched_rules = [
+        SchemaMatchedRuleSummary(
+            rule_id=rule_id,
+            rule_name=rule_name,
+            severity=severity,
+        )
+        for rule_id, rule_name, severity, _rank in matched_rows
+    ]
+
+    tag_rows = (
+        await session.execute(
+            _select(MediaTag.name)
+            .where(MediaTag.media_file_id == media_id)
+            .order_by(MediaTag.name)
+            .distinct()
+        )
+    ).all()
+    tags = [name for (name,) in tag_rows]
+
+    detail = MediaFileDetail.model_validate(record)
+    detail.matched_rules = matched_rules
+    detail.tags = tags
+    return detail
 
 
 # ── Stage 23: per-file evaluations + bulk re-evaluation ──────────
