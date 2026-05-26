@@ -134,7 +134,12 @@ def test_full_chain_reaches_head_without_errors(fresh_db: Path) -> None:
     # from the ``schedules`` table — the VT drain moved off
     # Automation into a per-minute cron + the VT integration's
     # ``lookups_per_minute`` config option.
-    assert row[0] == "0044_drop_drain_vt_sched"
+    # v1.11 migration 0045 adds the
+    # ``ix_media_files_library_severity_rank`` composite index so
+    # the Files page's default ``ORDER BY severity_rank DESC``
+    # pagination can use an index-supported scan instead of a
+    # heap-scan-and-sort on every page load.
+    assert row[0] == "0045_media_lib_sev_rank_idx"
 
 
 def test_vt_status_column_exists(fresh_db: Path) -> None:
