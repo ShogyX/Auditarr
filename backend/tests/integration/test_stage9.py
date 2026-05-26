@@ -495,6 +495,11 @@ async def test_scanner_malicious_disposition_marks_severity_crit(
     assert len(page.items) == 1
     mf = page.items[0]
     assert mf.severity == "crit"
+    # v1.11 follow-up — canonical rank. The pre-fix value was 5,
+    # which was below the ``ok=10`` floor and made
+    # malicious-flagged files invisible to the dashboard's
+    # ``severity_rank >= 40`` issues-open threshold.
+    assert mf.severity_rank == 100
     # Stage 05: the quarantine columns are gone — confirm at the
     # attribute level so a future re-introduction (which would be
     # a regression) trips this test immediately.
@@ -529,9 +534,20 @@ async def test_scanner_accepted_disposition_caps_severity(
 
 
 @pytest.mark.asyncio
-async def test_scanner_stats_only_indexes_at_info(
+async def test_scanner_stats_only_indexes_at_ok_not_info(
     session: AsyncSession, tmp_path: Path
 ) -> None:
+    """v1.11 follow-up — ``stats_only`` no longer stamps
+    ``severity='info', rank=1`` on the row.
+
+    The previous implementation marked every subtitle (.srt /
+    .ass / .ssa seeded as stats_only) as ``info`` with no rule
+    attached, polluting the dashboard's info bucket with 17k+
+    files on the live install. The rule engine is now the single
+    source of truth for severity; ``stats_only`` is purely
+    informational — it controls the rule-engine treatment, not
+    the severity column.
+    """
     library_root = tmp_path / "library"
     library_root.mkdir()
     (library_root / "side.nfo").write_bytes(b"<nfo/>")
@@ -550,9 +566,12 @@ async def test_scanner_stats_only_indexes_at_info(
 
     page = await MediaRepository(session).list(filt=None, offset=0, limit=20)
     assert len(page.items) == 1
-    # The row is indexed but flagged as info — visible in stats but
-    # not escalated to warn/high.
-    assert page.items[0].severity == "info"
+    mf = page.items[0]
+    # Row is indexed (dashboard counts see it) but stays at the
+    # model default ``ok`` severity. Any escalation comes from
+    # the rule engine, not the scanner.
+    assert mf.severity == "ok"
+    assert mf.severity_rank == 10
 
 
 # ── Extension rules API (admin gating + CRUD) ──────────────────

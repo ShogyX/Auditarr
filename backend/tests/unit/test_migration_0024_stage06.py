@@ -166,7 +166,7 @@ def test_full_chain_reaches_head_without_errors(fresh_db: Path) -> None:
     # v1.11 follow-up — 0049 widens audio_channel_layout +
     # normalizes scanner-set severity ranks (stats_only no longer
     # stamps info/rank=1 on subtitle rows).
-    assert row[0] == "0049_audio_layout_and_severity_normalize"
+    assert row[0] == "0049_audio_sev_canonicalize"
 
 
 def test_vt_status_column_exists(fresh_db: Path) -> None:

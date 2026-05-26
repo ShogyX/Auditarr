@@ -46,7 +46,7 @@ import sqlalchemy as sa
 from alembic import op
 
 
-revision: str = "0049_audio_layout_and_severity_normalize"
+revision: str = "0049_audio_sev_canonicalize"
 down_revision: str | None = "0048_seed_eval_all_sched"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
