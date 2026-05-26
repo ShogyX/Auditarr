@@ -27,6 +27,26 @@ Runs after every playback-analyzer pass. Looks at:
 
 Each suggestion includes the evidence the heuristic saw (top files, device names, counts) so an operator can verify before deploying.
 
+### Re-running the analyzer
+
+The analyzer runs automatically on a nightly cron, but operators
+who want a fresh pass without waiting can trigger it from three
+places:
+
+* **Dashboard → Rule suggestions card → Run now** — closest to
+  where the results appear.
+* **Rules → Suggestions tab → Run analyzer** — same trigger, lives
+  inside the Suggestions grid header.
+* **Rules page header → Re-run recommendations** — always
+  visible regardless of which Rules tab is active (the Custom +
+  Built-in tabs were merged in v1.10; the analyzer trigger is now
+  reachable from Templates and the merged Rules tab too).
+
+All three call `POST /api/v1/rules/analyze-playback/run` and
+surface a toast with the run's counts (events examined,
+suggestions created) on completion. The button is disabled while
+the run is in flight; a second click is a no-op.
+
 ### AI generator
 
 When an AI-provider integration is connected and enabled, the dashboard offers a "Generate from library" button. Clicking it sends a context payload to the configured provider (Ollama, OpenAI, Anthropic, or a custom OpenAPI endpoint) and asks for proposed rules.

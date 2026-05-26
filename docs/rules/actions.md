@@ -43,8 +43,34 @@ Add a tag to the file in Auditarr's index. Tags are de-duped across
 rules so the same tag from two rules doesn't create two rows.
 
 ```json
-{ "type": "add_tag", "tag": "needs-review" }
+{ "type": "add_tag", "tag": "video" }
 ```
+
+Rule-applied tags persist with `source="rule"` so disabling the
+rule cleanly removes only the tags it added (other sources —
+Sonarr / Radarr / Bazarr / operator-applied — are untouched).
+
+**Canonical tag vocabulary.** The shipped rule catalog uses a
+small set of broad buckets so the Files-page chip strip groups
+related rule matches under the same filter chip rather than
+producing one chip per rule. Operator-authored rules should reuse
+these buckets when possible:
+
+| Tag            | Covers                                                       |
+| -------------- | ------------------------------------------------------------ |
+| `video`        | Video codec / profile / level issues, unknown video codec    |
+| `audio`        | Audio codec issues, lossless tracks that won't direct-play   |
+| `container`    | Container-format issues (AVI, WMV, MPEG-TS, codec-in-wrong-container) |
+| `subtitle`     | Subtitle codec issues, missing subtitle tracks               |
+| `resolution`   | Resolution-related concerns (e.g. unusual 4K combinations)   |
+| `bitrate`      | Very high / very low bitrate concerns                        |
+| `frame-rate`   | Frame-rate concerns (VFR, unusual rates)                     |
+| `hdr`          | HDR10 / HDR10+ / HLG concerns                                |
+| `dolby-vision` | Dolby Vision profile concerns (4, 5, 6, 8.1, …)              |
+| `integrity`    | Data-integrity concerns: orphaned, suspiciously small        |
+| `security`     | Security concerns: executables in library, VirusTotal hits   |
+| `metadata`     | Metadata oddities: split-part files, embedded-title issues   |
+| `edge-case`    | Rare conditions that don't fit the above buckets             |
 
 ### `queue_optimization`
 
@@ -72,11 +98,11 @@ the active channel.
 The `channel` is required; `message` is optional (defaults to a
 generic format string derived from the rule name).
 
-### `quarantine` 
+### `quarantine`
 
 **The `quarantine` action no longer exists.** It was retired in
- (of the) along with the rest
-of the quarantine workflow — "delete means delete."
+v1.7 Stage 05 along with the rest of the quarantine workflow —
+"delete means delete."
 
 If your rule used to quarantine, you have two paths now:
 
@@ -91,12 +117,17 @@ preserved), so existing rules don't break on upgrade — but the
 behaviour change is significant: those rules now hard-delete
 instead of flagging. Review your rule set after upgrading.
 
-### `delete` 
+### `delete`
 
 Move the file to the trash directory and remove its index row.
-**Unconditional** — retired the `confirm`
-flag that used to gate hard delete vs. soft delete (the soft
-path was quarantine, which is also gone).
+**Unconditional** — v1.7 Stage 05 retired the `confirm` flag that
+used to gate hard delete vs. soft delete (the soft path was
+quarantine, which is also gone).
+
+The rule body that contains any `delete` action **must** also
+set `"acknowledged_destructive": true` at the rule level (not on
+the action). Without that flag the engine rejects the rule. The
+flag is forbidden on rules that don't contain a delete action.
 
 ```json
 { "type": "delete", "reason": "Plex incompatible codec" }
