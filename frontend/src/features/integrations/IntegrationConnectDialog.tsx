@@ -366,7 +366,7 @@ function WebhookSection({ integration }: { integration: Integration }) {
           href="/docs/integrations/webhooks"
           className="underline"
           target="_blank"
-          rel="noreferrer"
+          rel="noopener noreferrer"
         >
           setup guide
         </a>{" "}

@@ -73,6 +73,10 @@ from app.integrations.types import (
 )
 from app.plugins import Plugin, PluginContext
 
+from app.core.logging import get_logger
+
+log = get_logger("auditarr.virustotal", category="integrations")
+
 _VT_BASE = "https://www.virustotal.com/api/v3"
 
 # VT free-tier ceilings (addendum B.7). These are the *upper
@@ -926,6 +930,61 @@ async def drain_vt_queue(
                         VtQueueItem.media_file_id == q.media_file_id
                     )
                 )
+                # v1.11 — record the abandonment in the audit log
+                # so operators can trace why a queue row vanished
+                # without producing a verdict. Pre-fix the row was
+                # silently dropped after five failed attempts; if
+                # the operator's VirusTotal endpoint was down for
+                # an hour the queue emptied with no trail and no
+                # vt_status updates on the corresponding media
+                # rows. Log the file path + last attempt time so
+                # an operator can re-enqueue manually after fixing
+                # the upstream condition.
+                try:
+                    from app.services.audit_service import AuditService
+
+                    await AuditService(session).record(
+                        action="virustotal.lookup.abandoned",
+                        actor_id=None,
+                        actor_label="virustotal.drain",
+                        target_type="media_file",
+                        target_id=str(q.media_file_id),
+                        metadata={
+                            "integration_id": str(integration_id),
+                            "path": media.path,
+                            "attempts": int(q.attempt_count),
+                            "last_attempted_at": (
+                                q.last_attempted_at.isoformat()
+                                if q.last_attempted_at
+                                else None
+                            ),
+                            "hash_sha256": media.hash_sha256,
+                        },
+                    )
+                except Exception as audit_exc:  # noqa: BLE001
+                    # An audit-log failure must not crash the
+                    # drain — the operator still got the queue
+                    # row deleted, which is the important state
+                    # transition. Surface the failure so it's
+                    # debuggable but otherwise continue.
+                    log.warning(
+                        "virustotal.drain.audit_failed",
+                        media_file_id=str(q.media_file_id),
+                        error=str(audit_exc),
+                    )
+                if event_bus is not None:
+                    try:
+                        await event_bus.emit(
+                            "virustotal.lookup.abandoned",
+                            {
+                                "media_file_id": str(q.media_file_id),
+                                "path": media.path,
+                                "attempts": int(q.attempt_count),
+                            },
+                            source="virustotal.drain",
+                        )
+                    except Exception:  # noqa: BLE001
+                        pass
             else:
                 counters["skipped_quota_exhausted"] += 1
             continue

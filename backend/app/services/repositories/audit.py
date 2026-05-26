@@ -22,7 +22,16 @@ class AuditRepository:
     async def list_recent(self, limit: int = 100) -> list[AuditLogEntry]:
         stmt = (
             select(AuditLogEntry)
-            .order_by(AuditLogEntry.occurred_at.desc())
+            # v1.11 — secondary sort by ``id`` so two entries with
+            # an identical ``occurred_at`` (the column is recorded
+            # at second granularity in some upstream paths) keep a
+            # deterministic order across page reloads. Without the
+            # tiebreak, MVCC scan order can shuffle rows between
+            # requests, which the dashboard's "Recent activity"
+            # strip renders as items jumping around.
+            .order_by(
+                AuditLogEntry.occurred_at.desc(), AuditLogEntry.id.desc()
+            )
             .limit(limit)
         )
         result = await self._session.execute(stmt)

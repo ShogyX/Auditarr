@@ -95,58 +95,96 @@ class WebSocketManager:
         into connected WS clients. Self-originated messages are
         filtered by the per-process ``PROCESS_ID`` marker so the
         API doesn't double-deliver events it already fanned out via
-        the in-process bus."""
-        try:
-            from app.storage.cache import get_redis
+        the in-process bus.
 
-            client = get_redis().client
-            pubsub = client.pubsub()
-            await pubsub.subscribe(EVENTS_BROADCAST_CHANNEL)
+        v1.11 — reconnect loop. The previous shape ran a single
+        ``pubsub.listen()`` and exited the task on any failure.
+        That meant a Redis failover, a TCP RST after a NAT idle
+        timeout, or even a transient socket error left the
+        WebSocket bridge silently dead for the rest of the worker's
+        lifetime — operators saw scan progress freeze on the dash
+        with no way to recover short of restarting the API. The
+        loop below catches transport-level failures, applies a
+        bounded exponential backoff (capped at 30s with light
+        jitter), and re-subscribes. ``CancelledError`` still exits
+        cleanly so lifespan shutdown isn't blocked.
+        """
+        import random
+
+        from app.storage.cache import get_redis
+
+        backoff_seconds = 1.0
+        max_backoff_seconds = 30.0
+        while True:
             try:
-                async for raw in pubsub.listen():
-                    if raw.get("type") != "message":
-                        continue
-                    try:
-                        data = json.loads(raw["data"])
-                    except (ValueError, TypeError):
-                        continue
-                    if data.get("pid") == PROCESS_ID:
-                        # Own publish — already delivered locally.
-                        continue
-                    name = data.get("name")
-                    if not isinstance(name, str):
-                        continue
-                    message = {
-                        "type": "event",
-                        "name": name,
-                        "source": data.get("source", "remote"),
-                        "payload": data.get("payload") or {},
-                        "occurred_at": data.get("occurred_at"),
-                        "event_id": data.get("event_id"),
-                    }
-                    async with self._lock:
-                        targets = [
-                            c for c in self._connections.values() if c.matches(name)
-                        ]
-                    for c in targets:
-                        try:
-                            await c.send(message)
-                        except Exception as exc:  # noqa: BLE001
-                            log.warning(
-                                "ws.redis_bridge_send_failed",
-                                id=c.id,
-                                error=str(exc),
-                            )
-            finally:
+                client = get_redis().client
+                pubsub = client.pubsub()
+                await pubsub.subscribe(EVENTS_BROADCAST_CHANNEL)
+                # Reset backoff once a subscription succeeds so the
+                # next disconnect starts the ramp from 1s again.
+                backoff_seconds = 1.0
                 try:
-                    await pubsub.unsubscribe(EVENTS_BROADCAST_CHANNEL)
-                    await pubsub.aclose()
-                except Exception:  # noqa: BLE001
-                    pass
-        except asyncio.CancelledError:
-            return
-        except Exception as exc:  # noqa: BLE001
-            log.warning("ws.redis_bridge_failed", error=str(exc))
+                    async for raw in pubsub.listen():
+                        if raw.get("type") != "message":
+                            continue
+                        try:
+                            data = json.loads(raw["data"])
+                        except (ValueError, TypeError):
+                            continue
+                        if data.get("pid") == PROCESS_ID:
+                            # Own publish — already delivered locally.
+                            continue
+                        name = data.get("name")
+                        if not isinstance(name, str):
+                            continue
+                        message = {
+                            "type": "event",
+                            "name": name,
+                            "source": data.get("source", "remote"),
+                            "payload": data.get("payload") or {},
+                            "occurred_at": data.get("occurred_at"),
+                            "event_id": data.get("event_id"),
+                        }
+                        async with self._lock:
+                            targets = [
+                                c for c in self._connections.values() if c.matches(name)
+                            ]
+                        for c in targets:
+                            try:
+                                await c.send(message)
+                            except Exception as exc:  # noqa: BLE001
+                                log.warning(
+                                    "ws.redis_bridge_send_failed",
+                                    id=c.id,
+                                    error=str(exc),
+                                )
+                finally:
+                    try:
+                        await pubsub.unsubscribe(EVENTS_BROADCAST_CHANNEL)
+                        await pubsub.aclose()
+                    except Exception:  # noqa: BLE001
+                        pass
+            except asyncio.CancelledError:
+                return
+            except Exception as exc:  # noqa: BLE001
+                # Transport-level failure (Redis restart, network
+                # blip, etc.) — sleep and try to re-subscribe.
+                jitter = random.uniform(0, backoff_seconds * 0.2)
+                wait_for = min(
+                    backoff_seconds + jitter, max_backoff_seconds
+                )
+                log.warning(
+                    "ws.redis_bridge_disconnected",
+                    error=str(exc),
+                    retry_in_seconds=round(wait_for, 2),
+                )
+                try:
+                    await asyncio.sleep(wait_for)
+                except asyncio.CancelledError:
+                    return
+                backoff_seconds = min(
+                    backoff_seconds * 2, max_backoff_seconds
+                )
 
     async def connect(
         self, websocket: WebSocket, topics: Iterable[str] | None = None

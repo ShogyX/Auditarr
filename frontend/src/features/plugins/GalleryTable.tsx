@@ -121,7 +121,7 @@ export function GalleryTable({ gallery }: GalleryTableProps) {
                   <a
                     href={entry.source_url}
                     target="_blank"
-                    rel="noreferrer"
+                    rel="noopener noreferrer"
                     className="text-[11.5px] text-muted-2 hover:text-text underline"
                   >
                     Source ↗
