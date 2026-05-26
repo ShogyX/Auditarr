@@ -101,11 +101,19 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         # CSP: same-origin everything, plus ``unsafe-inline`` styles for
         # Vite's CSS-in-JS at build time. Inline scripts are NOT allowed
         # — the SPA's bootstrap script is served from /assets.
+        #
+        # v1.11 — allow Google Fonts (``fonts.googleapis.com`` for the
+        # stylesheet, ``fonts.gstatic.com`` for the woff2 payloads).
+        # The SPA's typography uses IBM Plex Sans / Mono served from
+        # Google Fonts; the previous policy blocked the stylesheet and
+        # the UI fell back to system fonts. If self-hosting the fonts
+        # later, drop these two entries.
         h.setdefault(
             "content-security-policy",
             "default-src 'self'; "
             "img-src 'self' data: blob:; "
-            "style-src 'self' 'unsafe-inline'; "
+            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+            "font-src 'self' data: https://fonts.gstatic.com; "
             "script-src 'self'; "
             "connect-src 'self' ws: wss:; "
             "frame-ancestors 'none'; "
