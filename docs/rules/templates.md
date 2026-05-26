@@ -5,7 +5,7 @@ category: rules
 tags: [rules, templates, library]
 summary: Ready-to-clone rule bodies for common operator scenarios.
 help_context: [rules.templates]
-related: [rules/overview, rules/actions, rules/conditions, rules/client-scope]
+related: [rules/actions, rules/conditions, rules/client-scope]
 ---
 
 # Rule templates

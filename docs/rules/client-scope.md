@@ -5,7 +5,7 @@ category: rules
 tags: [rules, plex, jellyfin, settings]
 summary: How the rule catalog scopes built-in rules to your media-server client.
 help_context: [rules.client-scope, rules.toolbar]
-related: [rules/overview, rules/templates, rules/actions]
+related: [rules/templates, rules/actions, rules/severity]
 ---
 
 # Plex / Jellyfin rule scoping

@@ -67,7 +67,7 @@ these buckets when possible:
 | `frame-rate`   | Frame-rate concerns (VFR, unusual rates)                     |
 | `hdr`          | HDR10 / HDR10+ / HLG concerns                                |
 | `dolby-vision` | Dolby Vision profile concerns (4, 5, 6, 8.1, …)              |
-| `integrity`    | Data-integrity concerns: orphaned, suspiciously small        |
+| `integrity`    | Data-integrity concerns: orphaned files, suspicious size, container/stream duration mismatch, missing seek index, MP4 moov-at-end, negative PTS/DTS, zero-packet streams, cover-art-as-video, extra video tracks |
 | `security`     | Security concerns: executables in library, VirusTotal hits   |
 | `metadata`     | Metadata oddities: split-part files, embedded-title issues   |
 | `edge-case`    | Rare conditions that don't fit the above buckets             |
