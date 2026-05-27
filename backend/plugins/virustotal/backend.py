@@ -191,17 +191,34 @@ async def _redis_client_or_none() -> Any:
     """Lazily resolve the singleton Redis client. Returns ``None``
     in test environments where redis isn't reachable so callers
     can degrade gracefully (worker continues, API falls back to
-    the in-process snapshot)."""
+    the in-process snapshot).
+
+    v1.11.1 — the previous shape reached for ``client._redis`` but
+    :class:`RedisClient` actually stores the underlying connection
+    on ``_client``. Every call here raised ``AttributeError`` which
+    was caught by the bare ``except`` below, so:
+
+      * ``_publish_snapshot_to_redis`` always silently no-op'd —
+        no ``vt:quota:snapshot`` key was ever written, even with
+        VT lookups happening on every drain tick;
+      * ``_read_snapshot_from_redis`` always returned ``None`` —
+        the status endpoint then fell through to the API process's
+        in-process counters, which sit at zero because the API
+        never increments them (only the worker does).
+
+    Net effect: the Integrations page's VT card showed all-zero
+    quota counts forever. The :func:`RedisClient.client` property
+    is the canonical accessor — using it both fixes the attribute
+    and avoids the private-name dance.
+    """
     try:
         from app.storage.cache import get_redis
 
         client = get_redis()
         if client is None:
             return None
-        # ``get_redis()`` returns a wrapper; the underlying async
-        # redis client is on ``_redis`` once connected.
         await client.connect()
-        return client._redis  # noqa: SLF001
+        return client.client
     except Exception:  # noqa: BLE001
         return None
 
