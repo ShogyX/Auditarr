@@ -296,3 +296,54 @@ export function useDashboardAttentionStats() {
     staleTime: 60_000,
   });
 }
+
+// v1.11.1 — Silently-costing card aggregates.
+//
+// Four breakdowns over playback events in the trailing window:
+// top video + audio codecs, top devices + their failure modes,
+// top transcode reasons, and the per-stream bitrate split between
+// direct-played and transcoded streams. Operators want to see
+// "what's actually costing my CPU + bandwidth right now", not just
+// "which titles transcoded most often".
+export interface CodecCount {
+  codec: string;
+  count: number;
+}
+
+export interface DeviceTranscodes {
+  device: string;
+  count: number;
+  top_reasons: string[];
+}
+
+export interface ReasonCount {
+  reason: string;
+  count: number;
+}
+
+export interface BitrateSplit {
+  direct_play_kbps: number | null;
+  transcode_kbps: number | null;
+}
+
+export interface TranscodeInsights {
+  range_days: number;
+  transcode_total: number;
+  direct_play_total: number;
+  top_video_codecs: CodecCount[];
+  top_audio_codecs: CodecCount[];
+  top_devices: DeviceTranscodes[];
+  top_reasons: ReasonCount[];
+  avg_bitrate_kbps: BitrateSplit;
+}
+
+export function useDashboardTranscodeInsights(days: number) {
+  return useQuery({
+    queryKey: ["dashboard", "transcode-insights", days],
+    queryFn: () =>
+      apiClient.get<TranscodeInsights>(
+        `/dashboard/transcode-insights?days=${days}`,
+      ),
+    staleTime: 30_000,
+  });
+}

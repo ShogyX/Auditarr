@@ -20,6 +20,7 @@ from app.schemas.dashboard import (
     RecentScanRead,
     SidebarBadgesRead,
     TopRuleRead,
+    TranscodeInsightsRead,
 )
 from app.services.dashboard import DashboardStats
 from app.services.dashboard.composition import LibraryCompositionService
@@ -358,4 +359,38 @@ async def attention_stats(
     }
     return await AttentionStatsService(session=session).summary(
         executable_exts=parsed or None,
+    )
+
+
+@router.get(
+    "/transcode-insights",
+    response_model=TranscodeInsightsRead,
+    summary="Transcode breakdown for the dashboard Silently-costing card",
+)
+async def transcode_insights(
+    _user: CurrentUser,
+    session: SessionDep,
+    days: int = Query(default=30, ge=1, le=365),
+) -> TranscodeInsightsRead:
+    """v1.11.1 — replaces the single "top transcoded files" list
+    with a richer breakdown over the trailing ``days`` window:
+
+      * top video + audio codecs forcing transcodes
+      * top devices triggering transcodes + each device's most
+        common transcode reasons ("what this device doesn't like")
+      * top transcode reasons overall
+      * average source bitrate split direct-play vs transcoded
+        (operators want the per-stream weight, not aggregate
+        traffic — transcoded streams that re-encode to a lower
+        bitrate dominate when the source is a fat remux)
+
+    All four breakdowns come from one service call so the card
+    renders without N round-trips. Range mirrors the existing
+    dashboard range selector (1–365 days)."""
+    from app.services.dashboard.transcode_insights import (
+        TranscodeInsightsService,
+    )
+
+    return await TranscodeInsightsService(session=session).summary(
+        days=days
     )
