@@ -489,3 +489,60 @@ async def test_matched_rules_query_is_single_grouped_fetch(
     for mf in page.items:
         assert mf.id in page.matched_rules
         assert page.matched_rules[mf.id][0].rule_name == "Shared rule"
+
+
+@pytest.mark.asyncio
+async def test_matched_rules_excludes_disabled_rules(
+    session: AsyncSession,
+) -> None:
+    """v1.10 — the matched_rules join filters on ``Rule.enabled``.
+
+    Pre-fix: a disabled rule's RuleEvaluation rows persist (so the
+    per-file evaluations endpoint can show historical context) but
+    the Files-page list-endpoint join didn't filter, so the disabled
+    rule kept appearing in the Rules column with no inactive
+    indicator. Operators concluded a rule was still firing when it
+    wasn't.
+
+    Post-fix: the list endpoint mirrors the detail endpoint's
+    behavior — both filter on ``Rule.enabled.is_(True)``. The
+    ``/media/{id}/evaluations`` endpoint is unchanged; it still
+    returns inactive matches with the ``rule_enabled=False`` flag
+    for the drawer's historical view.
+    """
+    await _seed_library(session)
+    await _add_file(session, file_id="f1", path="/srv/media/1.mkv")
+    # Seed two matches for the same file: one enabled rule, one
+    # disabled. After the fix, only the enabled rule should appear
+    # in the matched_rules map.
+    await _add_rule_eval(
+        session,
+        eval_id="ev-on",
+        media_file_id="f1",
+        rule_id="r-on",
+        rule_name="Enabled rule",
+        severity="warn",
+        severity_rank=30,
+    )
+    await _add_rule_eval(
+        session,
+        eval_id="ev-off",
+        media_file_id="f1",
+        rule_id="r-off",
+        rule_name="Disabled rule",
+        severity="crit",
+        severity_rank=80,
+    )
+    # Flip the second rule's enabled flag off.
+    disabled = await session.get(Rule, "r-off")
+    assert disabled is not None
+    disabled.enabled = False
+    await session.flush()
+
+    page = await MediaRepository(session).list(
+        filt=MediaFilter(include_matched_rules=True),
+    )
+    assert "f1" in page.matched_rules
+    names = {r.rule_name for r in page.matched_rules["f1"]}
+    assert names == {"Enabled rule"}
+    assert "Disabled rule" not in names
