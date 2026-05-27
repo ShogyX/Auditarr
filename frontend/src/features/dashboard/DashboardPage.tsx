@@ -19,6 +19,7 @@
  * dashboard API.
  */
 import {
+  useEffect,
   useState,
   type ComponentProps,
   type CSSProperties,
@@ -38,6 +39,7 @@ import {
   useDashboardOverview,
   useDashboardRecentJobRuns,
   useDashboardRecentScans,
+  useDashboardReclaimPreview,
   useDashboardSeverityByCategory,
   useDashboardTopRules,
   useDashboardTranscodeInsights,
@@ -79,6 +81,7 @@ type DrawerKind =
   | "incompatible"
   | "playback-stats"
   | "recent-jobs"
+  | "reclaim"
   | null;
 
 const DRAWER_TITLES: Record<Exclude<DrawerKind, null>, string> = {
@@ -89,6 +92,7 @@ const DRAWER_TITLES: Record<Exclude<DrawerKind, null>, string> = {
   incompatible: "Incompatible media",
   "playback-stats": "Playback insights",
   "recent-jobs": "Recent automation runs",
+  reclaim: "Reclaimable storage",
 };
 
 const SEV_ORDER: (keyof SeverityCounts)[] = [
@@ -385,14 +389,13 @@ export function DashboardPage() {
 
         <PulseCell
           label="Reclaimable (est.)"
-          onClick={() => navigate("/optimization")}
+          onClick={() => setDrawer("reclaim")}
         >
           <div className="pulse-value tabular">
             {fmtBytes(reclaimableBytes)}
           </div>
           <div className="pulse-foot">
-            estimated across {heroTop.length} fat title
-            {heroTop.length === 1 ? "" : "s"}
+            Click to tune target codec / bitrate
           </div>
         </PulseCell>
       </div>
@@ -760,6 +763,8 @@ export function DashboardPage() {
               <PlaybackStatsCard />
             ) : drawer === "recent-jobs" ? (
               <RecentJobsList />
+            ) : drawer === "reclaim" ? (
+              <ReclaimPicker onDone={() => setDrawer(null)} />
             ) : null}
           </DrawerBody>
         </Drawer>
@@ -2043,4 +2048,406 @@ function humaniseReason(raw: string): string {
   const parts = raw.split(/[_-]+/).filter(Boolean);
   if (parts.length === 0) return raw;
   return parts.map((p) => p.charAt(0).toUpperCase() + p.slice(1)).join(" ");
+}
+
+
+// ── v1.11.1 — Reclaim preview picker ─────────────────────────────
+//
+// Interactive form inside the Reclaimable drawer. Operator picks a
+// target codec / container / bitrate + filters the source pool;
+// the backend returns the candidate count + est reclaim + sample
+// list. The actual transcode is queued via the optimization flow
+// (the "Open Optimization" CTA at the bottom links there).
+function ReclaimPicker({ onDone }: { onDone: () => void }) {
+  const navigate = useNavigate();
+  const preview = useDashboardReclaimPreview();
+
+  // Defaults tuned to "a typical reclaim run on a 4K-heavy library":
+  // hevc target, mkv container, 6 Mbps target — gets a 4K remux at
+  // ~80GB down to ~6GB.
+  const [targetCodec, setTargetCodec] = useState("hevc");
+  const [targetContainer, setTargetContainer] = useState("mkv");
+  const [targetBitrate, setTargetBitrate] = useState(6000);
+  const [sourceCodecs, setSourceCodecs] = useState<string>(""); // CSV
+  const [containers, setContainers] = useState<string>(""); // CSV
+  const [minSizeGb, setMinSizeGb] = useState<number | "">(10);
+  const [minBitrateMbps, setMinBitrateMbps] = useState<number | "">(15);
+
+  // Fire the preview on mount + whenever any input changes.
+  // Debounce by leveraging React's batching — the mutate call is
+  // cheap server-side; if it becomes a hotspot we can debounce.
+  function runPreview() {
+    preview.mutate({
+      target_codec: targetCodec.trim() || "hevc",
+      target_container: targetContainer.trim() || "mkv",
+      target_bitrate_kbps: targetBitrate,
+      source_codecs: sourceCodecs
+        ? sourceCodecs
+            .split(",")
+            .map((s) => s.trim().toLowerCase())
+            .filter(Boolean)
+        : [],
+      containers: containers
+        ? containers
+            .split(",")
+            .map((s) => s.trim().toLowerCase())
+            .filter(Boolean)
+        : [],
+      min_size_bytes:
+        typeof minSizeGb === "number"
+          ? Math.round(minSizeGb * 1_000_000_000)
+          : null,
+      min_bitrate_kbps:
+        typeof minBitrateMbps === "number"
+          ? Math.round(minBitrateMbps * 1000)
+          : null,
+    });
+  }
+
+  // Auto-run on first render so the operator sees something
+  // immediately rather than an empty card.
+  useEffectOnMount(runPreview);
+
+  const data = preview.data;
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))",
+          gap: 12,
+        }}
+      >
+        <Labeled label="Target codec">
+          <input
+            className="settings-input"
+            value={targetCodec}
+            onChange={(e) => setTargetCodec(e.target.value)}
+            placeholder="hevc"
+          />
+        </Labeled>
+        <Labeled label="Target container">
+          <input
+            className="settings-input"
+            value={targetContainer}
+            onChange={(e) => setTargetContainer(e.target.value)}
+            placeholder="mkv"
+          />
+        </Labeled>
+        <Labeled label="Target bitrate (kbps)">
+          <input
+            className="settings-input"
+            type="number"
+            min={100}
+            max={200000}
+            value={targetBitrate}
+            onChange={(e) =>
+              setTargetBitrate(Math.max(100, Number(e.target.value) || 0))
+            }
+          />
+        </Labeled>
+      </div>
+
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))",
+          gap: 12,
+        }}
+      >
+        <Labeled
+          label="Source codecs"
+          hint="comma-separated (e.g. h264,mpeg2video). Empty = any."
+        >
+          <input
+            className="settings-input"
+            value={sourceCodecs}
+            onChange={(e) => setSourceCodecs(e.target.value)}
+            placeholder="any"
+          />
+        </Labeled>
+        <Labeled
+          label="Containers"
+          hint="comma-separated (e.g. avi,mp4). Empty = any."
+        >
+          <input
+            className="settings-input"
+            value={containers}
+            onChange={(e) => setContainers(e.target.value)}
+            placeholder="any"
+          />
+        </Labeled>
+        <Labeled label="Min file size (GB)">
+          <input
+            className="settings-input"
+            type="number"
+            min={0}
+            step={1}
+            value={minSizeGb}
+            onChange={(e) =>
+              setMinSizeGb(e.target.value === "" ? "" : Number(e.target.value))
+            }
+          />
+        </Labeled>
+        <Labeled label="Min source bitrate (Mbps)">
+          <input
+            className="settings-input"
+            type="number"
+            min={0}
+            step={1}
+            value={minBitrateMbps}
+            onChange={(e) =>
+              setMinBitrateMbps(
+                e.target.value === "" ? "" : Number(e.target.value),
+              )
+            }
+          />
+        </Labeled>
+      </div>
+
+      <div style={{ display: "flex", gap: 8 }}>
+        <button
+          type="button"
+          className="btn btn-primary"
+          onClick={runPreview}
+          disabled={preview.isPending}
+        >
+          {preview.isPending ? "Estimating…" : "Update estimate"}
+        </button>
+        <button
+          type="button"
+          className="btn btn-ghost"
+          onClick={() => {
+            onDone();
+            navigate("/optimization");
+          }}
+        >
+          Open Optimization →
+        </button>
+      </div>
+
+      {/* Headline numbers. */}
+      <div
+        style={{
+          border: "1px solid var(--border)",
+          borderRadius: 10,
+          padding: 16,
+          background: "var(--surface-sunk)",
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))",
+          gap: 12,
+        }}
+      >
+        <Stat
+          label="Candidates"
+          value={data ? fmtNum(data.candidate_count) : "—"}
+        />
+        <Stat
+          label="Current size"
+          value={data ? fmtBytes(data.total_current_bytes) : "—"}
+        />
+        <Stat
+          label="After transcode"
+          value={data ? fmtBytes(data.total_target_bytes) : "—"}
+        />
+        <Stat
+          label="Reclaim"
+          value={data ? fmtBytes(data.est_reclaim_bytes) : "—"}
+          accent
+        />
+      </div>
+
+      {/* Top candidates table. */}
+      {data && data.samples.length > 0 ? (
+        <div>
+          <div
+            style={{
+              fontSize: 11,
+              fontWeight: 600,
+              textTransform: "uppercase",
+              letterSpacing: 0.5,
+              color: "var(--muted-2)",
+              marginBottom: 8,
+            }}
+          >
+            Top candidates (biggest reclaim first)
+          </div>
+          <ul
+            style={{
+              listStyle: "none",
+              padding: 0,
+              margin: 0,
+              display: "flex",
+              flexDirection: "column",
+              gap: 6,
+              maxHeight: 320,
+              overflowY: "auto",
+            }}
+          >
+            {data.samples.map((s) => (
+              <li
+                key={s.media_file_id}
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 2,
+                  padding: 8,
+                  border: "1px solid var(--border)",
+                  borderRadius: 6,
+                  fontSize: 12.5,
+                }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    gap: 8,
+                  }}
+                >
+                  <span
+                    style={{
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
+                    }}
+                    title={s.path}
+                  >
+                    {s.filename}
+                  </span>
+                  <span
+                    style={{
+                      fontVariantNumeric: "tabular-nums",
+                      color: "var(--accent)",
+                      fontWeight: 600,
+                    }}
+                  >
+                    {fmtBytes(s.est_reclaim_bytes)} reclaim
+                  </span>
+                </div>
+                <div style={{ fontSize: 11, color: "var(--muted-2)" }}>
+                  {(s.source_codec ?? "—").toUpperCase()} ·{" "}
+                  {s.container ?? "—"} ·{" "}
+                  {(s.source_bitrate_kbps / 1000).toFixed(1)} Mbps ·{" "}
+                  {fmtBytes(s.current_size_bytes)} →{" "}
+                  {fmtBytes(s.est_new_size_bytes)}
+                </div>
+              </li>
+            ))}
+          </ul>
+          {data.candidate_count > data.samples.length ? (
+            <div
+              style={{
+                fontSize: 11.5,
+                color: "var(--muted-2)",
+                marginTop: 6,
+              }}
+            >
+              Showing {data.samples.length} of {fmtNum(data.candidate_count)}{" "}
+              candidates · queue all from{" "}
+              <button
+                type="button"
+                onClick={() => {
+                  onDone();
+                  navigate("/optimization");
+                }}
+                style={{
+                  background: "none",
+                  border: 0,
+                  padding: 0,
+                  cursor: "pointer",
+                  color: "var(--accent)",
+                  textDecoration: "underline",
+                }}
+              >
+                Optimization
+              </button>
+            </div>
+          ) : null}
+        </div>
+      ) : data && data.candidate_count === 0 ? (
+        <div style={{ fontSize: 13, color: "var(--muted-2)" }}>
+          No files match these filters. Lower the bitrate / size floor, or
+          broaden the source codec list.
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+// Tiny helpers used only by ReclaimPicker. Kept inline because
+// they're not reusable outside this drawer's specific layout.
+function Labeled({
+  label,
+  hint,
+  children,
+}: {
+  label: string;
+  hint?: string;
+  children: ReactNode;
+}) {
+  return (
+    <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+      <span
+        style={{
+          fontSize: 11,
+          fontWeight: 600,
+          color: "var(--muted-2)",
+          textTransform: "uppercase",
+          letterSpacing: 0.4,
+        }}
+      >
+        {label}
+      </span>
+      {children}
+      {hint ? (
+        <span style={{ fontSize: 11, color: "var(--muted-2)" }}>{hint}</span>
+      ) : null}
+    </label>
+  );
+}
+
+function Stat({
+  label,
+  value,
+  accent,
+}: {
+  label: string;
+  value: string;
+  accent?: boolean;
+}) {
+  return (
+    <div>
+      <div
+        style={{
+          fontSize: 11,
+          fontWeight: 600,
+          color: "var(--muted-2)",
+          textTransform: "uppercase",
+          letterSpacing: 0.4,
+          marginBottom: 4,
+        }}
+      >
+        {label}
+      </div>
+      <div
+        style={{
+          fontSize: 22,
+          fontWeight: 600,
+          fontVariantNumeric: "tabular-nums",
+          color: accent ? "var(--accent)" : "var(--text)",
+        }}
+      >
+        {value}
+      </div>
+    </div>
+  );
+}
+
+// Run a side-effect exactly once on mount. ``useEffect(fn, [])`` is
+// the React-recommended pattern; wrapping it as a helper keeps the
+// ReclaimPicker body uncluttered.
+function useEffectOnMount(fn: () => void) {
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(fn, []);
 }

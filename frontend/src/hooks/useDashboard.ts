@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 
 import { apiClient } from "@/services/apiClient";
 
@@ -345,5 +345,57 @@ export function useDashboardTranscodeInsights(days: number) {
         `/dashboard/transcode-insights?days=${days}`,
       ),
     staleTime: 30_000,
+  });
+}
+
+// ── v1.11.1 — Reclaim preview ──────────────────────────────────
+//
+// Operator-driven preview: pick target codec / container / bitrate
+// + filters on the source pool (current codec, container, min size,
+// min bitrate) and the backend returns the candidate count + total
+// reclaim estimate + a top-N sample (biggest reclaim first). This
+// is preview-only; the actual transcode is queued via the existing
+// optimization-profile flow.
+export interface ReclaimPreviewRequest {
+  target_codec: string;
+  target_container: string;
+  target_bitrate_kbps: number;
+  source_codecs?: string[];
+  containers?: string[];
+  min_size_bytes?: number | null;
+  min_bitrate_kbps?: number | null;
+}
+
+export interface ReclaimPreviewSample {
+  media_file_id: string;
+  path: string;
+  filename: string;
+  current_size_bytes: number;
+  est_new_size_bytes: number;
+  est_reclaim_bytes: number;
+  source_codec: string | null;
+  container: string | null;
+  source_bitrate_kbps: number;
+}
+
+export interface ReclaimPreview {
+  candidate_count: number;
+  total_current_bytes: number;
+  total_target_bytes: number;
+  est_reclaim_bytes: number;
+  target_codec: string;
+  target_container: string;
+  target_bitrate_kbps: number;
+  samples: ReclaimPreviewSample[];
+}
+
+// Uses ``useMutation`` semantics under the covers because the
+// inputs change on every interaction; the dashboard owns when to
+// re-fetch (debounced on form change). ``mutateAsync`` returns the
+// preview payload so the caller can chain UI updates.
+export function useDashboardReclaimPreview() {
+  return useMutation({
+    mutationFn: (body: ReclaimPreviewRequest) =>
+      apiClient.post<ReclaimPreview>("/dashboard/reclaim-preview", body),
   });
 }
