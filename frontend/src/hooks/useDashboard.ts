@@ -399,3 +399,35 @@ export function useDashboardReclaimPreview() {
       apiClient.post<ReclaimPreview>("/dashboard/reclaim-preview", body),
   });
 }
+
+// v1.11.1 (follow-up) — auto-firing query variant for the
+// dashboard's Reclaimable pulse cell. The cell needs a live
+// estimate the moment the page mounts; the mutation hook above
+// won't fire on its own, so we expose a useQuery wrapper that
+// keys off the (serialised) request body and POSTs the same
+// endpoint. Default params target a typical 4K-heavy library
+// (hevc / mkv / 6 Mbps, ≥15 Mbps source bitrate floor, ≥10 GB
+// size floor) so the pulse number is "what a reasonable cleanup
+// run would reclaim" — the operator refines those filters inside
+// the drawer for an interactive preview.
+export const RECLAIM_PULSE_DEFAULTS: ReclaimPreviewRequest = {
+  target_codec: "hevc",
+  target_container: "mkv",
+  target_bitrate_kbps: 6000,
+  min_size_bytes: 10_000_000_000,
+  min_bitrate_kbps: 15_000,
+};
+
+export function useDashboardReclaimEstimate(
+  body: ReclaimPreviewRequest = RECLAIM_PULSE_DEFAULTS,
+) {
+  return useQuery({
+    queryKey: ["dashboard", "reclaim-preview", body],
+    queryFn: () =>
+      apiClient.post<ReclaimPreview>("/dashboard/reclaim-preview", body),
+    // Library bytes shift on every scan, but not so fast that the
+    // pulse needs sub-minute freshness. 60s is the same cadence
+    // as the rest of the dashboard's slow-moving cards.
+    staleTime: 60_000,
+  });
+}
