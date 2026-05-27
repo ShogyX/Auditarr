@@ -39,6 +39,7 @@ import {
   useDashboardOverview,
   useDashboardRecentJobRuns,
   useDashboardRecentScans,
+  useDashboardReclaimEstimate,
   useDashboardReclaimPreview,
   useDashboardSeverityByCategory,
   useDashboardTopRules,
@@ -49,7 +50,7 @@ import {
 } from "@/hooks/useDashboard";
 import { useHelpKey } from "@/hooks/useHelpKey";
 import { useLibraries, useTriggerScan, useTriggerScanAll } from "@/hooks/useMedia";
-import { useLivePlaybacks, useDecisionTrend, useTopTranscoded } from "@/hooks/usePlayback";
+import { useLivePlaybacks, useDecisionTrend } from "@/hooks/usePlayback";
 import { useScanProgress } from "@/hooks/useScanProgress";
 import { useRuleSuggestions, type RuleSuggestion } from "@/hooks/useRules";
 import { fmtBytes, fmtNum } from "@/lib/format";
@@ -174,13 +175,11 @@ export function DashboardPage() {
     : windowToDays(range);
   const decisionTrendDays = rangeDays === 0 ? 365 : rangeDays;
   const decisionTrend = useDecisionTrend({ days: decisionTrendDays });
-  const topTranscoded = useTopTranscoded({
-    days: rangeDays === 0 ? 365 : rangeDays,
-    limit: 5,
-  });
   // v1.11.1 — Silently-costing card aggregates (top codecs / devices /
   // reasons / bitrate split). Uses the same range as the trend chart;
   // ``range_days=0`` is treated as 365 to keep the COUNT(*) bounded.
+  // The old useTopTranscoded() hero list was removed alongside the
+  // hero copy — the new breakdown supersedes it.
   const transcodeInsights = useDashboardTranscodeInsights(
     rangeDays === 0 ? 365 : rangeDays,
   );
@@ -232,32 +231,19 @@ export function DashboardPage() {
         i.enabled && i.health_status !== "ok" && i.health_status !== "completed",
     ).length;
 
-  // ── Top-5 cohort for the hero bullet list ──
-  // The TopTranscoded endpoint returns ``{ items: [...] }`` where
-  // each item has ``filename`` (no ``title`` or ``size_bytes`` yet)
-  // — Stage 38 caps to 5 and uses ``deriveMediaTitle`` to strip
-  // the path / extension so the operator sees the show/movie
-  // name, not "S01E08 Remux-2160p Proper.mkv".
-  const topTranscodedItems = (topTranscoded.data?.items ?? []).slice(0, 5);
-  // Until a dedicated bytes endpoint exists, derive a rough
-  // reclaimable estimate from transcode_count × an average 4 GB
-  // per fat 4K file. Conservative but never wildly off in practice.
-  const reclaimableBytes = topTranscodedItems.reduce(
-    (acc, f) => acc + f.transcode_count * 2_500_000_000,
-    0,
-  );
-
-  const heroTop = topTranscodedItems;
-  const heroCopy =
-    heroTop.length === 0
-      ? "Your library is quiet — no files dominating the transcode load."
-      : `${heroTop.length} title${heroTop.length === 1 ? "" : "s"} ${heroTop.length === 1 ? "is" : "are"} doing ${pctOfTotal(
-          heroTop.reduce(
-            (a: number, f: { transcode_count: number }) => a + f.transcode_count,
-            0,
-          ),
-          trendCurrent.transcode,
-        )}% of the ${windowLabel(range).toLowerCase()} transcoding.`;
+  // v1.11.1 — Reclaimable pulse cell now reads the live
+  // ``/dashboard/reclaim-preview`` estimate (default params:
+  // hevc / mkv / 6 Mbps, ≥10 GB / ≥15 Mbps filters). The old
+  // ``transcode_count × 2.5 GB`` heuristic was wildly off on
+  // libraries with playback events on small files, and operators
+  // couldn't reason about what the number actually meant. The
+  // drawer's interactive picker uses the same endpoint with
+  // operator-tuned filters; this query is the dashboard's
+  // "what would a reasonable cleanup reclaim" headline.
+  const reclaimEstimate = useDashboardReclaimEstimate();
+  const reclaimableBytes = reclaimEstimate.data?.est_reclaim_bytes ?? 0;
+  const reclaimableCandidates =
+    reclaimEstimate.data?.candidate_count ?? 0;
 
   return (
     <div className="page">
@@ -395,7 +381,11 @@ export function DashboardPage() {
             {fmtBytes(reclaimableBytes)}
           </div>
           <div className="pulse-foot">
-            Click to tune target codec / bitrate
+            {reclaimEstimate.isLoading
+              ? "estimating…"
+              : reclaimableCandidates > 0
+                ? `across ${fmtNum(reclaimableCandidates)} file${reclaimableCandidates === 1 ? "" : "s"} · click to tune`
+                : "click to tune target codec / bitrate"}
           </div>
         </PulseCell>
       </div>
@@ -403,115 +393,41 @@ export function DashboardPage() {
       {/* ── Hero + attention grid ──────────────────────────── */}
       <div className="dash-grid" style={{ marginBottom: 16 }}>
         <section className="card" style={{ overflow: "hidden" }}>
-          <div className="hero" style={{ borderRadius: 0, border: 0 }}>
+          {/* v1.11.1 — the old hero copy ("N titles are doing X%
+              of the transcoding" + per-title bullet list) was
+              removed: the user feedback was that the list felt
+              redundant once the new TranscodeInsightsBlock below
+              surfaces the actual cost axes (top codecs / devices /
+              reasons / bitrate split). We keep the eyebrow line so
+              the card still has a recognisable header, and the
+              Open-playback-report shortcut is preserved as a
+              compact action row. */}
+          <div
+            style={{
+              padding: "14px 20px",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 12,
+              flexWrap: "wrap",
+            }}
+          >
             <div className="hero-eyebrow">
               Silently costing you ·{" "}
               {windowLabel(range).toLowerCase() === "all"
                 ? "all time"
                 : `last ${windowLabel(range).toLowerCase()}`}
             </div>
-            <h2 className="hero-title">{heroCopy}</h2>
-
-            {/* Stage 38 — bullet list of media-name only entries.
-                The spec rules out full file names; we strip the
-                path + container extension + season/episode markers
-                via ``deriveMediaTitle``. */}
-            {heroTop.length > 0 ? (
-              <ul
-                style={{
-                  margin: "10px 0 4px",
-                  paddingLeft: 18,
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 4,
-                  fontSize: 14,
-                  color: "var(--text-2)",
-                }}
-              >
-                {heroTop.map((f) => (
-                  <li
-                    key={f.media_file_id ?? f.path}
-                    title={f.filename ?? f.path}
-                  >
-                    <strong style={{ color: "var(--text)" }}>
-                      {deriveMediaTitle(f.filename ?? f.path)}
-                    </strong>
-                    <span style={{ color: "var(--muted)" }}>
-                      {" "}
-                      — transcoded {fmtNum(f.transcode_count)}×
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="hero-sub">
-                Run a scan to populate playback and transcode insights.
-              </p>
-            )}
-
-            <div className="hero-stats">
-              <HeroStat
-                label={`Playbacks (${windowLabel(range)})`}
-                value={fmtNum(
-                  trendCurrent.directPlay + trendCurrent.transcode,
-                )}
-                deltaPct={
-                  trendPrev
-                    ? pctChange(
-                        trendCurrent.directPlay + trendCurrent.transcode,
-                        trendPrev.directPlay + trendPrev.transcode,
-                      )
-                    : null
-                }
-                deltaLabel={`vs prev ${windowLabel(range)}`}
-                invert
-              />
-              <HeroStat
-                label="Transcoded"
-                value={fmtNum(trendCurrent.transcode)}
-                unit="events"
-                deltaPct={
-                  trendPrev
-                    ? pctChange(
-                        trendCurrent.transcode,
-                        trendPrev.transcode,
-                      )
-                    : null
-                }
-                deltaLabel={`vs prev ${windowLabel(range)}`}
-              />
-              <HeroStat
-                label="Avg bitrate served"
-                value={(trendCurrent.avgMbps || 0).toFixed(1)}
-                unit="Mbps"
-                deltaPct={null}
-              />
-            </div>
-
-            <div style={{ display: "flex", gap: 8, marginTop: 16 }}>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => navigate("/optimization")}
-                disabled={heroTop.length === 0}
-              >
-                <span className="ico">
-                  <IconI name="spark" size={14} />
-                </span>
-                Queue {heroTop.length} optimization
-                {heroTop.length === 1 ? "" : "s"}
-              </button>
-              <button
-                type="button"
-                className="btn btn-ghost"
-                onClick={() => setDrawer("playback-stats")}
-              >
-                <span className="ico">
-                  <IconI name="ext" size={14} />
-                </span>
-                Open playback report
-              </button>
-            </div>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => setDrawer("playback-stats")}
+            >
+              <span className="ico">
+                <IconI name="ext" size={14} />
+              </span>
+              Open playback report
+            </button>
           </div>
 
           {/* v1.11.1 — costs breakdown: top codecs / devices /
@@ -813,45 +729,6 @@ function PulseCell({
     <div className="pulse-cell">
       <div className="pulse-label">{label}</div>
       {children}
-    </div>
-  );
-}
-
-// ── Hero stats ───────────────────────────────────────────────
-function HeroStat({
-  label,
-  value,
-  unit,
-  deltaPct,
-  deltaLabel = "vs prev",
-  invert,
-}: {
-  label: string;
-  value: string;
-  unit?: string;
-  deltaPct: number | null;
-  /** Stage 38 review fix — hero stat captions used to hardcode
-   *  "vs prev 30d" regardless of the selected range; the caller
-   *  now passes the correct label (e.g. "vs prev 7D" / "vs prev
-   *  All"). Defaults to the generic phrasing for legacy
-   *  callers. */
-  deltaLabel?: string;
-  invert?: boolean;
-}) {
-  return (
-    <div>
-      <div className="hero-stat-l">{label}</div>
-      <div className="hero-stat-v">
-        {value}
-        {unit ? <span className="u"> {unit}</span> : null}
-      </div>
-      {deltaPct !== null ? (
-        <div className="hero-stat-d">
-          <Delta pct={deltaPct} invert={invert} /> {deltaLabel}
-        </div>
-      ) : (
-        <div className="hero-stat-d">—</div>
-      )}
     </div>
   );
 }
@@ -1618,11 +1495,6 @@ function pctChange(current: number, previous: number): number {
   return ((current - previous) / previous) * 100;
 }
 
-function pctOfTotal(numerator: number, total: number): number {
-  if (total === 0) return 0;
-  return Math.round((numerator / total) * 100);
-}
-
 function formatDuration(ms: number): string {
   if (ms < 1000) return `${ms}ms`;
   if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
@@ -1642,41 +1514,6 @@ function formatTimeAgo(value: string | null | undefined): string {
   const diffDay = Math.floor(diffHr / 24);
   if (diffDay < 30) return `${diffDay}d ago`;
   return new Date(t).toLocaleDateString();
-}
-
-/** Stage 38 — extract the media title from a filename / path.
- *
- *  The spec calls out that the "Silently costing you" bullets
- *  should use "the name of the actual media", not the full path
- *  or filename. This strips the path, the file extension, and the
- *  common scene-release noise (resolution, codec, release group,
- *  episode markers) so an operator sees "House of the Dragon"
- *  instead of
- *  "House of the Dragon S02E08 Remux-2160p Proper.mkv".
- *
- *  This is best-effort and intentionally simple — a perfect
- *  filename parser would belong in the scanner. For dashboard
- *  copy, the current heuristics catch ~95% of show + movie
- *  conventions.
- */
-function deriveMediaTitle(input: string | null | undefined): string {
-  if (!input) return "an untitled file";
-  // Take the basename.
-  const segs = input.split("/").filter(Boolean);
-  let name = segs[segs.length - 1] ?? input;
-  // Drop the extension (.mkv, .mp4, …).
-  name = name.replace(/\.[a-zA-Z0-9]{1,5}$/u, "");
-  // Trim everything after a season/episode marker:
-  //   "Show S01E08 Remux..." → "Show"
-  //   "Show 1x08 Remux..."   → "Show"
-  const seMatch = name.match(/^(.*?)[ ._-]+(s\d{1,2}e\d{1,3}|\d{1,2}x\d{2,3})/iu);
-  if (seMatch && seMatch[1]) name = seMatch[1];
-  // Trim a year tail "(2024)" or "2024" used by movies.
-  const yearMatch = name.match(/^(.*?)[ ._-]+\(?(\d{4})\)?[ ._-]*/u);
-  if (yearMatch && yearMatch[1]) name = yearMatch[1];
-  // Collapse separators back into spaces.
-  name = name.replace(/[._]+/g, " ").replace(/\s+/g, " ").trim();
-  return name || (segs[segs.length - 1] ?? input);
 }
 
 function statusToSev(status: string): string {
