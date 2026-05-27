@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import datetime as _dt
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class SeverityCountsRead(BaseModel):
@@ -325,3 +325,71 @@ class TranscodeInsightsRead(BaseModel):
     top_devices: list[DeviceTranscodesRead] = []
     top_reasons: list[ReasonCountRead] = []
     avg_bitrate_kbps: BitrateSplitRead = BitrateSplitRead()
+
+
+# ── v1.11.1 — Reclaim preview ─────────────────────────────────
+
+
+class ReclaimPreviewRequest(BaseModel):
+    """v1.11.1 — operator-driven reclaim preview filters.
+
+    Drives the Dashboard's Reclaimable card interactive picker.
+    Three target parameters describe the desired output (codec,
+    container, combined bitrate) plus four filters narrow the
+    source pool (current codec / container / size floor / bitrate
+    floor). The service estimates total reclaim against the
+    matching files; the actual transcode is queued via the
+    existing optimization-profile flow.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    # Targets. Codec + container are informational (echoed back
+    # for the UI summary line); bitrate drives the estimate.
+    target_codec: str = Field(min_length=1, max_length=32)
+    target_container: str = Field(min_length=1, max_length=32)
+    target_bitrate_kbps: int = Field(ge=100, le=200_000)
+
+    # Filters. Empty lists / nulls mean "no constraint".
+    source_codecs: list[str] = Field(default_factory=list, max_length=20)
+    containers: list[str] = Field(default_factory=list, max_length=20)
+    min_size_bytes: int | None = Field(default=None, ge=0)
+    min_bitrate_kbps: int | None = Field(default=None, ge=0)
+
+
+class ReclaimPreviewSampleRead(BaseModel):
+    """One candidate file in the reclaim preview."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    media_file_id: str
+    path: str
+    filename: str
+    current_size_bytes: int
+    est_new_size_bytes: int
+    est_reclaim_bytes: int
+    source_codec: str | None
+    container: str | None
+    source_bitrate_kbps: int
+
+
+class ReclaimPreviewRead(BaseModel):
+    """Aggregate reclaim + top-N candidate samples.
+
+    The candidate sample is bounded server-side so the dashboard
+    payload stays under a few KB even when the filter matches
+    thousands of files. ``candidate_count`` covers the full match;
+    the operator's "queue all" CTA links to the optimization page
+    where they can act on the full set.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    candidate_count: int
+    total_current_bytes: int
+    total_target_bytes: int
+    est_reclaim_bytes: int
+    target_codec: str
+    target_container: str
+    target_bitrate_kbps: int
+    samples: list[ReclaimPreviewSampleRead]

@@ -16,6 +16,8 @@ from app.schemas.dashboard import (
     IncompatibleMediaSummaryRead,
     IntegrationHealthRead,
     LibrarySeverityRead,
+    ReclaimPreviewRead,
+    ReclaimPreviewRequest,
     RecentJobRunRead,
     RecentScanRead,
     SidebarBadgesRead,
@@ -394,3 +396,31 @@ async def transcode_insights(
     return await TranscodeInsightsService(session=session).summary(
         days=days
     )
+
+
+@router.post(
+    "/reclaim-preview",
+    response_model=ReclaimPreviewRead,
+    summary="Estimate reclaimable bytes for an operator-chosen transcode target",
+)
+async def reclaim_preview(
+    body: ReclaimPreviewRequest,
+    _user: CurrentUser,
+    session: SessionDep,
+) -> ReclaimPreviewRead:
+    """v1.11.1 — drives the Dashboard's Reclaimable card
+    interactive picker.
+
+    The operator picks a target codec / container / bitrate and
+    filters the source pool by current codec / container / size /
+    bitrate. We compute the matching file count + estimated
+    reclaim bytes + a top-N sample of candidate files (biggest
+    individual reclaim first). The actual transcode is queued via
+    the existing optimization-profile flow, not this endpoint —
+    this is preview-only.
+    """
+    from app.services.dashboard.reclaim_preview import (
+        ReclaimPreviewService,
+    )
+
+    return await ReclaimPreviewService(session=session).preview(body)
