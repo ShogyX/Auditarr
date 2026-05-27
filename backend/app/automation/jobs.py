@@ -188,18 +188,134 @@ async def _run_evaluate_all_libraries(
 
     Operator can edit / disable / delete the schedule via the
     Automation UI — the seed only fires once.
+
+    v1.11.1 — two correctness + UX fixes:
+
+      1. Concurrency lock. Two concurrent passes both DELETE+INSERT
+         the same ``(media_file_id, rule_id)`` rows and lose the
+         race on ``uq_rule_eval_file_rule`` — observed on the live
+         install when an operator double-clicked the Evaluate-all
+         button (minute-bucket arq dedupe didn't catch clicks in
+         adjacent minutes). On entry we look for any OTHER
+         currently-running JobRun of the same kind and bail with a
+         structured ``skipped`` result; the API surfaces that as a
+         409-equivalent so the UI tells the operator a run is
+         already going.
+
+      2. Live progress. A separate session (opened via
+         ``ctx["db"]``) writes per-library progress into
+         ``JobRun.result`` after each page of the rules engine
+         finishes. The Rules page polls the latest evaluate-all
+         JobRun every 2s and renders a progress bar; without this
+         channel the operator can't tell whether a 12-minute run
+         is making any forward progress.
     """
+    from sqlalchemy import select
+
+    from app.models.job_run import JobRun
+
+    job_run_id = ctx.get("job_run_id")
+    db = ctx.get("db")
+
+    # ── 1. Concurrency lock ──────────────────────────────────────
+    other_q = select(JobRun).where(
+        JobRun.job_kind == "evaluate_all_libraries",
+        JobRun.status == "running",
+    )
+    if job_run_id is not None:
+        other_q = other_q.where(JobRun.id != job_run_id)
+    other = (
+        await session.execute(other_q.order_by(JobRun.started_at.desc()).limit(1))
+    ).scalar_one_or_none()
+    if other is not None:
+        log.warning(
+            "automation.evaluate_all_libraries.skipped_another_running",
+            other_run_id=other.id,
+        )
+        return {
+            "skipped": True,
+            "reason": "another_run_active",
+            "active_run_id": other.id,
+            "libraries_examined": 0,
+            "files_evaluated": 0,
+            "per_library": [],
+        }
+
     libs = await LibraryRepository(session).list_all()
     service = RulesService(
         session=session,
         event_bus=ctx["bus"],
         registry=ctx.get("registry"),
     )
+
+    # ── 2. Progress writer ───────────────────────────────────────
+    # Open a SEPARATE session for the JobRun.result update so it
+    # commits independently of the runner's transaction (which
+    # holds the in-flight DELETE/INSERTs the rules engine
+    # accumulates and shouldn't be flushed mid-run).
+    async def _persist_progress(progress: dict[str, Any]) -> None:
+        if job_run_id is None or db is None:
+            return
+        try:
+            async with db.session() as progress_session:
+                run = await progress_session.get(JobRun, job_run_id)
+                if run is None:
+                    return
+                # Merge into existing result rather than overwrite
+                # so the final completed-run snapshot still carries
+                # any final-only keys (e.g., per_library summaries).
+                existing = dict(run.result or {})
+                existing.update(progress)
+                run.result = existing
+                await progress_session.commit()
+        except Exception as exc:  # noqa: BLE001
+            # Progress writes are best-effort; a fail here must NOT
+            # tank the eval run. Log and move on.
+            log.warning(
+                "automation.evaluate_all_libraries.progress_write_failed",
+                error=str(exc),
+            )
+
     total = 0
     per_library: list[dict[str, Any]] = []
+
+    async def _publish() -> None:
+        await _persist_progress(
+            {
+                "progress": {
+                    "libraries_total": len(libs),
+                    "libraries_done": len(per_library),
+                    "current_library": (
+                        libs[len(per_library)].name
+                        if len(per_library) < len(libs)
+                        else None
+                    ),
+                    "current_library_files_done": current_lib_files_done,
+                    "files_evaluated": total,
+                },
+                "per_library": list(per_library),
+                "libraries_examined": len(libs),
+                "files_evaluated": total,
+            }
+        )
+
+    current_lib_files_done = 0
+    # Seed an initial progress so the UI sees "0 of N libraries" the
+    # moment the run starts, not blank.
+    await _publish()
+
     for lib in libs:
+        current_lib_files_done = 0
+
+        async def _on_page(done: int) -> None:
+            nonlocal current_lib_files_done
+            current_lib_files_done = done
+            await _publish()
+
         try:
-            count = await service.evaluate_library(lib.id)
+            count = await service.evaluate_library(
+                lib.id, progress_cb=_on_page
+            )
         except Exception as exc:  # noqa: BLE001
             log.exception(
                 "automation.evaluate_all_libraries.lib_failed",
@@ -215,6 +331,7 @@ async def _run_evaluate_all_libraries(
                     "error": str(exc),
                 }
             )
+            await _publish()
             continue
         per_library.append(
             {
@@ -225,10 +342,19 @@ async def _run_evaluate_all_libraries(
             }
         )
         total += count
+        await _publish()
+
     return {
         "libraries_examined": len(libs),
         "files_evaluated": total,
         "per_library": per_library,
+        "progress": {
+            "libraries_total": len(libs),
+            "libraries_done": len(libs),
+            "current_library": None,
+            "current_library_files_done": 0,
+            "files_evaluated": total,
+        },
     }
 
 

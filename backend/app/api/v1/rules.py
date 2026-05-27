@@ -1169,6 +1169,7 @@ async def evaluate_library(
 async def evaluate_all_libraries(
     _admin: AdminUser,
     redis: RedisDep,
+    session: SessionDep,
 ) -> RuleEvaluateAllLibrariesResponse:
     """v1.11 follow-up — enqueues an arq job instead of running
     inline.
@@ -1188,15 +1189,63 @@ async def evaluate_all_libraries(
     APIs.
 
     Now we enqueue the existing ``evaluate_all_libraries``
-    catalogue job (worker side), return immediately with a
-    JobRun id, and let the UI poll the Automation Runs surface
-    for progress. Arq dedupes via the ``_job_id`` so a confused
-    operator clicking twice in the same minute collapses to one
-    run.
+    catalogue job (worker side), return immediately with the
+    arq job id, and let the UI poll the latest JobRun (filtered
+    by ``job_kind=evaluate_all_libraries``) for progress.
+
+    v1.11.1 — three changes here:
+
+      1. **Wider dedupe window.** Pre-fix the ``_job_id`` keyed
+         off ``time() // 60`` (minute buckets), so two clicks in
+         adjacent minutes spawned two concurrent runs that raced
+         on ``uq_rule_eval_file_rule`` and threw IntegrityErrors
+         mid-pass. Bumping to a 10-minute bucket gives the runner
+         a realistic completion window before a second click can
+         trigger a fresh job.
+
+      2. **Pre-flight 409 when a run is active.** If the live
+         install already has a ``running`` evaluate_all JobRun,
+         short-circuit with a 409 + ``active_run_id`` so the UI
+         can attach to the existing run's progress stream rather
+         than queue a no-op redundant click. The worker also
+         enforces this defensively (see jobs.py) but failing fast
+         at the API saves a worker round-trip.
     """
     import time as _time
 
-    dedupe_id = f"evaluate-all-libraries:{int(_time.time() // 60)}"
+    from sqlalchemy import select
+
+    from app.models.job_run import JobRun
+
+    # 409 if there's already a running pass — surface the active
+    # run id so the UI can immediately switch to its progress
+    # stream.
+    active = (
+        await session.execute(
+            select(JobRun)
+            .where(
+                JobRun.job_kind == "evaluate_all_libraries",
+                JobRun.status == "running",
+            )
+            .order_by(JobRun.started_at.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if active is not None:
+        raise ConflictError(
+            (
+                "An evaluate-all-libraries run is already in progress; "
+                "watch it complete (or cancel from the Automation Runs "
+                "history) before queueing another."
+            ),
+            details={"active_run_id": active.id, "job_kind": active.job_kind},
+        )
+
+    # 10-minute dedupe bucket — covers typical "one operator,
+    # impatient re-click" patterns on libraries that take several
+    # minutes to walk. Two genuine concurrent operators 11 minutes
+    # apart still serialise via the JobRun.status check above.
+    dedupe_id = f"evaluate-all-libraries:{int(_time.time() // 600)}"
     job_id = await redis.enqueue(
         "run_catalogue_job",
         job_kind="evaluate_all_libraries",
@@ -1204,10 +1253,10 @@ async def evaluate_all_libraries(
         trigger="manual",
         _job_id=dedupe_id,
     )
-    # v1.11 follow-up — we don't have the eval counts up front
-    # (the work runs in the worker now). Return zeros for the
-    # legacy shape so older UI builds keep parsing the
-    # response, and surface the arq job id alongside.
+    # The eval counts come from the worker's JobRun.result as the
+    # run progresses — see ``GET /automation/runs?job_kind=
+    # evaluate_all_libraries&limit=1`` for the live progress
+    # snapshot.
     return RuleEvaluateAllLibrariesResponse(
         libraries_evaluated=0,
         files_evaluated=0,

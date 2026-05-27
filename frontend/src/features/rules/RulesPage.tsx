@@ -131,6 +131,7 @@ export function RulesPage() {
                 clientTarget={s.clientTarget}
                 onChangeClientTarget={s.setClientTarget}
                 isClientTargetPending={s.isClientTargetPending}
+                evaluateAllRun={s.evaluateAllRun}
               />
               <Button
                 size="sm"
@@ -169,14 +170,18 @@ export function RulesPage() {
           </Card>
         ) : null}
 
-        {s.evaluateAll.data && s.tab !== "automation" ? (
-          <Card>
-            <div className="px-4 py-3 text-[13px]">
-              Re-evaluated {s.evaluateAll.data.files_evaluated} file(s) across{" "}
-              {s.evaluateAll.data.libraries_evaluated} librar
-              {s.evaluateAll.data.libraries_evaluated === 1 ? "y" : "ies"}.
-            </div>
-          </Card>
+        {/* v1.11.1 — live progress for the long-running evaluate-all
+            pass. The mutation's data is no longer useful (the POST only
+            enqueues, response is zeros); we read from the polled JobRun
+            instead. Three shapes:
+              - running: progress bar with libraries-done/total + current
+                library name + cumulative files
+              - completed: one-line summary
+              - failed: the error string
+            Operators previously had no feedback at all between click
+            and "done" minutes later. */}
+        {s.evaluateAllRun && s.tab !== "automation" ? (
+          <EvaluateAllRunCard run={s.evaluateAllRun} />
         ) : null}
 
         <Card>
@@ -261,5 +266,84 @@ export function RulesPage() {
         />
       ) : null}
     </div>
+  );
+}
+
+
+// v1.11.1 — Card that renders the live status of the latest
+// evaluate-all-libraries JobRun. Pulled into a separate component
+// because it has three distinct visual modes (running / completed /
+// failed) and the page-level JSX was getting noisy.
+function EvaluateAllRunCard({
+  run,
+}: {
+  run: NonNullable<ReturnType<typeof useRulesPageState>["evaluateAllRun"]>;
+}) {
+  const progress = run.progress;
+  const isRunning = run.status === "running";
+  const isFailed = run.status === "failed";
+  const pct =
+    progress && progress.libraries_total > 0
+      ? Math.round(
+          (progress.libraries_done / progress.libraries_total) * 100,
+        )
+      : null;
+  return (
+    <Card>
+      <div className="px-4 py-3 text-[13px]">
+        {isRunning ? (
+          <>
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+              <div className="font-medium">
+                Evaluating all libraries…{" "}
+                {progress
+                  ? `${progress.libraries_done} of ${progress.libraries_total} libraries`
+                  : null}
+                {pct !== null ? ` · ${pct}%` : ""}
+              </div>
+              {progress && progress.files_evaluated > 0 ? (
+                <div className="text-muted-2 text-[12px]">
+                  {progress.files_evaluated.toLocaleString()} file
+                  {progress.files_evaluated === 1 ? "" : "s"} processed
+                </div>
+              ) : null}
+            </div>
+            {progress?.current_library ? (
+              <div className="text-[11.5px] text-muted-2 mt-1 truncate">
+                Currently: {progress.current_library}
+                {progress.current_library_files_done > 0
+                  ? ` · ${progress.current_library_files_done.toLocaleString()} files in this library`
+                  : ""}
+              </div>
+            ) : null}
+            {pct !== null ? (
+              <div className="mt-2 h-1.5 w-full overflow-hidden rounded-md bg-surface-sunk">
+                <div
+                  className="h-full bg-accent"
+                  style={{ width: `${pct}%` }}
+                />
+              </div>
+            ) : null}
+          </>
+        ) : isFailed ? (
+          <div className="text-rose-400">
+            Evaluate-all failed: {run.error ?? "unknown error"}
+          </div>
+        ) : (
+          // Completed (or any other terminal status). Surface the
+          // totals from the final result payload.
+          <div className="text-muted-2">
+            Last evaluate-all{" "}
+            {progress
+              ? `evaluated ${progress.files_evaluated.toLocaleString()} file${progress.files_evaluated === 1 ? "" : "s"} across ${progress.libraries_total} librar${progress.libraries_total === 1 ? "y" : "ies"}`
+              : "completed"}
+            {run.finished_at
+              ? ` · finished ${new Date(run.finished_at).toLocaleTimeString()}`
+              : ""}
+            .
+          </div>
+        )}
+      </div>
+    </Card>
   );
 }

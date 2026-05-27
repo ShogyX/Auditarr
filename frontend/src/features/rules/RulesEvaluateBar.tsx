@@ -9,7 +9,7 @@
 
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
-import type { RulesClientTarget } from "@/hooks/useRules";
+import type { EvaluateAllRun, RulesClientTarget } from "@/hooks/useRules";
 import { cn } from "@/lib/cn";
 
 export interface RulesEvaluateBarProps {
@@ -20,6 +20,11 @@ export interface RulesEvaluateBarProps {
   isEvaluating: boolean;
   onEvaluateAll: () => void;
   isEvaluatingAll: boolean;
+  /** v1.11.1 — latest evaluate-all-libraries JobRun, polled by
+   *  the parent. When non-null and ``status === "running"`` the
+   *  bar renders a live progress indicator next to the button
+   *  and disables further clicks until the run finishes. */
+  evaluateAllRun: EvaluateAllRun | null;
   /** Re-run the playback analyzer that generates rule
    *  recommendations. Surfaced here so the action is reachable
    *  from any Rules tab — pre-this-change the only triggers were
@@ -76,9 +81,30 @@ export function RulesEvaluateBar({
   clientTarget,
   onChangeClientTarget,
   isClientTargetPending,
+  evaluateAllRun,
 }: RulesEvaluateBarProps) {
+  // v1.11.1 — a running JobRun keeps the Evaluate-all button busy
+  // even after the POST returns (the POST only enqueues; the actual
+  // work happens in the worker over the next ~minutes). Without
+  // this the spinner disappeared in ~70ms and the operator thought
+  // the click did nothing.
+  const evaluateAllRunning = evaluateAllRun?.status === "running";
   const busy =
-    isEvaluating || isEvaluatingAll || isRerunningRecommendations;
+    isEvaluating ||
+    isEvaluatingAll ||
+    isRerunningRecommendations ||
+    evaluateAllRunning;
+  const progress = evaluateAllRun?.progress ?? null;
+  // Coarse percentage = libraries fully done / total. We deliberately
+  // ignore in-flight file counts here because library sizes can vary
+  // wildly (3 files vs 80k files) — a smooth file-weighted bar would
+  // mislead more than it informs.
+  const progressPct =
+    progress && progress.libraries_total > 0
+      ? Math.round(
+          (progress.libraries_done / progress.libraries_total) * 100,
+        )
+      : null;
   // ``null`` = non-admin caller; hide the toggle entirely so the
   // header doesn't grow a permanently-disabled control. ``undefined``
   // = query in flight; render the disabled affordance so the layout
@@ -161,11 +187,27 @@ export function RulesEvaluateBar({
         variant="ghost"
         disabled={busy || libraries.length === 0}
         onClick={onEvaluateAll}
-        title="Re-evaluate every file in every library against all enabled rules"
+        title={
+          evaluateAllRunning && progress
+            ? `Evaluating library ${progress.libraries_done + 1} of ${progress.libraries_total}: ${progress.current_library ?? "…"} (${progress.files_evaluated.toLocaleString()} files so far)`
+            : "Re-evaluate every file in every library against all enabled rules"
+        }
       >
-        <Icon name="refresh" size={12} />
+        <Icon
+          name="refresh"
+          size={12}
+          className={cn(
+            (isEvaluatingAll || evaluateAllRunning) && "animate-spin",
+          )}
+        />
         <span className="ml-1">
-          {isEvaluatingAll ? "Evaluating all…" : "Evaluate all libraries"}
+          {evaluateAllRunning
+            ? progress
+              ? `Evaluating ${progress.libraries_done}/${progress.libraries_total}${progressPct !== null ? ` · ${progressPct}%` : ""}`
+              : "Evaluating all…"
+            : isEvaluatingAll
+              ? "Evaluating all…"
+              : "Evaluate all libraries"}
         </span>
       </Button>
       <Button
