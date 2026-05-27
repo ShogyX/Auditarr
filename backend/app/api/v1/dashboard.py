@@ -341,11 +341,16 @@ async def attention_stats(
     """
     from app.services.dashboard.attention_stats import AttentionStatsService
 
-    # v1.11.1 — honour the runtime-settings override for the
-    # executable allow-list when one is configured. Empty / unset
+    # v1.11.1 — honour the operator's executable allow-list. The
+    # canonical setting key is ``hash_auto_extensions`` (defined
+    # on ``Settings`` + in runtime_settings_schema); the same CSV
+    # the hash worker uses to decide which files to hash for VT
+    # lookup. Reusing it keeps "what counts as an executable" in
+    # one place across the app. ``getattr`` is defensive against
+    # older Settings shapes that predate the field. Empty / unset
     # → pass None so the service falls back to the static
     # ``classifier.EXECUTABLE_EXTS`` seed.
-    raw = getattr(settings, "hash_extensions_allow", "") or ""
+    raw = getattr(settings, "hash_auto_extensions", "") or ""
     parsed = {
         part.strip().lstrip(".").lower()
         for part in raw.split(",")
