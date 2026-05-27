@@ -92,6 +92,24 @@ class RedisClient:
             # reconnect so the next call has a fresh pool.
             await self._maybe_reconnect(exc)
             return False
+        except RuntimeError as exc:
+            # v1.11.1 — defensive catch for ``RuntimeError("Event
+            # loop is closed")``. redis-py's async pool ties
+            # connections to the loop they opened on; if a test
+            # fixture (or any callsite) closes its loop without
+            # disconnecting the singleton, the next ping() on a
+            # different loop raises RuntimeError, not RedisError.
+            # Pre-fix the bare ``except redis.RedisError`` let that
+            # bubble straight up to the /health handler as an
+            # unhandled 500. Treat it the same way: log, drop the
+            # stale client, return unhealthy. The next /health will
+            # rebuild a clean pool.
+            log.warning(
+                "redis.healthcheck_event_loop_closed",
+                error=str(exc),
+            )
+            await self._reset_clients()
+            return False
 
     async def _reset_clients(self) -> None:
         """Tear down the current redis + arq clients so the next call
