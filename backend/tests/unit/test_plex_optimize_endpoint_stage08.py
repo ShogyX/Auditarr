@@ -546,9 +546,15 @@ async def test_submit_on_pms_1_40_plus_uses_play_queue_generator(
     ) or qs["Item[Location][uri]"] == (
         "library://aaa/item/%2Flibrary%2Fmetadata%2F12345"
     )
-    # ``targetTagID=2`` from the job spec maps to tag id 2
-    # (Optimized for TV per _tags_handler()).
-    assert qs["Item[targetTagID]"] == "2"
+    # v1.11 — the job spec sets ``provider_profile_id="2"`` which
+    # PLEX_BUILTIN_TARGETS maps to the canonical label "Mobile".
+    # The resolver name-matches against the per-server tag list and
+    # picks "Optimized for Mobile" → tag id ``1`` on this server.
+    # Pre-v1.11 the resolver did numeric match first and would have
+    # returned id ``2`` here (which on a real PMS is TV, not Mobile)
+    # — that was the bug routing every "Original Quality" pick to
+    # Mobile on the live install.
+    assert qs["Item[targetTagID]"] == "1"
 
 
 @pytest.mark.asyncio
@@ -647,6 +653,83 @@ async def test_poll_on_pms_1_40_returns_failed_when_state_failed(
     assert status.status == "failed"
 
 
+@pytest.mark.asyncio
+async def test_poll_surfaces_processing_error_inline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """v1.11 — when Plex stamps a ``processingError`` on the
+    generator item we surface that string in the status detail
+    instead of telling the operator to grep PMS logs. This is the
+    "bad metadata" symptom path: Plex couldn't read the file's
+    HDR metadata for the chosen target and aborted.
+
+    Also covers the case where Plex sets ``processingError``
+    WITHOUT moving processingState to ``failed`` — we treat the
+    error as terminal so the queue doesn't sit in ``running``
+    forever waiting for a state Plex will never set."""
+    transport = _MockTransport(
+        [
+            (
+                "/playlists/3369/items/211/items",
+                httpx.Response(
+                    200,
+                    content=json.dumps({
+                        "MediaContainer": {
+                            "Metadata": [{
+                                # No processingState — Plex stamped the
+                                # error but never moved past pending.
+                                "ratingKey": "12345",
+                                "processingError": "Bad metadata for transcode target",
+                            }],
+                        }
+                    }).encode(),
+                ),
+            ),
+        ]
+    )
+    _install_transport(monkeypatch, transport)
+    status = await _provider().get_transcode_job_status(
+        _config(), "plex-gen:/playlists/3369:211:12345"
+    )
+    assert status.status == "failed"
+    assert "Bad metadata for transcode target" in (status.detail or "")
+
+
+@pytest.mark.asyncio
+async def test_poll_failed_state_includes_processing_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When Plex DOES move to ``processingState=failed`` AND has
+    a ``processingError``, the error string is the operator-
+    visible detail (instead of the generic "check the PMS logs"
+    fallback)."""
+    transport = _MockTransport(
+        [
+            (
+                "/playlists/3369/items/211/items",
+                httpx.Response(
+                    200,
+                    content=json.dumps({
+                        "MediaContainer": {
+                            "Metadata": [{
+                                "processingState": "failed",
+                                "ratingKey": "12345",
+                                "processingError": "ffmpeg exited with status 1",
+                            }],
+                        }
+                    }).encode(),
+                ),
+            ),
+        ]
+    )
+    _install_transport(monkeypatch, transport)
+    status = await _provider().get_transcode_job_status(
+        _config(), "plex-gen:/playlists/3369:211:12345"
+    )
+    assert status.status == "failed"
+    assert "ffmpeg exited with status 1" in (status.detail or "")
+
+
 def test_media_optimize_removed_version_check() -> None:
     """Pure-function pin on the version-comparison helper. The
     cliff is PMS 1.40 — 1.39 and earlier get the legacy
@@ -666,14 +749,23 @@ def test_media_optimize_removed_version_check() -> None:
     assert _media_optimize_removed("not-a-version") is True
 
 
-def test_resolve_target_tag_id_numeric_and_name() -> None:
-    """``_resolve_target_tag_id`` accepts numeric ids ('1', '2'),
-    case-insensitive tag names ('mobile'), and substring
-    matches against the operator-readable tag title. Operators
-    pick the target in the profile editor, which stores either
-    the numeric id (from /library/tags?type=42 enumeration) or
-    a shorthand string — this function takes whichever shape
-    arrives and resolves it against the live tag set."""
+def test_resolve_target_tag_id_name_first() -> None:
+    """v1.11 — ``_resolve_target_tag_id`` resolves the
+    builtin-label ids ("1"/"2"/"3") by NAME, not by numeric id.
+
+    The original implementation did numeric match first, which
+    silently routed every "Original Quality" pick to whatever
+    happened to live at server tag id 1 — which on PMS 1.40+ is
+    "Optimized for Mobile" by factory default. That's how DV5
+    sources ended up handed to the Mobile profile and Plex
+    rejected them with a "bad metadata" error.
+
+    The new contract: "1" canonicalises to "Original Quality"
+    via :data:`PLEX_BUILTIN_TARGETS`, name-matches against the
+    tag list, and returns whatever id that name actually owns on
+    this server. The numeric path stays as a fallback for
+    smart-playlist ratingKeys (which are large per-server ids).
+    """
     from plugins.plex.backend import _resolve_target_tag_id
 
     tags = [
@@ -682,13 +774,24 @@ def test_resolve_target_tag_id_numeric_and_name() -> None:
         {"id": 3, "tag": "Original Quality"},
         {"id": 17, "tag": "Custom Smart-Playlist Target"},
     ]
-    # Numeric exact.
-    assert _resolve_target_tag_id("1", tags) == 1
-    assert _resolve_target_tag_id("17", tags) == 17
-    # Name substring (case-insensitive).
+    # Builtin label remap — picker-stored "1" means "Original
+    # Quality" per PLEX_BUILTIN_TARGETS. Resolves by NAME against
+    # the server's tags, so it returns whatever id "Original
+    # Quality" lives at on this server (3 here), NOT a numeric id 1.
+    assert _resolve_target_tag_id("1", tags) == 3
+    # "2" → builtin "Mobile" → "Optimized for Mobile" (id 1 here).
+    assert _resolve_target_tag_id("2", tags) == 1
+    # "3" → builtin "TV" → "Optimized for TV" (id 2 here).
+    assert _resolve_target_tag_id("3", tags) == 2
+    # Free-form name match (exact + substring, case-insensitive).
     assert _resolve_target_tag_id("Mobile", tags) == 1
     assert _resolve_target_tag_id("mobile", tags) == 1
+    assert _resolve_target_tag_id("Original Quality", tags) == 3
     assert _resolve_target_tag_id("smart-playlist", tags) == 17
+    # Numeric fallback — used for smart-playlist ratingKeys that
+    # aren't one of the three builtin labels. "17" isn't a
+    # builtin, so we drop to the numeric path and find id 17.
+    assert _resolve_target_tag_id("17", tags) == 17
     # No match — operator picked something that's not in the
     # discovered tag set on this server.
     assert _resolve_target_tag_id("Bogus", tags) is None
@@ -696,6 +799,28 @@ def test_resolve_target_tag_id_numeric_and_name() -> None:
     # Empty input.
     assert _resolve_target_tag_id("", tags) is None
     assert _resolve_target_tag_id("   ", tags) is None
+
+
+def test_resolve_target_tag_id_falls_back_when_builtin_missing() -> None:
+    """If a server has DISABLED the named builtin (rare — operator
+    deleted the Mobile preset from Plex Settings), the canonical
+    name won't match anything. The resolver then falls through to
+    the numeric path so the operator at least has a chance — better
+    to route to the numeric id we'd have used pre-fix than to fail
+    submission outright."""
+    from plugins.plex.backend import _resolve_target_tag_id
+
+    # Only the smart-playlist target survives; the three builtins
+    # are gone from this server.
+    tags = [
+        {"id": 17, "tag": "Custom Smart-Playlist Target"},
+    ]
+    # "1" → builtin "Original Quality" → no name match → numeric
+    # path → no id=1 either → None. Caller surfaces the available
+    # tags so the operator can pick something that exists.
+    assert _resolve_target_tag_id("1", tags) is None
+    # "17" still resolves through the numeric fallback.
+    assert _resolve_target_tag_id("17", tags) == 17
 
 
 # ── Auto-lookup of ratingKey from path ─────────────────────────

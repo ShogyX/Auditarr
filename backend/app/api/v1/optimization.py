@@ -10,6 +10,7 @@ from app.api.auth_deps import AdminUser, CurrentUser
 from app.api.dependencies import EventBusDep, RegistryDep, SessionDep
 from app.core.exceptions import ConflictError, NotFoundError, ValidationError
 from app.integrations.manager import IntegrationManager
+from app.models.media import MediaFile
 from app.models.optimization import OptimizationItem
 from app.models.optimization_profile import OptimizationProfile
 from app.optimization import OptimizationWorker
@@ -33,6 +34,47 @@ from app.services.repositories import (
 from app.utils.datetime import utcnow
 
 router = APIRouter(prefix="/optimization", tags=["optimization"])
+
+
+async def _hydrate_items(
+    items: list[OptimizationItem] | tuple[OptimizationItem, ...],
+    *,
+    session,
+) -> list[OptimizationItemDetailRead]:
+    """Attach each item's ``media_file.filename`` / ``.path`` to the
+    response shape (v1.11).
+
+    The conversion log used to render ``item.media_file_id`` (a UUID)
+    because the API didn't surface anything else. We do the join here,
+    in one batched SELECT, rather than adding a SQLAlchemy
+    relationship — relationships on this model are async-greenletted
+    risky and the queue list is the only consumer that needs the
+    join. CASCADE-deleted media rows just serialise as ``None``,
+    which the UI handles by falling back to the row id.
+    """
+    if not items:
+        return []
+    file_ids = {it.media_file_id for it in items if it.media_file_id}
+    files: dict[str, MediaFile] = {}
+    if file_ids:
+        result = await session.execute(
+            select(MediaFile).where(MediaFile.id.in_(file_ids))
+        )
+        for f in result.scalars():
+            files[f.id] = f
+    out: list[OptimizationItemDetailRead] = []
+    for it in items:
+        view = OptimizationItemDetailRead.model_validate(it)
+        f = files.get(it.media_file_id)
+        if f is not None:
+            view = view.model_copy(
+                update={
+                    "media_file_filename": f.filename,
+                    "media_file_path": f.path,
+                }
+            )
+        out.append(view)
+    return out
 
 
 def _validate_profile_settings(settings: dict) -> ProfileDefinition:
@@ -218,7 +260,7 @@ async def list_queue(
     rows = await OptimizationRepository(session).list_all(
         status=status_, limit=limit
     )
-    return [OptimizationItemDetailRead.model_validate(r) for r in rows]
+    return await _hydrate_items(list(rows), session=session)
 
 
 @router.post(
@@ -248,7 +290,8 @@ async def enqueue_item(
         queued_at=utcnow(),
     )
     await session.commit()
-    return OptimizationItemDetailRead.model_validate(item)
+    [hydrated] = await _hydrate_items([item], session=session)
+    return hydrated
 
 
 # ── Stage 28: bulk enqueue ──────────────────────────────────────
@@ -397,7 +440,8 @@ async def get_item(
     item = await OptimizationRepository(session).get(item_id)
     if item is None:
         raise NotFoundError("Optimization item not found")
-    return OptimizationItemDetailRead.model_validate(item)
+    [hydrated] = await _hydrate_items([item], session=session)
+    return hydrated
 
 
 @router.post(
@@ -478,7 +522,8 @@ async def cancel_item(
         item = await repo.get(item_id)
         if item is None:
             raise NotFoundError("Optimization item not found")
-        return OptimizationItemDetailRead.model_validate(item)
+        [hydrated] = await _hydrate_items([item], session=session)
+        return hydrated
 
     # We won the race. Reload + emit once.
     item = await repo.get(item_id)
@@ -488,7 +533,8 @@ async def cancel_item(
         {"item_id": item.id, "status": "cancelled", "reason": "user cancelled"},
         source="optimization",
     )
-    return OptimizationItemDetailRead.model_validate(item)
+    [hydrated] = await _hydrate_items([item], session=session)
+    return hydrated
 
 
 @router.post(
@@ -504,7 +550,8 @@ async def retry_item(
     if item is None:
         raise NotFoundError("Optimization item not found")
     if item.status == "queued":
-        return OptimizationItemDetailRead.model_validate(item)
+        [hydrated] = await _hydrate_items([item], session=session)
+        return hydrated
     if item.status == "running":
         raise ValidationError(
             "Item is currently running; cancel it first to retry"
@@ -542,7 +589,9 @@ async def retry_item(
         item = await repo.get(item_id)
         if item is None:
             raise NotFoundError("Optimization item not found")
-        return OptimizationItemDetailRead.model_validate(item)
+        [hydrated] = await _hydrate_items([item], session=session)
+        return hydrated
     item = await repo.get(item_id)
     assert item is not None
-    return OptimizationItemDetailRead.model_validate(item)
+    [hydrated] = await _hydrate_items([item], session=session)
+    return hydrated

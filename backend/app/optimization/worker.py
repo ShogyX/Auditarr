@@ -785,6 +785,16 @@ class OptimizationWorker:
         )
         if isinstance(raw_provider_meta, dict):
             provider_metadata = dict(raw_provider_meta)
+        # v1.11 — plumb the media file's name into the provider
+        # metadata so the upstream's conversion log carries something
+        # legible. Previously every Plex BPL submission ended up
+        # titled ``Auditarr · <ratingKey>`` because the worker never
+        # passed the media name through — operators viewing the Plex
+        # optimization panel saw a wall of "Auditarr · 1439",
+        # "Auditarr · 1538", … with no clue which row corresponded
+        # to which file. ``setdefault`` so a profile-level title
+        # override (rare but allowed) still wins.
+        provider_metadata.setdefault("title", media.filename)
 
         job_spec = TranscodeJobSpec(
             item_id=item.id,

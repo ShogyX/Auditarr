@@ -281,6 +281,40 @@ async def test_worker_submits_to_tdarr_when_routing_target_is_tdarr(
 
 
 @pytest.mark.asyncio
+async def test_worker_plumbs_media_filename_into_job_spec_title(
+    env, tmp_path: Path,
+) -> None:
+    """v1.11 — the worker stamps ``media.filename`` onto the
+    transcode job's ``provider_metadata.title`` so the upstream's
+    conversion log shows the operator-readable filename instead
+    of a synthetic identifier.
+
+    Pre-fix the Plex backend's BPL submission used
+    ``f"Auditarr · {rating_key}"`` for every routed file because
+    nothing populated ``metadata.title``. Operators saw a wall of
+    "Auditarr · 1439", "Auditarr · 1538" entries in Plex's
+    optimization panel with no way to tell which file was which.
+
+    ``setdefault`` semantics: if a profile-level provider_metadata
+    already pinned a title (rare but allowed for templated names),
+    that override still wins.
+    """
+    session, bus, provider, manager = env
+    await _seed_tdarr_routed_item(session, tmp_path)
+
+    worker = OptimizationWorker(
+        session=session, event_bus=bus, integration_manager=manager
+    )
+    await worker.run_one()
+
+    assert len(provider.submit_calls) == 1
+    _, job_spec = provider.submit_calls[0]
+    # The seeded MediaFile has filename "movie.mkv"; that's what
+    # should reach the provider's metadata bag.
+    assert job_spec.metadata.get("title") == "movie.mkv"
+
+
+@pytest.mark.asyncio
 async def test_worker_emits_optimization_routed_event(
     env, tmp_path: Path,
 ) -> None:

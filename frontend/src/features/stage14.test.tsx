@@ -352,6 +352,8 @@ describe("Stage 14 — OptimizationQueueRow Run now visibility", () => {
   const baseItem = {
     id: "it-1",
     media_file_id: "mf-1",
+    media_file_filename: null,
+    media_file_path: null,
     profile: "h265-medium",
     queued_by_rule_id: null,
     queued_at: "2026-05-14T10:00:00Z",
