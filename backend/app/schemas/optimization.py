@@ -60,6 +60,16 @@ class OptimizationItemDetailRead(BaseModel):
 
     id: str
     media_file_id: str
+    # v1.11 — denormalised file identity so the queue UI can show
+    # the actual filename instead of the row's UUID. The queue row
+    # used to render ``item.media_file_id`` (a 36-char UUID) because
+    # the API didn't surface anything else; operators saw a wall
+    # of meaningless IDs and couldn't tell which file was running
+    # without correlating against /files. Both columns are nullable
+    # so a row whose media_file FK got cleaned up (CASCADE delete)
+    # still serialises rather than 500-ing the whole queue read.
+    media_file_filename: str | None = None
+    media_file_path: str | None = None
     profile: str
     status: str
     queued_by_rule_id: str | None

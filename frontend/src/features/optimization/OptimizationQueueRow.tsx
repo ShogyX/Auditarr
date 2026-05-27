@@ -69,8 +69,16 @@ export function OptimizationQueueRow({ item }: OptimizationQueueRowProps) {
         <Icon name="optimize" size={14} className="text-muted-2 shrink-0" />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-[12.5px] font-mono truncate">
-              {item.media_file_id}
+            {/* v1.11 — show the file's actual filename instead of
+                ``item.media_file_id`` (a 36-char UUID). The full
+                path is on the title so an operator can copy it
+                without leaving the row. Falls back to the id when
+                the media row was hard-deleted out from under us. */}
+            <span
+              className="text-[12.5px] font-mono truncate"
+              title={item.media_file_path ?? undefined}
+            >
+              {item.media_file_filename ?? item.media_file_id}
             </span>
             <Tag>{item.profile}</Tag>
             <Pill className={statusClass(item.status)}>{item.status}</Pill>

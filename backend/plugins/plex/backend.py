@@ -1300,9 +1300,18 @@ class PlexProvider(IntegrationProvider):
                             detail=f"items payload unparseable: {exc!s}",
                         )
 
-                    state = (
-                        items_md[0].get("processingState")
-                        if items_md
+                    first = items_md[0] if items_md else {}
+                    state = first.get("processingState")
+                    # v1.11 — surface Plex's own error string when it
+                    # has one. PMS 1.40+ stamps ``processingError`` on
+                    # generator items it couldn't transcode (the
+                    # "bad metadata" message operators see in Plex's
+                    # UI lives here). Pre-fix we always reported
+                    # "check the PMS logs"; now the operator sees
+                    # the actual reason inline in the Auditarr queue.
+                    processing_error = (
+                        str(first.get("processingError")).strip()
+                        if first.get("processingError")
                         else None
                     )
                     if state == "completed":
@@ -1318,9 +1327,27 @@ class PlexProvider(IntegrationProvider):
                         return TranscodeJobStatus(
                             status="failed",
                             detail=(
-                                "Plex marked the generator's item "
-                                "failed; check the PMS logs for the "
-                                "ffmpeg error tail."
+                                f"Plex transcode failed: {processing_error}"
+                                if processing_error
+                                else (
+                                    "Plex marked the generator's item "
+                                    "failed; check the PMS logs for the "
+                                    "ffmpeg error tail."
+                                )
+                            ),
+                        )
+                    # v1.11 — a ``processingError`` with no terminal
+                    # state is Plex's way of saying "I tried, gave up,
+                    # and will keep the generator around without
+                    # progressing it." Treat that as failed so the
+                    # operator's queue doesn't stay in "running"
+                    # forever — they need to fix the file or pick a
+                    # different target.
+                    if processing_error:
+                        return TranscodeJobStatus(
+                            status="failed",
+                            detail=(
+                                f"Plex transcode failed: {processing_error}"
                             ),
                         )
 
@@ -2357,17 +2384,29 @@ def _resolve_target_tag_id(
 
     ``tag_entries`` is whatever Plex returned from
     ``/library/tags?type=42`` — a list of ``{id, tag, ...}`` dicts.
-    The built-in tag IDs (1=Mobile, 2=TV, 3=Original) match Plex's
-    factory ordering on every server we've checked, but the
-    operator may have created custom smart-playlist targets that
-    end up with higher ids. Accept all three shapes:
 
-    1. Exact numeric match — ``target_id="2"`` and the tag's
-       ``id`` is ``2`` (or stringified).
-    2. Tag-name match — ``target_id="mobile"`` (case-insensitive)
-       against ``tag="Optimized for Mobile"``.
-    3. Substring match — ``target_id="mobile"`` matches "Optimized
-       for Mobile".
+    v1.11 — name-first resolution. The original implementation
+    assumed Plex's built-in tag ids ("1"=Original, "2"=Mobile,
+    "3"=TV per addendum B.6) were stable across servers. In
+    practice the factory ordering on PMS 1.40+ runs the OTHER
+    way (1=Mobile, 2=TV, 3=Original) — so a numeric-first match
+    routed every "Original Quality" pick to Mobile and silently
+    transcoded DV5 / HDR sources with a profile that can't
+    carry their metadata. Plex then rejected the actual ffmpeg
+    work with a "bad metadata" error in its own UI, while
+    Auditarr saw a generator stuck "running" forever.
+
+    The new flow is **name-first**:
+
+    1. If the operator stored one of the built-in ids
+       (``"1"``/``"2"``/``"3"``), look up its canonical name
+       in :data:`PLEX_BUILTIN_TARGETS` and match by name
+       against the server's tag list. The numeric id is
+       deliberately ignored here because Plex assigns those
+       per-server.
+    2. Otherwise treat the string as either a tag name
+       (exact or case-insensitive substring) or a numeric
+       per-server id (smart-playlist ratingKeys end up here).
 
     Returns None when nothing matches; the caller surfaces the
     available tags in the rejection detail so the operator can
@@ -2375,23 +2414,73 @@ def _resolve_target_tag_id(
     needle = str(target_id).strip()
     if not needle:
         return None
-    # Numeric path first — both id-as-int and id-as-str.
+
+    # 1. Built-in label remap. Picker-stored "1"/"2"/"3" must
+    #    resolve by the canonical NAME, never by numeric id, so
+    #    the operator's choice survives Plex's per-server tag
+    #    numbering. We keep the explicit lookup table inline so a
+    #    typo in ``PLEX_BUILTIN_TARGETS`` won't quietly fall
+    #    through to the wrong branch.
+    builtin_label_by_id = {bid: bname for bid, bname, _ in PLEX_BUILTIN_TARGETS}
+    canonical_name = builtin_label_by_id.get(needle)
+    if canonical_name is not None:
+        matched = _match_tag_by_name(canonical_name, tag_entries)
+        if matched is not None:
+            return matched
+        # Fall through if the server doesn't surface that builtin
+        # under any name — extremely rare (operator disabled it),
+        # but the numeric path below gives us one last chance.
+
+    # 2. Free-form name match (exact, case-insensitive, then
+    #    substring). Operators pinning a smart-playlist by its
+    #    title land here.
+    name_match = _match_tag_by_name(needle, tag_entries)
+    if name_match is not None:
+        return name_match
+
+    # 3. Numeric path — last resort. Smart-playlist ratingKeys
+    #    and per-server tag IDs are both numeric; if neither name
+    #    branch hit we try a direct id match before giving up.
     try:
         wanted = int(needle)
         for t in tag_entries:
             if isinstance(t, dict) and int(t.get("id", -1)) == wanted:
                 return wanted
     except (TypeError, ValueError):
-        # Needle wasn't numeric (or a tag's id was malformed);
-        # fall through to the case-insensitive name match below.
         pass
-    # Name match (case-insensitive substring).
-    needle_lc = needle.lower()
+    return None
+
+
+def _match_tag_by_name(
+    name: str, tag_entries: list[dict[str, Any]]
+) -> int | None:
+    """Case-insensitive exact-then-substring match against a
+    ``mediaProcessingTarget`` tag list. Plex's built-in tag names
+    are stable (``"Optimized for Mobile"`` etc.) even when the
+    numeric ids vary per server, so name-matching is the only
+    safe way to route a builtin pick. Returns the matched tag's
+    numeric id, or None when nothing matches."""
+    needle_lc = name.strip().lower()
+    if not needle_lc:
+        return None
+    # Pass 1 — exact case-insensitive name. Wins over substring so
+    # ``"TV"`` doesn't accidentally pick up ``"Optimized for TV"``
+    # before its own ``tag="TV"`` row.
     for t in tag_entries:
         if not isinstance(t, dict):
             continue
-        name = str(t.get("tag", "")).lower()
-        if needle_lc == name or needle_lc in name:
+        if str(t.get("tag", "")).strip().lower() == needle_lc:
+            try:
+                return int(t.get("id"))
+            except (TypeError, ValueError):
+                continue
+    # Pass 2 — substring. Picks up ``"Mobile"`` against
+    # ``"Optimized for Mobile"``, which is the historical
+    # builtin label.
+    for t in tag_entries:
+        if not isinstance(t, dict):
+            continue
+        if needle_lc in str(t.get("tag", "")).lower():
             try:
                 return int(t.get("id"))
             except (TypeError, ValueError):

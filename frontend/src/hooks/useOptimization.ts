@@ -22,6 +22,12 @@ export interface OptimizationProfile {
 export interface OptimizationItem {
   id: string;
   media_file_id: string;
+  // v1.11 — backend denormalises the file's filename + path onto
+  // the queue read so the UI can show something more useful than a
+  // UUID. Both nullable for orphan rows whose media_file_id no
+  // longer resolves (CASCADE delete).
+  media_file_filename: string | null;
+  media_file_path: string | null;
   profile: string;
   status: string;
   queued_by_rule_id: string | null;
