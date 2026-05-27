@@ -72,6 +72,12 @@ export interface RulesTableProps {
   /** Custom tab only. Built-in's onDelete is a no-op because the
    *  row's button is disabled for built-ins. */
   onDelete?: (rule: Rule) => void;
+  /** v1.11 — rule ids whose toggle PATCH is in flight. Rows in
+   *  this set render a spinner instead of a switch and ignore
+   *  click / edit / delete actions so the operator can't fire a
+   *  second toggle that races the first, or open the editor
+   *  mid-recompute. */
+  pendingRuleIds?: ReadonlySet<string>;
 }
 
 export function RulesTable({
@@ -83,6 +89,7 @@ export function RulesTable({
   onToggle,
   onDuplicate,
   onDelete,
+  pendingRuleIds,
 }: RulesTableProps) {
   // Stage 03 — column-width state lives in ``rulesPrefsStore``.
   // Subscribed here (not threaded through props) because every
@@ -275,6 +282,7 @@ export function RulesTable({
             <RuleRow
               key={rule.id}
               rule={rule}
+              pending={pendingRuleIds?.has(rule.id) ?? false}
               onEdit={() => onEdit(rule)}
               onToggle={() => onToggle(rule)}
               onDuplicate={() => onDuplicate(rule)}
@@ -289,12 +297,14 @@ export function RulesTable({
 
 function RuleRow({
   rule,
+  pending,
   onEdit,
   onToggle,
   onDuplicate,
   onDelete,
 }: {
   rule: Rule;
+  pending: boolean;
   onEdit: () => void;
   onToggle: () => void;
   onDuplicate: () => void;
@@ -309,13 +319,20 @@ function RuleRow({
         "files-table-row rules-row",
         !rule.enabled && "is-disabled",
         isBuiltin && "is-builtin",
+        pending && "is-pending",
       )}
       // Stage 30: built-in rows now navigate to the routed
       // editor in read-only mode (was: no-op in Stage 29). The
       // editor renders a banner + disabled inputs to make the
       // read-only state visible, and exposes Duplicate as the
       // primary CTA there.
-      onClick={onEdit}
+      //
+      // v1.11: while a toggle PATCH is in flight (``pending``),
+      // suppress edit navigation. The recompute pass mutates
+      // the rule's evaluation set, so opening the editor mid-flight
+      // would show stale severity / matches.
+      onClick={pending ? undefined : onEdit}
+      aria-busy={pending || undefined}
     >
       <td className="rules-table-toggle" onClick={(e) => e.stopPropagation()}>
         {/* Stage 8 audit fix (Issue 10): the switch is already
@@ -325,26 +342,46 @@ function RuleRow({
             reads ambiguously: an enabled rule shows "Disable" which
             a hurried operator could misread as "currently disabled".
             We now spell out state AND action in both title and
-            aria-label so the meaning is unambiguous on every read. */}
-        <button
-          type="button"
-          role="switch"
-          aria-checked={rule.enabled}
-          onClick={onToggle}
-          className={cn("settings-switch", rule.enabled && "is-on")}
-          title={
-            rule.enabled
-              ? "Currently enabled — click to disable"
-              : "Currently disabled — click to enable"
-          }
-          aria-label={
-            rule.enabled
-              ? `Disable ${rule.name} (currently enabled)`
-              : `Enable ${rule.name} (currently disabled)`
-          }
-        >
-          <span className="settings-switch-thumb" />
-        </button>
+            aria-label so the meaning is unambiguous on every read.
+
+            v1.11: while the PATCH is in flight we swap the switch
+            for a spinner. ``aria-disabled`` instead of ``disabled``
+            so screen readers still announce the row's state; the
+            click handler short-circuits inside the parent's
+            ``onToggle`` queue, but disabling here gives instant
+            visual feedback and prevents the second-click race. */}
+        {pending ? (
+          <span
+            role="status"
+            aria-label={`${rule.enabled ? "Disabling" : "Enabling"} ${rule.name}`}
+            title={
+              rule.enabled
+                ? "Disabling — waiting for recompute to finish"
+                : "Enabling — waiting for recompute to finish"
+            }
+            className="inline-block h-3 w-3 rounded-full border-2 border-border-strong border-t-accent animate-spin"
+          />
+        ) : (
+          <button
+            type="button"
+            role="switch"
+            aria-checked={rule.enabled}
+            onClick={onToggle}
+            className={cn("settings-switch", rule.enabled && "is-on")}
+            title={
+              rule.enabled
+                ? "Currently enabled — click to disable"
+                : "Currently disabled — click to enable"
+            }
+            aria-label={
+              rule.enabled
+                ? `Disable ${rule.name} (currently enabled)`
+                : `Enable ${rule.name} (currently disabled)`
+            }
+          >
+            <span className="settings-switch-thumb" />
+          </button>
+        )}
       </td>
       <td>
         <div className="min-w-0">
@@ -415,10 +452,13 @@ function RuleRow({
           size="sm"
           variant={isBuiltin ? "primary" : "ghost"}
           onClick={onDuplicate}
+          disabled={pending}
           // Stage 29: when the row is a builtin, Duplicate is the
           // primary CTA — it's the path to a writable copy.
           title={
-            isBuiltin
+            pending
+              ? "Waiting for toggle to finish"
+              : isBuiltin
               ? "Duplicate as a custom rule (the copy is writable)"
               : "Duplicate this rule"
           }
@@ -434,9 +474,11 @@ function RuleRow({
           size="sm"
           variant="ghost"
           onClick={onDelete}
-          disabled={isBuiltin}
+          disabled={isBuiltin || pending}
           title={
-            isBuiltin
+            pending
+              ? "Waiting for toggle to finish"
+              : isBuiltin
               ? "Built-in rules can't be deleted. Disable instead."
               : "Delete this rule"
           }

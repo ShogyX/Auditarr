@@ -217,6 +217,7 @@ export function RulesPage() {
               onToggle={s.onToggle}
               onDuplicate={s.onDuplicate}
               onDelete={s.onDelete}
+              pendingRuleIds={s.pendingRuleIds}
             />
           ) : null}
 

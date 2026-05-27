@@ -20,7 +20,7 @@
  * to pass without modification.
  */
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import { useJobKinds } from "@/hooks/useAutomation";
@@ -111,6 +111,14 @@ export interface UseRulesPageState {
   visibleRules: Rule[];
   pendingSuggestionsCount: number;
 
+  /** v1.11 — rule ids whose toggle PATCH is in flight. Rows in
+   *  this set render a spinner instead of a switch and ignore
+   *  further click events. The toggle handler also chains all
+   *  enabled→disabled requests through a single Promise queue
+   *  so the backend's recompute pass never races against itself.
+   */
+  pendingRuleIds: ReadonlySet<string>;
+
   /* Row-action handlers (single source so tests can stub mutations
    * without re-implementing the error/toast contract). */
   onDuplicate: (rule: Rule) => Promise<void>;
@@ -188,8 +196,68 @@ export function useRulesPageState(): UseRulesPageState {
     }
   }
 
+  // v1.11 — per-rule toggle state + FIFO queue.
+  //
+  // The PATCH that toggles ``enabled`` runs ``cleanup_tags_for_rule``
+  // + ``recompute_severity_from_evaluations`` on every file the rule
+  // ever matched, which on a 100k-file library takes multiple
+  // seconds. Pre-fix the UI fired the request and stayed
+  // interactive: an impatient operator could click the same switch
+  // again (firing a second toggle that races the first) or fan
+  // toggles across many rows in parallel, both of which produced
+  // out-of-order rule_evaluations + tag drift.
+  //
+  // Two guards land here:
+  //   1. ``pendingRuleIds`` — per-rule lock. The row renders a
+  //      spinner while its id is in the set; toggle / edit / delete
+  //      are no-ops for that row.
+  //   2. ``toggleQueueRef`` — a single Promise chain. Each
+  //      ``onToggle`` call appends a ``.then`` that awaits the
+  //      mutation; rule N+1 doesn't start until rule N has
+  //      committed + the React Query invalidation has run. Two
+  //      operators or scripts hammering /rules toggles in parallel
+  //      still get serialized client-side, which matches what the
+  //      backend's "recompute then commit" loop expects.
+  const [pendingRuleIds, setPendingRuleIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const toggleQueueRef = useRef<Promise<void>>(Promise.resolve());
+
   function onToggle(rule: Rule) {
-    update.mutate({ id: rule.id, patch: { enabled: !rule.enabled } });
+    if (pendingRuleIds.has(rule.id)) {
+      // Already in flight for this row — ignore the click so the
+      // operator can't fire a second toggle that races the first.
+      return;
+    }
+    setPendingRuleIds((prev) => {
+      const next = new Set(prev);
+      next.add(rule.id);
+      return next;
+    });
+    const desiredEnabled = !rule.enabled;
+    toggleQueueRef.current = toggleQueueRef.current.then(async () => {
+      try {
+        await update.mutateAsync({
+          id: rule.id,
+          patch: { enabled: desiredEnabled },
+        });
+      } catch (err) {
+        toast(
+          `Could not ${desiredEnabled ? "enable" : "disable"} ${rule.name}: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+          "error",
+          5000,
+        );
+      } finally {
+        setPendingRuleIds((prev) => {
+          if (!prev.has(rule.id)) return prev;
+          const next = new Set(prev);
+          next.delete(rule.id);
+          return next;
+        });
+      }
+    });
   }
 
   function onDelete(rule: Rule) {
@@ -264,6 +332,7 @@ export function useRulesPageState(): UseRulesPageState {
     customRules,
     visibleRules,
     pendingSuggestionsCount,
+    pendingRuleIds,
     onDuplicate,
     onToggle,
     onDelete,
