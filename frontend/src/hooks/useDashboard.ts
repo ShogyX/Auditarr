@@ -275,3 +275,24 @@ export function useDashboardIncompatibleMedia() {
     staleTime: 60_000,
   });
 }
+
+// v1.11.1 — extra counters for the Needs-attention card.
+// Three batched COUNT(*)s in one round-trip: files whose
+// extension lives in the operator's executable allow-list,
+// files with poor VT reputation (malicious / suspicious), and
+// files in the junk/unknown classifier buckets. Pre-fix these
+// counts didn't exist; the dashboard couldn't surface them.
+export interface AttentionStats {
+  executables_count: number;
+  vt_suspicious_count: number;
+  junk_unknown_count: number;
+}
+
+export function useDashboardAttentionStats() {
+  return useQuery({
+    queryKey: ["dashboard", "attention-stats"],
+    queryFn: () =>
+      apiClient.get<AttentionStats>("/dashboard/attention-stats"),
+    staleTime: 60_000,
+  });
+}

@@ -7,6 +7,7 @@ from fastapi import APIRouter, Query
 from app.api.auth_deps import CurrentUser
 from app.api.dependencies import SessionDep, SettingsDep
 from app.schemas.dashboard import (
+    AttentionStatsRead,
     CategoryBreakdownRead,
     CompositionRead,
     DashboardOverviewRead,
@@ -309,3 +310,47 @@ async def incompatible_media(
     )
 
     return await IncompatibleMediaService(session=session).summary()
+
+
+@router.get(
+    "/attention-stats",
+    response_model=AttentionStatsRead,
+    summary="Extra counters for the dashboard's Needs-attention card",
+)
+async def attention_stats(
+    _user: CurrentUser,
+    session: SessionDep,
+    settings: SettingsDep,
+) -> AttentionStatsRead:
+    """v1.11.1 — three batched counters the Needs-attention card
+    needs alongside the existing critical / incompatible / foreign
+    surfaces:
+
+      * executables — files whose extension is in the operator's
+        hash-worker allow-list. Surfaces malware-vector formats
+        the operator probably wants to vet.
+      * VT-flagged — files whose ``vt_status`` is ``malicious``
+        or ``suspicious`` (addendum B.4). Pre-fix the operator
+        had no dashboard-level signal for VT verdicts; they had
+        to filter ``/files`` by vt_status manually.
+      * Junk / Unknown — files in those two classifier buckets.
+        Cleanup candidates.
+
+    One endpoint instead of three so the card renders without N
+    round-trips.
+    """
+    from app.services.dashboard.attention_stats import AttentionStatsService
+
+    # v1.11.1 — honour the runtime-settings override for the
+    # executable allow-list when one is configured. Empty / unset
+    # → pass None so the service falls back to the static
+    # ``classifier.EXECUTABLE_EXTS`` seed.
+    raw = getattr(settings, "hash_extensions_allow", "") or ""
+    parsed = {
+        part.strip().lstrip(".").lower()
+        for part in raw.split(",")
+        if part.strip()
+    }
+    return await AttentionStatsService(session=session).summary(
+        executable_exts=parsed or None,
+    )

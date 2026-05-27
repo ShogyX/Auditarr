@@ -212,3 +212,42 @@ class IncompatibleMediaSummaryRead(BaseModel):
 
     count: int
     sample_ids: list[str]
+
+
+class AttentionStatsRead(BaseModel):
+    """v1.11.1 — extra counters for the dashboard's
+    Needs-your-attention card.
+
+    Each field is a single batched COUNT(*); the endpoint returns
+    them together so the card renders without N round-trips. The
+    UI maps each non-zero count to its own row in the attention
+    list and links to a pre-filtered ``/files`` query for drill-in.
+
+    Fields:
+
+    * ``executables_count`` — files whose extension is in the
+      operator's hash-worker executable allow-list (or the
+      seeded default when no override is configured). These are
+      the highest-priority malware vectors in a media library
+      and warrant a dedicated row.
+
+    * ``vt_suspicious_count`` — files whose ``vt_status`` is
+      ``"malicious"`` or ``"suspicious"`` per addendum B.4.
+      Zero counts when VT isn't configured or no scan has
+      surfaced bad reputations yet.
+
+    * ``junk_unknown_count`` — files whose ``category`` is
+      ``"junk"`` (recognised noise) or ``"unknown"`` (extension
+      the scanner couldn't classify). Operators routinely treat
+      these as cleanup candidates; pre-fix they had to filter
+      ``/files`` manually to find the count.
+
+    All three default to 0 so the response is always renderable
+    even on a fresh install.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    executables_count: int = 0
+    vt_suspicious_count: int = 0
+    junk_unknown_count: int = 0
