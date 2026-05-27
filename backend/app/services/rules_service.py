@@ -10,7 +10,7 @@ Wraps the pure :mod:`app.rules.evaluator` with persistence:
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -1602,11 +1602,22 @@ class RulesService:
         library_id: str,
         *,
         tags_any: list[str] | None = None,
+        progress_cb: Callable[[int], Awaitable[None]] | None = None,
     ) -> int:
         """Re-evaluate every file in a library. Returns the file count.
 
         Stage 18 (audit follow-up): ``tags_any`` scopes the
         re-evaluation to files carrying any of the listed tag names.
+
+        v1.11.1: ``progress_cb`` (optional, async) is invoked with
+        the running file count after each page (every PAGE_SIZE
+        files), so long-running callers can surface progress
+        without polling the engine. The callback must NOT touch the
+        evaluator's session — use a separate handle for any DB
+        writes (see ``_run_evaluate_all_libraries`` for the
+        canonical pattern). Exceptions raised by the callback
+        propagate; pass a try/except wrapper if best-effort is
+        wanted.
 
         v1.11 — streams files via raw column SELECTs instead of
         accumulating ORM instances. On the original ORM-walk, large
@@ -1956,6 +1967,12 @@ class RulesService:
                     rule_snapshots=rule_snapshots,
                     now=now,
                 )
+
+            # v1.11.1 — emit progress AFTER side effects for this
+            # page have dispatched so the count the UI sees matches
+            # what the operator can verify on the Files page.
+            if progress_cb is not None:
+                await progress_cb(total)
 
             if len(rows) < PAGE_SIZE:
                 break

@@ -29,6 +29,7 @@ import {
   useDeleteRule,
   useDuplicateRule,
   useEvaluateAllLibraries,
+  useEvaluateAllProgress,
   useEvaluateLibrary,
   useRuleSuggestions,
   useRules,
@@ -36,6 +37,7 @@ import {
   useRunAnalyzer,
   useSetRulesClientTarget,
   useUpdateRule,
+  type EvaluateAllRun,
   type Rule,
   type RuleSuggestion,
   type RulesClientTarget,
@@ -56,6 +58,11 @@ export interface UseRulesPageState {
   duplicate: ReturnType<typeof useDuplicateRule>;
   evaluate: ReturnType<typeof useEvaluateLibrary>;
   evaluateAll: ReturnType<typeof useEvaluateAllLibraries>;
+  /** v1.11.1 — latest evaluate-all-libraries JobRun snapshot.
+   *  Polled every 2s while running, 30s once terminal. The header
+   *  renders a progress bar + per-library status when this is
+   *  non-null. */
+  evaluateAllRun: EvaluateAllRun | null;
   /** Playback analyzer re-run (refreshes rule recommendations).
    *  Already mounted on the Suggestions tab + Dashboard card; we
    *  expose it here so the Rules page header can surface a
@@ -140,6 +147,7 @@ export function useRulesPageState(): UseRulesPageState {
   const duplicate = useDuplicateRule();
   const evaluate = useEvaluateLibrary();
   const evaluateAll = useEvaluateAllLibraries();
+  const evaluateAllProgress = useEvaluateAllProgress();
   const runAnalyzer = useRunAnalyzer();
   const clientTargetQuery = useRulesClientTarget();
   const clientTargetMutation = useSetRulesClientTarget();
@@ -298,6 +306,7 @@ export function useRulesPageState(): UseRulesPageState {
     duplicate,
     evaluate,
     evaluateAll,
+    evaluateAllRun: evaluateAllProgress.data ?? null,
     runAnalyzer,
     onRerunRecommendations,
     clientTarget: clientTargetQuery.data,

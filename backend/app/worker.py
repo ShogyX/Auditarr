@@ -628,6 +628,14 @@ async def run_catalogue_job(
             "registry": ctx["registry"],
             "bus": ctx["bus"],
             "ffprobe": ctx.get("ffprobe"),
+            # v1.11.1 — long-running runners (evaluate_all_libraries
+            # in particular) use this factory to open a SEPARATE
+            # session for live progress writes against JobRun.result.
+            # The runner's own session sits inside one big transaction
+            # that doesn't commit until it returns; without this
+            # second handle there's no way to surface progress without
+            # prematurely flushing in-flight rules-engine writes.
+            "db": db,
         }
         try:
             run = await scheduler.run_job_now(

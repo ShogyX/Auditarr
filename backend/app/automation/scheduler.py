@@ -177,8 +177,16 @@ class Scheduler:
         # Execute inline. The ARQ worker (Stage 4+ infrastructure) can
         # later wrap this in a queue dispatch — the recorded JobRun shape
         # doesn't change.
+        #
+        # v1.11.1 — runners that want to report progress mid-run can
+        # find their JobRun.id under ``ctx["job_run_id"]`` and pair it
+        # with ``ctx["db"]`` (a session factory). Writing progress
+        # through a SEPARATE session avoids stepping on the runner's
+        # in-flight transaction (any commit there would flush the
+        # accumulated rules-engine DELETE/INSERTs prematurely).
+        runner_ctx = {**ctx, "job_run_id": run.id}
         try:
-            result = await spec.runner(self._session, dict(args), ctx)
+            result = await spec.runner(self._session, dict(args), runner_ctx)
             run.status = "completed"
             run.result = result if isinstance(result, dict) else {"value": result}
         except Exception as exc:  # noqa: BLE001

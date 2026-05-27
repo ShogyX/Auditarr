@@ -316,8 +316,100 @@ export function useEvaluateAllLibraries() {
       apiClient.post<{
         libraries_evaluated: number;
         files_evaluated: number;
+        job_id?: string;
       }>(`/rules/libraries/evaluate-all`, {}),
     onSuccess: () => invalidateMany(qc, ["rule", "media"]),
+  });
+}
+
+// v1.11.1 — Evaluate-all progress polling.
+//
+// The backend `evaluate_all_libraries` runner walks every library in
+// sequence and stamps cumulative counts onto `JobRun.result` after
+// each rules-engine page. We surface that here as a one-shot query
+// that polls the most recent `evaluate_all_libraries` JobRun every
+// 2s while it's running, then backs off to 30s once the run is
+// terminal. The Rules page header subscribes to this to render the
+// progress bar; long-running passes used to be a black box (button
+// click → silent 6 minutes) and the operator couldn't tell if the
+// background work was actually advancing.
+export interface EvaluateAllProgress {
+  /** Total libraries the runner is walking. */
+  libraries_total: number;
+  /** Libraries fully done. */
+  libraries_done: number;
+  /** Currently-walking library's name, or null after the run finished. */
+  current_library: string | null;
+  /** Cumulative files evaluated in the in-flight library. */
+  current_library_files_done: number;
+  /** Cumulative files evaluated across the whole run so far. */
+  files_evaluated: number;
+}
+
+export interface EvaluateAllRun {
+  id: string;
+  status: string;
+  started_at: string;
+  finished_at: string | null;
+  progress: EvaluateAllProgress | null;
+  /** Whether the runner short-circuited because another run was
+   *  already going. The UI swaps its progress source over to that
+   *  run when it sees this. */
+  skipped_for: string | null;
+  error: string | null;
+}
+
+interface JobRunPayload {
+  id: string;
+  status: string;
+  started_at: string;
+  finished_at: string | null;
+  result: {
+    progress?: EvaluateAllProgress;
+    skipped?: boolean;
+    active_run_id?: string;
+    libraries_examined?: number;
+    files_evaluated?: number;
+  } | null;
+  error: string | null;
+}
+
+function shapeRun(raw: JobRunPayload): EvaluateAllRun {
+  const r = raw.result ?? {};
+  return {
+    id: raw.id,
+    status: raw.status,
+    started_at: raw.started_at,
+    finished_at: raw.finished_at,
+    progress: r.progress ?? null,
+    skipped_for:
+      r.skipped === true && typeof r.active_run_id === "string"
+        ? r.active_run_id
+        : null,
+    error: raw.error,
+  };
+}
+
+export function useEvaluateAllProgress() {
+  return useQuery({
+    queryKey: ["rules", "evaluate-all", "progress"],
+    queryFn: async (): Promise<EvaluateAllRun | null> => {
+      const runs = await apiClient.get<JobRunPayload[]>(
+        "/automation/runs?job_kind=evaluate_all_libraries&limit=1",
+      );
+      const first = Array.isArray(runs) ? runs[0] : undefined;
+      if (!first) return null;
+      return shapeRun(first);
+    },
+    // Poll fast while a run is in flight; back off once it's terminal
+    // so we're not hammering /automation/runs for a stale row.
+    refetchInterval: (q) => {
+      const data = q.state.data as EvaluateAllRun | null | undefined;
+      if (data && data.status === "running") return 2_000;
+      return 30_000;
+    },
+    refetchOnWindowFocus: true,
+    staleTime: 1_000,
   });
 }
 
