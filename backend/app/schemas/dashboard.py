@@ -251,3 +251,77 @@ class AttentionStatsRead(BaseModel):
     executables_count: int = 0
     vt_suspicious_count: int = 0
     junk_unknown_count: int = 0
+
+
+# ── v1.11.1 — Silently-costing card aggregates ─────────────────
+
+
+class CodecCountRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    codec: str
+    count: int
+
+
+class DeviceTranscodesRead(BaseModel):
+    """Per-device transcode totals + each device's top reasons.
+
+    ``device`` is the canonical label (``device_kind`` if set,
+    falling back to ``device_name``). ``top_reasons`` is the
+    most-common ``reason_code`` values for THIS device in the
+    window — surfacing "what this device doesn't like" instead
+    of just the overall reason mix.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    device: str
+    count: int
+    top_reasons: list[str]
+
+
+class ReasonCountRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    reason: str
+    count: int
+
+
+class BitrateSplitRead(BaseModel):
+    """Average source bitrate in kbps, split by playback decision.
+
+    Both fields are nullable because a window with no events of
+    that decision returns no row (rather than 0). The UI renders
+    each side separately so it doesn't need to fabricate a value
+    when one side is silent.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    direct_play_kbps: int | None = None
+    transcode_kbps: int | None = None
+
+
+class TranscodeInsightsRead(BaseModel):
+    """v1.11.1 — Dashboard Silently-costing card payload.
+
+    The dashboard's transcode insight surface used to be a flat
+    "top transcoded files" list. The redesign decomposes the cost
+    along the four axes the operator actually tunes: which codecs
+    fail, which devices fail, why those devices fail, and how the
+    average stream weight changes when a transcode kicks in.
+
+    Bounded to one ``range_days`` window so it lines up with the
+    existing range selector at the top of the dashboard.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    range_days: int
+    transcode_total: int = 0
+    direct_play_total: int = 0
+    top_video_codecs: list[CodecCountRead] = []
+    top_audio_codecs: list[CodecCountRead] = []
+    top_devices: list[DeviceTranscodesRead] = []
+    top_reasons: list[ReasonCountRead] = []
+    avg_bitrate_kbps: BitrateSplitRead = BitrateSplitRead()

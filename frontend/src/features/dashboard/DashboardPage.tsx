@@ -40,8 +40,10 @@ import {
   useDashboardRecentScans,
   useDashboardSeverityByCategory,
   useDashboardTopRules,
+  useDashboardTranscodeInsights,
   type CategoryBreakdown,
   type SeverityCounts,
+  type TranscodeInsights,
 } from "@/hooks/useDashboard";
 import { useHelpKey } from "@/hooks/useHelpKey";
 import { useLibraries, useTriggerScan, useTriggerScanAll } from "@/hooks/useMedia";
@@ -172,6 +174,12 @@ export function DashboardPage() {
     days: rangeDays === 0 ? 365 : rangeDays,
     limit: 5,
   });
+  // v1.11.1 — Silently-costing card aggregates (top codecs / devices /
+  // reasons / bitrate split). Uses the same range as the trend chart;
+  // ``range_days=0`` is treated as 365 to keep the COUNT(*) bounded.
+  const transcodeInsights = useDashboardTranscodeInsights(
+    rangeDays === 0 ? 365 : rangeDays,
+  );
 
   // Scan control wiring (preserved from v1.9 — the Topbar's Run scan
   // button is a generic call to action, the ScanControl here is the
@@ -502,6 +510,21 @@ export function DashboardPage() {
               </button>
             </div>
           </div>
+
+          {/* v1.11.1 — costs breakdown: top codecs / devices /
+              reasons / per-stream bitrate split. Sits between the
+              hero copy + the trend chart so the operator sees
+              WHAT is costing them (codec / device / reason)
+              alongside the WHEN that the trend chart already
+              shows. Hidden when there are no transcodes in the
+              window — the card body already explains a quiet
+              library. */}
+          {transcodeInsights.data &&
+          transcodeInsights.data.transcode_total > 0 ? (
+            <div style={{ borderTop: "1px solid var(--border)" }}>
+              <TranscodeInsightsBlock data={transcodeInsights.data} />
+            </div>
+          ) : null}
 
           <div style={{ borderTop: "1px solid var(--border)" }}>
             <PlaybackTrendChart
@@ -1768,4 +1791,256 @@ function RecentJobsList() {
       ))}
     </ul>
   );
+}
+
+
+// ── v1.11.1 — Silently-costing card aggregates ───────────────────
+// Four breakdowns side-by-side: top codecs, top devices (with
+// their failure modes), top reasons, and the per-stream bitrate
+// split. Each list is capped to 5 entries by the backend.
+function TranscodeInsightsBlock({ data }: { data: TranscodeInsights }) {
+  return (
+    <div
+      style={{
+        padding: "16px 20px",
+        display: "grid",
+        gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+        gap: 20,
+      }}
+    >
+      <InsightList
+        title="Codecs forcing transcodes"
+        // The card shows both video + audio codecs because each
+        // tells a different story: video codec misses are usually
+        // device-capability (HEVC, AV1), audio codec misses are
+        // usually channel-layout (TrueHD, DTS-HD MA).
+        rows={[
+          ...data.top_video_codecs.map((c) => ({
+            label: c.codec.toUpperCase(),
+            meta: "video",
+            value: c.count,
+          })),
+          ...data.top_audio_codecs.map((c) => ({
+            label: c.codec.toUpperCase(),
+            meta: "audio",
+            value: c.count,
+          })),
+        ]}
+        empty="No transcodes in this window."
+      />
+      <DeviceInsightList devices={data.top_devices} />
+      <InsightList
+        title="Top reasons"
+        rows={data.top_reasons.map((r) => ({
+          label: humaniseReason(r.reason),
+          value: r.count,
+        }))}
+        empty="No transcode reasons recorded."
+      />
+      <BitrateSplitBlock split={data.avg_bitrate_kbps} />
+    </div>
+  );
+}
+
+function InsightList({
+  title,
+  rows,
+  empty,
+}: {
+  title: string;
+  rows: { label: string; value: number; meta?: string }[];
+  empty: string;
+}) {
+  return (
+    <div>
+      <div
+        style={{
+          fontSize: 11,
+          fontWeight: 600,
+          textTransform: "uppercase",
+          letterSpacing: 0.5,
+          color: "var(--muted-2)",
+          marginBottom: 8,
+        }}
+      >
+        {title}
+      </div>
+      {rows.length === 0 ? (
+        <div style={{ fontSize: 12, color: "var(--muted-2)" }}>{empty}</div>
+      ) : (
+        <ul
+          style={{
+            listStyle: "none",
+            padding: 0,
+            margin: 0,
+            display: "flex",
+            flexDirection: "column",
+            gap: 4,
+          }}
+        >
+          {rows.slice(0, 6).map((r, i) => (
+            <li
+              key={`${r.label}-${i}`}
+              style={{
+                display: "flex",
+                alignItems: "baseline",
+                justifyContent: "space-between",
+                gap: 8,
+                fontSize: 12.5,
+              }}
+            >
+              <span
+                style={{
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap",
+                }}
+                title={r.label}
+              >
+                {r.label}
+                {r.meta ? (
+                  <span style={{ color: "var(--muted-2)", marginLeft: 6, fontSize: 10.5 }}>
+                    {r.meta}
+                  </span>
+                ) : null}
+              </span>
+              <span
+                style={{
+                  fontVariantNumeric: "tabular-nums",
+                  color: "var(--muted)",
+                }}
+              >
+                {fmtNum(r.value)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+// Devices have a secondary line for their top reasons, so they
+// get a dedicated renderer rather than overloading InsightList.
+function DeviceInsightList({
+  devices,
+}: {
+  devices: TranscodeInsights["top_devices"];
+}) {
+  return (
+    <div>
+      <div
+        style={{
+          fontSize: 11,
+          fontWeight: 600,
+          textTransform: "uppercase",
+          letterSpacing: 0.5,
+          color: "var(--muted-2)",
+          marginBottom: 8,
+        }}
+      >
+        Devices triggering transcodes
+      </div>
+      {devices.length === 0 ? (
+        <div style={{ fontSize: 12, color: "var(--muted-2)" }}>
+          No transcoding clients in this window.
+        </div>
+      ) : (
+        <ul
+          style={{
+            listStyle: "none",
+            padding: 0,
+            margin: 0,
+            display: "flex",
+            flexDirection: "column",
+            gap: 6,
+          }}
+        >
+          {devices.map((d) => (
+            <li
+              key={d.device}
+              style={{ display: "flex", flexDirection: "column", gap: 2 }}
+            >
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "baseline",
+                  justifyContent: "space-between",
+                  gap: 8,
+                  fontSize: 12.5,
+                }}
+              >
+                <span title={d.device}>{d.device}</span>
+                <span
+                  style={{
+                    fontVariantNumeric: "tabular-nums",
+                    color: "var(--muted)",
+                  }}
+                >
+                  {fmtNum(d.count)}
+                </span>
+              </div>
+              {d.top_reasons.length > 0 ? (
+                <div style={{ fontSize: 11, color: "var(--muted-2)" }}>
+                  doesn’t like {d.top_reasons.map(humaniseReason).join(" · ")}
+                </div>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function BitrateSplitBlock({
+  split,
+}: {
+  split: TranscodeInsights["avg_bitrate_kbps"];
+}) {
+  const dpMbps =
+    split.direct_play_kbps != null ? split.direct_play_kbps / 1000 : null;
+  const tcMbps =
+    split.transcode_kbps != null ? split.transcode_kbps / 1000 : null;
+  return (
+    <div>
+      <div
+        style={{
+          fontSize: 11,
+          fontWeight: 600,
+          textTransform: "uppercase",
+          letterSpacing: 0.5,
+          color: "var(--muted-2)",
+          marginBottom: 8,
+        }}
+      >
+        Avg bitrate per stream
+      </div>
+      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13 }}>
+          <span style={{ color: "var(--text-2)" }}>Direct-played</span>
+          <span style={{ fontVariantNumeric: "tabular-nums", fontWeight: 500 }}>
+            {dpMbps != null ? `${dpMbps.toFixed(1)} Mbps` : "—"}
+          </span>
+        </div>
+        <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13 }}>
+          <span style={{ color: "var(--text-2)" }}>Transcoded</span>
+          <span style={{ fontVariantNumeric: "tabular-nums", fontWeight: 500 }}>
+            {tcMbps != null ? `${tcMbps.toFixed(1)} Mbps` : "—"}
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Reason codes come from Plex (and other providers) as
+// underscored slugs ``video_codec_unsupported``. Humanise for the
+// dashboard without losing information: split on underscores +
+// capitalise. Unknown / null falls back to "Unknown".
+function humaniseReason(raw: string): string {
+  if (!raw) return "Unknown";
+  const parts = raw.split(/[_-]+/).filter(Boolean);
+  if (parts.length === 0) return raw;
+  return parts.map((p) => p.charAt(0).toUpperCase() + p.slice(1)).join(" ");
 }
