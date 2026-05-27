@@ -172,12 +172,20 @@ async def test_foreign_audio_counts_non_english_with_no_english_subs(
     """A file with French primary audio + no English subs is a
     match. A file with French primary audio + English subs is
     not (saved by the subtitle). A file with English primary
-    audio is not (not foreign in the first place)."""
+    audio is not (not foreign in the first place).
+
+    v1.11.1 — files with ``und`` / ``unknown`` / empty primary
+    audio are NOW counted as foreign when prefs exist. Pre-fix
+    those rows silently dropped out of the bucket, which made the
+    dashboard pretend the operator had nothing to fix on a library
+    where most rips lacked language tags. Subtitle save still
+    applies.
+    """
     headers = await _admin_headers(client)
     library_id = await _seed_library()
 
     # Match: French audio, no preferred subs.
-    matched_id = await _seed_media(
+    matched_french = await _seed_media(
         library_id,
         audio_languages=["fra"],
         subtitle_languages=["fra"],
@@ -197,12 +205,22 @@ async def test_foreign_audio_counts_non_english_with_no_english_subs(
         subtitle_languages=None,
         path="/data/movies/english-primary.mkv",
     )
-    # Not a match: unknown primary audio (no signal — skipped).
-    await _seed_media(
+    # v1.11.1 — Match: unknown primary audio, no preferred subs.
+    # The operator can't tell whether playback will work in their
+    # preferred language, so we surface it.
+    matched_unknown = await _seed_media(
         library_id,
         audio_languages=["und"],
         subtitle_languages=None,
         path="/data/movies/unknown-audio.mkv",
+    )
+    # v1.11.1 — Not a match: unknown primary audio BUT English
+    # subs save it (operator can still understand the dialog).
+    await _seed_media(
+        library_id,
+        audio_languages=["und"],
+        subtitle_languages=["eng"],
+        path="/data/movies/unknown-audio-with-eng-subs.mkv",
     )
 
     response = await client.get(
@@ -210,8 +228,8 @@ async def test_foreign_audio_counts_non_english_with_no_english_subs(
     )
     assert response.status_code == 200
     body = response.json()
-    assert body["count"] == 1
-    assert body["sample_ids"] == [matched_id]
+    assert body["count"] == 2
+    assert set(body["sample_ids"]) == {matched_french, matched_unknown}
 
 
 # ── /dashboard/incompatible-media ──────────────────────────────

@@ -31,6 +31,7 @@ import { Drawer, DrawerBody, DrawerHead } from "@/components/ui/Drawer";
 import {
   useDashboardCategories,
   useDashboardComposition,
+  useDashboardAttentionStats,
   useDashboardForeignAudio,
   useDashboardIncompatibleMedia,
   useDashboardIntegrations,
@@ -143,6 +144,10 @@ export function DashboardPage() {
   const suggestions = useRuleSuggestions();
   const foreignAudio = useDashboardForeignAudio();
   const incompatible = useDashboardIncompatibleMedia();
+  // v1.11.1 — three extra COUNT(*) signals for the Needs-attention
+  // card: executable extensions, poor VT reputation, junk/unknown
+  // categories. Batched on the backend so this is one round-trip.
+  const attentionStats = useDashboardAttentionStats();
   // Stage 38 — codec mix data source (was: container mix). The
   // spec explicitly calls out AV1 / HEVC / H264 / VC1 etc — that's
   // a video_codec breakdown, not a container breakdown.
@@ -537,12 +542,18 @@ export function DashboardPage() {
               critFiles={crit}
               errorFiles={error}
               integrationIssues={integrationIssues}
+              executables={attentionStats.data?.executables_count ?? 0}
+              vtSuspicious={attentionStats.data?.vt_suspicious_count ?? 0}
+              junkUnknown={attentionStats.data?.junk_unknown_count ?? 0}
               onCritical={() => navigate("/files?sev=crit,error")}
               onForeign={() => setDrawer("foreign-audio")}
               onIncompatible={() => setDrawer("incompatible")}
               onSuggestions={() => setDrawer("suggestions")}
               onLive={() => setDrawer("live")}
               onIntegrations={() => navigate("/integrations")}
+              onExecutables={() => navigate("/files?kind=executable")}
+              onVtSuspicious={() => navigate("/files?vt=malicious,suspicious")}
+              onJunkUnknown={() => navigate("/files?cat=junk,unknown")}
             />
           </div>
         </section>
@@ -863,12 +874,21 @@ function AttentionList(props: {
   critFiles: number;
   errorFiles: number;
   integrationIssues: number;
+  // v1.11.1 — three new counters from /dashboard/attention-stats.
+  // Each maps to its own row when non-zero; the click handler
+  // links to a pre-filtered ``/files`` query.
+  executables: number;
+  vtSuspicious: number;
+  junkUnknown: number;
   onCritical: () => void;
   onForeign: () => void;
   onIncompatible: () => void;
   onSuggestions: () => void;
   onLive: () => void;
   onIntegrations: () => void;
+  onExecutables: () => void;
+  onVtSuspicious: () => void;
+  onJunkUnknown: () => void;
 }) {
   const rows: {
     sev: "ok" | "info" | "warn" | "high" | "error" | "crit";
@@ -898,13 +918,25 @@ function AttentionList(props: {
       onClick: props.onIntegrations,
     });
   }
-  if (props.suggestionsHighConfidence > 0) {
+  // v1.11.1 — VT-flagged sits near the top because malicious /
+  // suspicious files are the highest-priority security signal on
+  // a media library.
+  if (props.vtSuspicious > 0) {
     rows.push({
-      sev: "high",
-      ico: "ruler",
-      title: `${props.suggestionsHighConfidence} rule suggestion${props.suggestionsHighConfidence === 1 ? "" : "s"} above 95% confidence`,
-      meta: `of ${props.suggestionsTotal} total`,
-      onClick: props.onSuggestions,
+      sev: "crit",
+      ico: "shield",
+      title: `${fmtNum(props.vtSuspicious)} file${props.vtSuspicious === 1 ? "" : "s"} flagged by VirusTotal`,
+      meta: "malicious / suspicious",
+      onClick: props.onVtSuspicious,
+    });
+  }
+  if (props.executables > 0) {
+    rows.push({
+      sev: "warn",
+      ico: "shield",
+      title: `${fmtNum(props.executables)} executable file${props.executables === 1 ? "" : "s"} detected`,
+      meta: "review malware vectors",
+      onClick: props.onExecutables,
     });
   }
   if (props.incompatible > 0) {
@@ -920,9 +952,37 @@ function AttentionList(props: {
     rows.push({
       sev: "warn",
       ico: "captions",
-      title: `${props.foreign} file${props.foreign === 1 ? "" : "s"} missing preferred audio or subs`,
-      meta: "playback blocked",
+      title: `${fmtNum(props.foreign)} file${props.foreign === 1 ? "" : "s"} missing preferred audio or subs`,
+      // v1.11.1 — surface counts ``unknown``/``und`` primary audio
+      // alongside actually-foreign tracks.
+      meta: "incl. unknown audio",
       onClick: props.onForeign,
+    });
+  }
+  if (props.junkUnknown > 0) {
+    rows.push({
+      sev: "info",
+      ico: "filter",
+      title: `${fmtNum(props.junkUnknown)} junk / unknown file${props.junkUnknown === 1 ? "" : "s"}`,
+      meta: "cleanup candidates",
+      onClick: props.onJunkUnknown,
+    });
+  }
+  // v1.11.1 — info-tag style suggestion row: surface the total
+  // whenever any suggestion exists, not just the high-confidence
+  // cohort. ``high`` severity bumped to ``info`` when there are
+  // none above the confidence threshold so the row reads as a
+  // gentle nudge rather than a problem.
+  if (props.suggestionsTotal > 0) {
+    const isHigh = props.suggestionsHighConfidence > 0;
+    rows.push({
+      sev: isHigh ? "high" : "info",
+      ico: "ruler",
+      title: `${fmtNum(props.suggestionsTotal)} rule suggestion${props.suggestionsTotal === 1 ? "" : "s"} to review`,
+      meta: isHigh
+        ? `${props.suggestionsHighConfidence} above 95% confidence`
+        : "all below 95% confidence",
+      onClick: props.onSuggestions,
     });
   }
   if (props.live > 0) {

@@ -105,23 +105,33 @@ class ForeignAudioService:
 def _has_foreign_primary_audio(
     audio_langs: list[str] | None, prefer: set[str]
 ) -> bool:
-    """Return True if the file's primary (first) audio track is
+    """Return True when the file's primary (first) audio track is
     NOT in ``prefer``.
 
-    Edge cases:
-      * ``audio_langs`` is None or empty → we can't say it's
-        foreign; treat as non-matching (operator's interested in
-        FILES we KNOW are foreign; "unknown" is a separate
-        category surfaced by the Unknown-tracks Categories
-        section).
-      * First entry is the canonical "und" / "unknown" / empty
-        string → also non-matching (we don't have signal).
+    v1.11.1 — the operator's stance on this surface is "I want to
+    see every file where playback in my preferred language is not
+    guaranteed". That includes the no-signal cases:
+
+      * ``audio_langs`` is None / empty (scanner didn't extract
+        a language tag), AND
+      * Primary is ``"und"`` / ``"unknown"`` / empty string
+        (ffprobe couldn't read the language metadata).
+
+    Pre-fix both of those returned False, so files with
+    untagged-English audio AND no preferred subtitle silently
+    dropped out of the foreign-audio bucket — which made the
+    dashboard pretend the operator had nothing to fix on a
+    library where most rips lacked language tags. We now treat
+    "no signal" as foreign; the subtitle save still applies.
     """
     if not audio_langs:
-        return False
+        # No audio language metadata at all. Operator can't
+        # know whether playback will work in their preferred
+        # language; surface so they can decide.
+        return True
     primary = str(audio_langs[0] or "").strip().lower()
     if primary in ("", "und", "unknown"):
-        return False
+        return True
     return primary not in prefer
 
 
