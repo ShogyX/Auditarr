@@ -381,7 +381,7 @@ async def _run_drain_vt_queue(
     from app.models.integration import Integration
     from plugins.virustotal.backend import (
         VT_DAILY_CEILING_DEFAULT,
-        VT_DRAIN_DEFAULT_BATCH_SIZE,
+        VT_MINUTE_CEILING,
         VT_MONTHLY_CEILING_DEFAULT,
         drain_vt_queue,
     )
@@ -423,10 +423,17 @@ async def _run_drain_vt_queue(
     # (set when the operator manually drains via the Integrations
     # page button) still wins so they can flush a large queue
     # one-shot when they need to.
+    #
+    # When neither is set (e.g. configs created before the field
+    # existed), fall back to the free-tier per-minute ceiling (4),
+    # which is also the schema default for ``lookups_per_minute``.
+    # The pre-fix fallback of 20 silently exceeded VirusTotal's
+    # 4/min free-tier limit → 429 → next-midnight backoff, stalling
+    # all VT lookups for ~24h on unconfigured installs.
     batch_size = int(
         args.get("batch_size")
         or options.get("lookups_per_minute")
-        or VT_DRAIN_DEFAULT_BATCH_SIZE
+        or VT_MINUTE_CEILING
     )
 
     counters = await drain_vt_queue(

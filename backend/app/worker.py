@@ -1173,11 +1173,17 @@ async def reap_stale_scans(ctx: dict[str, Any]) -> dict[str, Any]:
 
         from app.utils.datetime import ensure_aware as _aware
 
+        # Capture each run's real prior status before we overwrite it
+        # with "failed", so the emitted WS event reports what the run
+        # was actually stuck at (queued vs running) instead of a guess.
+        prev_status_by_run: dict[str, str] = {}
+
         for run in stuck:
             # Mark the row failed. Use a distinctive error message
             # so the operator (and us, debugging) can tell this was
             # the reaper not an actual scan failure.
             previous_status = run.status
+            prev_status_by_run[run.id] = previous_status
             reference_ts = _aware(run.started_at) or _aware(run.created_at)
             if reference_ts is None:
                 # Defensive: both timestamps missing. Use threshold +
@@ -1223,7 +1229,9 @@ async def reap_stale_scans(ctx: dict[str, Any]) -> dict[str, Any]:
                     {
                         "run_id": run.id,
                         "library_id": run.library_id,
-                        "previous_status": "queued",  # may be running too
+                        "previous_status": prev_status_by_run.get(
+                            run.id, run.status
+                        ),
                         "age_seconds": emit_age,
                     },
                     source="worker.reap_stale_scans",
