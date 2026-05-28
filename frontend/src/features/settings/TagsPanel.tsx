@@ -18,6 +18,7 @@ import { useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/Button";
 import { Card, CardBody, CardHead } from "@/components/ui/Card";
+import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { Icon } from "@/components/ui/Icon";
 import { Pill } from "@/components/ui/Pill";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/States";
@@ -32,6 +33,7 @@ import { toast } from "@/lib/toast";
 import { useAuthStore } from "@/stores/authStore";
 
 export function TagsPanel() {
+  const confirm = useConfirm();
   const user = useAuthStore((s) => s.user);
   const isAdmin = user?.role === "admin";
 
@@ -67,7 +69,7 @@ export function TagsPanel() {
     filter: { name?: string; source?: string },
     confirmText: string,
   ) => {
-    if (!window.confirm(confirmText)) return;
+    if (!(await confirm({ title: confirmText, confirmLabel: "Delete" }))) return;
     try {
       const r = await del.mutateAsync(filter);
       toast(

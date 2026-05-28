@@ -25,6 +25,7 @@ import { Link } from "react-router-dom";
 
 import { Button } from "@/components/ui/Button";
 import { Card, CardBodyFlush, CardHead } from "@/components/ui/Card";
+import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { Icon } from "@/components/ui/Icon";
 import { Pill } from "@/components/ui/Pill";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/States";
@@ -222,6 +223,7 @@ function SuggestionRow({
   suggestion: RuleSuggestion;
   onReview: () => void;
 }) {
+  const confirm = useConfirm();
   const deploy = useDeploySuggestion();
   const dismiss = useDismissSuggestion();
   const isPending = deploy.isPending || dismiss.isPending;
@@ -314,11 +316,13 @@ function SuggestionRow({
           size="sm"
           variant="ghost"
           disabled={isPending}
-          onClick={() => {
+          onClick={async () => {
             if (
-              confirm(
-                `Dismiss "${suggestion.name}"? Auditarr won't suggest this pattern again for 30 days.`,
-              )
+              await confirm({
+                title: `Dismiss "${suggestion.name}"? Auditarr won't suggest this pattern again for 30 days.`,
+                confirmLabel: "Dismiss",
+                destructive: false,
+              })
             ) {
               dismiss.mutate(
                 { id: suggestion.id },

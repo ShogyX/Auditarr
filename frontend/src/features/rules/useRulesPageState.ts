@@ -23,6 +23,7 @@
 import { useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
+import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { useJobKinds } from "@/hooks/useAutomation";
 import { useLibraries } from "@/hooks/useMedia";
 import {
@@ -134,6 +135,7 @@ export interface UseRulesPageState {
 }
 
 export function useRulesPageState(): UseRulesPageState {
+  const confirm = useConfirm();
   const rules = useRules();
   const suggestions = useRuleSuggestions();
   const libraries = useLibraries();
@@ -268,8 +270,8 @@ export function useRulesPageState(): UseRulesPageState {
     });
   }
 
-  function onDelete(rule: Rule) {
-    if (confirm(`Delete rule "${rule.name}"?`)) {
+  async function onDelete(rule: Rule) {
+    if (await confirm({ title: `Delete rule "${rule.name}"?`, confirmLabel: "Delete" })) {
       remove.mutate(rule.id);
     }
   }

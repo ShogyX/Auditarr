@@ -11,6 +11,7 @@
  */
 
 import { Card, CardBodyFlush, CardHead } from "@/components/ui/Card";
+import { useConfirm } from "@/components/ui/ConfirmDialog";
 import {
   EmptyState,
   ErrorState,
@@ -40,6 +41,7 @@ export function OptimizationProfilesCard({
   remove,
   onEdit,
 }: OptimizationProfilesCardProps) {
+  const confirm = useConfirm();
   return (
     <Card>
       <CardHead
@@ -80,8 +82,14 @@ export function OptimizationProfilesCard({
                   patch: { enabled: !p.enabled },
                 })
               }
-              onDelete={() => {
-                if (!confirm(`Delete profile "${p.name}"?`)) return;
+              onDelete={async () => {
+                if (
+                  !(await confirm({
+                    title: `Delete profile "${p.name}"?`,
+                    confirmLabel: "Delete",
+                  }))
+                )
+                  return;
                 // v1.9.x — surface backend errors. Pre-fix the
                 // mutation had no onError handler at the call
                 // site, so a 409 ("active queue items still
@@ -93,7 +101,7 @@ export function OptimizationProfilesCard({
                     onSuccess: () => {
                       toast(`Deleted profile "${p.name}"`, "ok");
                     },
-                    onError: (err) => {
+                    onError: async (err) => {
                       if (err instanceof ApiError && err.status === 409) {
                         // The backend's 409 payload explains the
                         // stuck queue. Offer the force-delete
@@ -104,12 +112,14 @@ export function OptimizationProfilesCard({
                           (err.details?.active_item_count as number | undefined) ??
                           "some";
                         if (
-                          confirm(
-                            `Cannot delete "${p.name}": ${active} active queue item(s) still reference it.\n\n` +
+                          await confirm({
+                            title:
+                              `Cannot delete "${p.name}": ${active} active queue item(s) still reference it.\n\n` +
                               "Delete anyway? Orphaned items will keep failing " +
                               "until you cancel or re-queue them against another " +
                               "profile.",
-                          )
+                            confirmLabel: "Delete",
+                          })
                         ) {
                           remove.mutate(
                             { id: p.id, force: true },

@@ -17,6 +17,7 @@
 import type { CSSProperties, ReactNode } from "react";
 
 import { Card, CardBodyFlush, CardHead } from "@/components/ui/Card";
+import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { Icon } from "@/components/ui/Icon";
 import { Pill, Tag } from "@/components/ui/Pill";
 import {
@@ -49,6 +50,7 @@ export function AutomationSchedulesCard({
   run,
   onEdit,
 }: AutomationSchedulesCardProps) {
+  const confirm = useConfirm();
   return (
     <Card>
       <CardHead
@@ -85,8 +87,13 @@ export function AutomationSchedulesCard({
             }
             onRun={(s) => run.mutate(s.id)}
             onEdit={(s) => onEdit(s.id)}
-            onDelete={(s) => {
-              if (confirm(`Delete schedule "${s.name}"?`)) {
+            onDelete={async (s) => {
+              if (
+                await confirm({
+                  title: `Delete schedule "${s.name}"?`,
+                  confirmLabel: "Delete",
+                })
+              ) {
                 remove.mutate(s.id);
               }
             }}

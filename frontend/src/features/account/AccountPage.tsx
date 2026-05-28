@@ -16,6 +16,7 @@ import { useState, type FormEvent } from "react";
 
 import { Button } from "@/components/ui/Button";
 import { Card, CardBody, CardHead } from "@/components/ui/Card";
+import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { PageHeader } from "@/components/shell/PageHeader";
 import {
   useChangePassword,
@@ -202,13 +203,16 @@ function PasswordCard() {
 
 // ── Sessions ─────────────────────────────────────────────────
 function SessionsCard() {
+  const confirm = useConfirm();
   const logoutAll = useLogoutAll();
 
   async function onRevoke() {
     if (
-      !window.confirm(
-        "Sign out of all OTHER sessions? Your current session here stays signed in.",
-      )
+      !(await confirm({
+        title:
+          "Sign out of all OTHER sessions? Your current session here stays signed in.",
+        confirmLabel: "Sign out everywhere",
+      }))
     ) {
       return;
     }
