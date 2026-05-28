@@ -190,7 +190,7 @@ function LiveSessionRow({ session }: { session: LivePlaybackSession }) {
         <div className="flex items-baseline gap-2">
           {session.media_file_id ? (
             <Link
-              to={`/files/${session.media_file_id}`}
+              to={`/files?file_id=${session.media_file_id}`}
               className="truncate text-[13px] font-medium text-text hover:underline"
             >
               {session.title ?? session.source_path}

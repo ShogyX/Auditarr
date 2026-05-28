@@ -8,7 +8,7 @@
  *
  * Searchable items:
  *   * Top-level navigation (Dashboard, Files, Rules, …)
- *   * Settings sections (Libraries, Path mappings, Runtime, …)
+ *   * Settings sections (Dashboard, Runtime, Housekeeping, …)
  *   * Rules tabs (Custom, Built-in, Templates, Suggestions, Automation)
  *   * Direct actions (Toggle theme, Open avatar menu, Sign out)
  *
@@ -60,11 +60,14 @@ interface CommandPaletteProps {
   onOpenChange: (open: boolean) => void;
 }
 
-// Mirror of the SettingsPage rail. Kept inline (not exported from the
-// page) because we deliberately want the palette source-of-truth to
-// be one literal here — if a section moves, the palette is the next
-// thing the operator reaches for and a stale entry is a worse bug
-// than a duplicated literal.
+// Mirror of the SettingsPage rail (see SettingsPage.tsx ``SETTINGS_SECTIONS``).
+// Kept inline (not exported from the page) because we deliberately want the
+// palette source-of-truth to be one literal here — if a section moves, the
+// palette is the next thing the operator reaches for and a stale entry is a
+// worse bug than a duplicated literal. Keep this list in lockstep with the
+// page: the Stage-25 trim (libraries → /libraries, path-mappings → per-tile,
+// secrets/virustotal removed) once drifted here and these entries silently
+// dumped operators on the Dashboard section.
 const SETTINGS_SECTIONS: readonly {
   key: string;
   label: string;
@@ -72,13 +75,13 @@ const SETTINGS_SECTIONS: readonly {
   icon: IconName;
   href?: string;
 }[] = [
-  { key: "libraries", label: "Libraries", group: "Workspace", icon: "folder" },
-  { key: "path-mappings", label: "Path mappings", group: "Workspace", icon: "folder" },
+  { key: "dashboard", label: "Dashboard preferences", group: "Workspace", icon: "gauge" },
+  { key: "proactive", label: "Proactive engine", group: "Workspace", icon: "spark" },
+  { key: "tags", label: "Tags", group: "Workspace", icon: "tag" },
   { key: "runtime", label: "Runtime settings", group: "Server", icon: "settings" },
-  { key: "secrets", label: "Secrets", group: "Server", icon: "key" },
   { key: "system-info", label: "System info", group: "Server", icon: "info" },
   { key: "housekeeping", label: "Housekeeping", group: "Server", icon: "trash" },
-  { key: "tags", label: "Tags", group: "Server", icon: "tag" },
+  { key: "updates", label: "Updates", group: "Server", icon: "refresh" },
   {
     key: "account-security",
     label: "Account & sessions",
@@ -92,7 +95,6 @@ const SETTINGS_SECTIONS: readonly {
     icon: "audit",
     href: "/settings/audit",
   },
-  { key: "virustotal", label: "VirusTotal", group: "Security", icon: "alert" },
 ];
 
 const RULES_TABS: readonly { key: string; label: string }[] = [
@@ -139,8 +141,6 @@ function buildItems(navigate: ReturnType<typeof useNavigate>, ctx: {
         close();
         if (s.href) {
           navigate(s.href);
-        } else if (s.key === "libraries") {
-          navigate("/settings");
         } else {
           navigate(`/settings?section=${encodeURIComponent(s.key)}`);
         }

@@ -169,6 +169,7 @@ export function ScanControl({
                     aria-checked={isPicked}
                     onClick={() => {
                       onSelectLibrary(lib.id);
+                      close();
                     }}
                     disabled={!lib.enabled}
                     className={cn(

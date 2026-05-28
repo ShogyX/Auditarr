@@ -140,10 +140,10 @@ describe("CommandPalette", () => {
       ),
     );
     const input = screen.getByLabelText(/command palette search/i);
-    fireEvent.change(input, { target: { value: "secrets" } });
+    fireEvent.change(input, { target: { value: "housekeeping" } });
     // Enter selects the top result.
     fireEvent.keyDown(input, { key: "Enter" });
-    expect(lastPath).toBe("/settings?section=secrets");
+    expect(lastPath).toBe("/settings?section=housekeeping");
   });
 
   it("Audit log routes to /settings/audit (own route)", () => {
