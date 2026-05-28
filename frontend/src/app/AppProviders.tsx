@@ -3,6 +3,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { BrowserRouter } from "react-router-dom";
 
 import { ErrorBoundary } from "@/components/shell/ErrorBoundary";
+import { ConfirmProvider } from "@/components/ui/ConfirmDialog";
 import { useAuthStore } from "@/stores/authStore";
 
 interface ProvidersProps {
@@ -51,7 +52,9 @@ export function AppProviders({ children }: ProvidersProps) {
   return (
     <ErrorBoundary>
       <QueryClientProvider client={queryClient}>
-        <BrowserRouter>{children}</BrowserRouter>
+        <BrowserRouter>
+          <ConfirmProvider>{children}</ConfirmProvider>
+        </BrowserRouter>
       </QueryClientProvider>
     </ErrorBoundary>
   );

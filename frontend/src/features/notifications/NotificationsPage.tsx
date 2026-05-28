@@ -16,6 +16,7 @@
 import { useEffect, useMemo, useState } from "react";
 
 import { PageHeader } from "@/components/shell/PageHeader";
+import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { useHelpKey } from "@/hooks/useHelpKey";
 import { fmtAgo, fmtNum } from "@/lib/format";
 import {
@@ -35,6 +36,7 @@ import { NotificationKindPopover } from "./NotificationKindPopover";
 export function NotificationsPage() {
   useHelpKey("notifications.overview");
 
+  const confirm = useConfirm();
   const kinds = useNotificationKinds();
   const channels = useNotificationChannels();
   const remove = useDeleteChannel();
@@ -159,8 +161,13 @@ export function NotificationsPage() {
               patch: { enabled: !channel.enabled },
             })
           }
-          onDelete={(channel) => {
-            if (confirm(`Delete channel "${channel.name}"?`)) {
+          onDelete={async (channel) => {
+            if (
+              await confirm({
+                title: `Delete channel "${channel.name}"?`,
+                confirmLabel: "Delete",
+              })
+            ) {
               remove.mutate(channel.id);
             }
           }}

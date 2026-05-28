@@ -26,6 +26,7 @@ import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import { PageHeader } from "@/components/shell/PageHeader";
+import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { Icon } from "@/components/ui/Icon";
 import { useHelpKey } from "@/hooks/useHelpKey";
 import { fmtAgo, fmtNum } from "@/lib/format";
@@ -56,6 +57,7 @@ const HEALTH_FILTERS: { key: HealthFilter; label: string }[] = [
 export function IntegrationsPage() {
   useHelpKey("integrations.overview");
 
+  const confirm = useConfirm();
   const allIntegrations = useIntegrations();
   const kinds = useIntegrationKinds();
   const remove = useDeleteIntegration();
@@ -258,8 +260,13 @@ export function IntegrationsPage() {
               patch: { enabled: !integration.enabled },
             })
           }
-          onDelete={(integration) => {
-            if (confirm(`Delete integration "${integration.name}"?`)) {
+          onDelete={async (integration) => {
+            if (
+              await confirm({
+                title: `Delete integration "${integration.name}"?`,
+                confirmLabel: "Delete",
+              })
+            ) {
               remove.mutate(integration.id);
             }
           }}

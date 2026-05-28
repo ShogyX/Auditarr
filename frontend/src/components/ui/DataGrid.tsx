@@ -144,7 +144,7 @@ export function DataGrid<TData>({
 
   return (
     <div className={cn("w-full overflow-x-auto", className)}>
-      <table className="w-full border-collapse text-[13px]">
+      <table className="w-full border-collapse text-[14px]">
         <thead>
           {table.getHeaderGroups().map((headerGroup) => (
             <tr key={headerGroup.id} className="h-header-row-h">
@@ -164,7 +164,7 @@ export function DataGrid<TData>({
                     }
                     className={cn(
                       "px-3.5 py-2 text-left font-medium",
-                      "text-[11px] tracking-[0.04em] uppercase text-muted",
+                      "text-[11.5px] tracking-[0.04em] uppercase text-muted",
                       "bg-surface-2 border-b border-border whitespace-nowrap select-none",
                       canSort && "cursor-pointer hover:text-text",
                     )}

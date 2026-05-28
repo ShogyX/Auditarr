@@ -19,6 +19,7 @@
 import { useEffect, useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/Button";
+import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { Icon } from "@/components/ui/Icon";
 import { Pill } from "@/components/ui/Pill";
 import { ErrorState, LoadingState } from "@/components/ui/States";
@@ -51,6 +52,7 @@ export function SuggestionReviewModal({
   suggestion: RuleSuggestion;
   onClose: () => void;
 }) {
+  const confirm = useConfirm();
   const vocabulary = useRuleVocabulary();
   const deploy = useDeploySuggestion();
   const dismiss = useDismissSuggestion();
@@ -115,7 +117,12 @@ export function SuggestionReviewModal({
 
   async function onDismiss() {
     if (
-      !confirm("Dismiss this suggestion? Auditarr won't suggest this pattern again for 30 days.")
+      !(await confirm({
+        title:
+          "Dismiss this suggestion? Auditarr won't suggest this pattern again for 30 days.",
+        confirmLabel: "Dismiss",
+        destructive: false,
+      }))
     ) {
       return;
     }

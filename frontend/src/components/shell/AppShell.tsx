@@ -1,5 +1,5 @@
-import { useEffect } from "react";
-import { Outlet } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Outlet, useLocation } from "react-router-dom";
 
 import { useSidebarBadges } from "@/hooks/useDashboard";
 import { useScanProgressWs } from "@/hooks/useScanProgress";
@@ -39,6 +39,16 @@ export function AppShell() {
 
   const toggleHelp = useHelpStore((s) => s.toggle);
   const badges = useSidebarBadges();
+
+  // Mobile nav drawer (sidebar layout). The rail is ``display:none`` at
+  // <=640px; this drawer + the Topbar hamburger restore navigation on
+  // touch devices. Close it on any route change so a tapped link
+  // doesn't leave the drawer covering the page.
+  const location = useLocation();
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  useEffect(() => {
+    setMobileNavOpen(false);
+  }, [location.pathname, location.search]);
 
   // v1.9 UI/UX Sprint 1 (5a): Cmd/Ctrl + K toggles the command
   // palette from anywhere in the app. Coexists with Cmd/Ctrl + /
@@ -95,9 +105,16 @@ export function AppShell() {
   // scrolls independently of page content and never overlaps.
   return (
     <div className="app" data-screen-label="auditarr">
-      <Sidebar stats={badges.data} />
+      <Sidebar stats={badges.data} mobileOpen={mobileNavOpen} />
+      {mobileNavOpen ? (
+        <div
+          className="mobile-nav-backdrop"
+          onClick={() => setMobileNavOpen(false)}
+          aria-hidden="true"
+        />
+      ) : null}
       <div className="main">
-        <Topbar />
+        <Topbar onOpenNav={() => setMobileNavOpen(true)} />
         <div className="content">
           <Outlet />
         </div>

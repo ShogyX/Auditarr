@@ -20,6 +20,7 @@
 
 import { Card, CardBody } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
+import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { Icon } from "@/components/ui/Icon";
 import { Pill } from "@/components/ui/Pill";
 import {
@@ -40,6 +41,7 @@ export function HousekeepingActionsCard() {
 
   const lastRun = useHousekeepingLastRun();
   const runHousekeeping = useRunHousekeeping();
+  const confirm = useConfirm();
 
   if (!isAdmin) return null;
 
@@ -58,18 +60,20 @@ export function HousekeepingActionsCard() {
             size="sm"
             variant="primary"
             disabled={runHousekeeping.isPending}
-            onClick={() => {
+            onClick={async () => {
               // Housekeeping deletes audit/playback/notification
               // rows older than each retention window. The action
               // is irreversible — gate it behind a confirm so a
               // misclick doesn't wipe history.
               if (
-                !window.confirm(
-                  "Run housekeeping now? This deletes audit-log, " +
+                !(await confirm({
+                  title:
+                    "Run housekeeping now? This deletes audit-log, " +
                     "playback-event, and notification-delivery rows " +
                     "older than each retention window. The deleted " +
                     "rows cannot be recovered.",
-                )
+                  confirmLabel: "Run housekeeping",
+                }))
               ) {
                 return;
               }
