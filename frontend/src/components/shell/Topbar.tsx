@@ -60,7 +60,7 @@ function resolveCrumbs(pathname: string): string[] {
   return [pathname];
 }
 
-export function Topbar() {
+export function Topbar({ onOpenNav }: { onOpenNav?: () => void }) {
   const location = useLocation();
   const navigate = useNavigate();
   const crumbs = useMemo(() => resolveCrumbs(location.pathname), [location.pathname]);
@@ -111,6 +111,17 @@ export function Topbar() {
   return (
     <header className="topbar topbar-with-scan">
       <div className="tb-row">
+        {/* Mobile-only nav toggle. The sidebar is hidden at <=640px;
+            without this the only way to navigate is the ⌘K palette,
+            which is unreachable on a touch device with no keyboard. */}
+        <button
+          type="button"
+          className="tb-icon-btn tb-burger"
+          onClick={() => onOpenNav?.()}
+          aria-label="Open navigation"
+        >
+          <IconI name="menu" />
+        </button>
         <div className="tb-title">
           {crumbs.map((label, idx) => (
             <span key={`${label}-${idx}`} style={{ display: "contents" }}>

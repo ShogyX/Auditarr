@@ -163,6 +163,10 @@
   height: var(--header-h);
   padding: 0 20px;
   min-width: 0;
+  /* Positioned ancestor for the absolutely-placed .notif dropdown
+     (rendered as a child of this row) so it anchors to the bell
+     cluster instead of the viewport. */
+  position: relative;
 }
 .topbar.topbar-with-scan > .tb-scan {
   padding: 4px 20px 6px;
@@ -222,6 +226,11 @@
   position: relative;
 }
 .tb-icon-btn:hover { background: var(--hover); color: var(--text); }
+/* Mobile nav toggle — hidden on desktop, shown at <=640px where the
+   sidebar collapses. The matching drawer + backdrop rules live in the
+   640px media query below. */
+.tb-burger { display: none; }
+.mobile-nav-backdrop { display: none; }
 .tb-icon-btn .dot {
   position: absolute; top: 6px; right: 7px;
   width: 7px; height: 7px;
@@ -1232,7 +1241,10 @@ tr[data-scanning="true"] {
 .notif {
   position: absolute;
   top: 50px; right: 16px;
-  width: 380px;
+  /* Clamp to the viewport so the 380px panel can't overflow the
+     right edge (and trigger horizontal scroll) on narrow screens. */
+  width: min(380px, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
   background: var(--surface);
   border: 1px solid var(--border-strong);
   border-radius: 10px;
@@ -1291,6 +1303,24 @@ tr[data-scanning="true"] {
   :root { --sidebar-w: 0px; --header-h: 48px; }
   .sidebar { display: none; }
   .app { grid-template-columns: 1fr; }
+  /* Restore navigation on touch: the Topbar hamburger toggles the
+     sidebar as a slide-in drawer (overlaying content) with a tap-to-
+     dismiss backdrop. ``.is-mobile-open`` outranks the ``display:none``
+     above by specificity. */
+  .tb-burger { display: grid; }
+  .sidebar.is-mobile-open {
+    display: flex;
+    position: fixed;
+    top: 0; left: 0; bottom: 0;
+    width: min(264px, 82vw);
+    z-index: 71;
+  }
+  .mobile-nav-backdrop {
+    display: block;
+    position: fixed; inset: 0;
+    background: color-mix(in oklab, var(--bg) 40%, rgba(0, 0, 0, 0.5));
+    z-index: 70;
+  }
   .topbar { padding: 0 12px; gap: 8px; }
   .tb-cmd { width: auto; padding: 6px 10px; }
   .tb-cmd .kbd, .tb-cmd > span { display: none; }

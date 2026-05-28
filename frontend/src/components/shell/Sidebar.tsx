@@ -30,6 +30,9 @@ interface SidebarProps {
   stats?: Partial<
     Record<"issuesOpen" | "rulesEnabled" | "activeOptimizations", number>
   >;
+  /** When true, render the rail as a slide-in drawer on mobile (where
+   *  it's otherwise ``display:none``). Toggled by the Topbar hamburger. */
+  mobileOpen?: boolean;
 }
 
 function severityForBadge(value: number, kind?: "warn" | "high"): string {
@@ -42,7 +45,7 @@ function severityForBadge(value: number, kind?: "warn" | "high"): string {
   return "";
 }
 
-export function Sidebar({ stats }: SidebarProps) {
+export function Sidebar({ stats, mobileOpen }: SidebarProps) {
   // Selecting the action (``setOpen``) rather than the ``open`` flag —
   // we want the function the button invokes, not the boolean state.
   const openCommandPalette = useCommandPaletteStore((state) => state.setOpen);
@@ -65,7 +68,7 @@ export function Sidebar({ stats }: SidebarProps) {
     : "—";
 
   return (
-    <aside className="sidebar">
+    <aside className={cn("sidebar", mobileOpen && "is-mobile-open")}>
       <div className="sb-brand">
         <Mascot size={32} />
         <div>
