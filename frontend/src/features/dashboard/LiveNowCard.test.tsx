@@ -147,7 +147,7 @@ describe("LiveNowCard (Stage 09)", () => {
     // The title is a deep-link to the file detail page when
     // resolved.
     const link = screen.getByRole("link", { name: /inception/i });
-    expect(link).toHaveAttribute("href", "/files/file-99");
+    expect(link).toHaveAttribute("href", "/files?file_id=file-99");
     // Decision pill rendered.
     expect(screen.getByText(/transcode/i)).toBeInTheDocument();
     // Meta line includes the user + integration.

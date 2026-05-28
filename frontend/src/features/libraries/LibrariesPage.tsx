@@ -122,18 +122,20 @@ export function LibrariesPage() {
               <div style={{ overflowX: "auto" }}>
                 <table className="tbl" style={{ tableLayout: "fixed" }}>
                   <colgroup>
-                    <col style={{ width: "28%" }} />
-                    <col style={{ width: "32%" }} />
+                    <col style={{ width: "26%" }} />
+                    <col style={{ width: "26%" }} />
+                    <col style={{ width: "10%" }} />
                     <col style={{ width: "9%" }} />
-                    <col style={{ width: "11%" }} />
-                    <col style={{ width: "20%" }} />
+                    <col style={{ width: "29%" }} />
                   </colgroup>
                   <thead>
                     <tr>
                       <th>Library</th>
                       <th>Root</th>
                       <th>Files</th>
-                      <th>Size</th>
+                      <th title="Per-library size isn't aggregated yet — see the note under the storage chart.">
+                        Size
+                      </th>
                       <th>Last scan</th>
                     </tr>
                   </thead>
@@ -179,8 +181,8 @@ export function LibrariesPage() {
                           <td className="tnum">{fmtNum(count)}</td>
                           <td className="tnum text-muted-2">—</td>
                           <td className="text-[13px] text-muted">
-                            <div className="flex items-center justify-between gap-2">
-                              <span>
+                            <div className="flex items-center justify-between gap-2 min-w-0">
+                              <span className="min-w-0 truncate">
                                 {lib.last_scan_at ? (
                                   <>
                                     {fmtAgo(lib.last_scan_at)}
@@ -206,7 +208,7 @@ export function LibrariesPage() {
                               </span>
                               <button
                                 type="button"
-                                className="btn btn-ghost btn-sm"
+                                className="btn btn-ghost btn-sm shrink-0"
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   scan.mutate({ libraryId: lib.id });

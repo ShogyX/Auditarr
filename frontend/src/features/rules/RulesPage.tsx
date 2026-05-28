@@ -326,7 +326,7 @@ function EvaluateAllRunCard({
             ) : null}
           </>
         ) : isFailed ? (
-          <div className="text-rose-400">
+          <div className="text-sev-error">
             Evaluate-all failed: {run.error ?? "unknown error"}
           </div>
         ) : (
