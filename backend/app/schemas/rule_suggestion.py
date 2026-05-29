@@ -3,13 +3,21 @@
 from __future__ import annotations
 
 import datetime as _dt
-from typing import Any
+from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, computed_field
 
 
 class RuleSuggestionRead(BaseModel):
-    """One pending or historical suggestion returned to the frontend."""
+    """One pending or historical suggestion returned to the frontend.
+
+    The ``heuristic`` column encodes provenance — built-in engine
+    heuristics are named ``proactive_*`` while the AI suggestion
+    service stamps ``ai_<provider>``. Rather than make the frontend
+    string-match that prefix, we expose first-class ``source`` /
+    ``source_label`` / ``ai_*`` / ``rationale`` fields below so the UI
+    can label every suggestion's origin consistently.
+    """
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -28,6 +36,58 @@ class RuleSuggestionRead(BaseModel):
     dismissed_at: _dt.datetime | None
     dismissed_reason: str | None
     created_at: _dt.datetime
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def source(self) -> Literal["ai", "builtin"]:
+        """Where the suggestion came from. AI suggestions stamp
+        ``ai_<provider>``; everything else is the deterministic
+        built-in engine."""
+        return "ai" if self.heuristic.startswith("ai_") else "builtin"
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def ai_provider(self) -> str | None:
+        """The provider kind (``ollama``, ``openai``, …) for AI
+        suggestions; ``None`` for built-in ones."""
+        if self.source != "ai":
+            return None
+        provider = self.evidence.get("provider_kind")
+        if provider:
+            return str(provider)
+        # Fall back to the heuristic suffix: ``ai_ollama`` → ``ollama``.
+        suffix = self.heuristic[len("ai_") :]
+        return suffix or None
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def ai_model(self) -> str | None:
+        """The concrete model name the AI proposal was generated
+        with (e.g. ``qwen2.5-coder:14b``), when recorded."""
+        if self.source != "ai":
+            return None
+        model = self.evidence.get("model")
+        return str(model) if model else None
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def source_label(self) -> str:
+        """Short human label for the source chip, e.g. ``AI · ollama``
+        or ``Built-in engine``."""
+        if self.source == "ai":
+            provider = self.ai_provider
+            return f"AI · {provider}" if provider else "AI"
+        return "Built-in engine"
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def rationale(self) -> str | None:
+        """The one-line "why" behind the suggestion. AI proposals
+        carry the model's own ``rationale``; built-in heuristics that
+        populate an ``evidence['rationale']`` surface it here too."""
+        rationale = self.evidence.get("rationale")
+        text = str(rationale).strip() if rationale else ""
+        return text or None
 
 
 class SuggestionDeployRequest(BaseModel):

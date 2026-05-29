@@ -71,6 +71,8 @@ log = get_logger("auditarr.ai.suggestions", category="ai")
 
 DEFAULT_DAILY_BUDGET = 50
 TOP_FILES_LIMIT = 50
+# Fallback confidence when the model omits / malforms the field.
+DEFAULT_AI_CONFIDENCE = 0.5
 SYSTEM_PROMPT = """\
 You are an assistant that proposes rules for a media library
 auditing tool called Auditarr. Each rule has a ``match`` block
@@ -83,7 +85,19 @@ Constraints — your proposals MUST follow these:
   1. Output ONLY a JSON array of proposed rules. No prose,
      no markdown fences. Each entry is an object with:
        - ``name``: short human-readable name
-       - ``rationale``: one-sentence explanation
+       - ``rationale``: ONE sentence that cites the SPECIFIC
+         evidence from the supplied data — the device, codec,
+         container, resolution, or observed counts that justify
+         the rule (e.g. "Apple TV transcoded HEVC 4K 18 times in
+         the last 30 days"). Generic rationales like "improves
+         playback" are NOT acceptable.
+       - ``confidence``: a number from 0 to 1 for how strongly the
+         supplied data supports this rule. More observations /
+         clearer signal = higher; a hunch with little data = low.
+       - ``files_affected``: your integer estimate of how many
+         library files this rule would match, inferred from
+         ``library_summary`` and ``top_files``. Use 0 only if you
+         genuinely cannot estimate.
        - ``definition``: the RuleDefinition object the engine
          will execute
   2. Each ``definition`` MUST match this shape:
@@ -102,6 +116,11 @@ Constraints — your proposals MUST follow these:
   7. Prefer ``set_severity`` + ``add_tag`` over destructive
      actions. The user reviews every suggestion before it
      deploys.
+  8. The data includes ``heuristic_suggestions`` already produced
+     by Auditarr's deterministic engine. Do NOT restate them —
+     propose rules that COMPLEMENT them, covering codecs, devices,
+     or patterns the heuristics did not. Quality over quantity: a
+     few specific, well-justified rules beat many speculative ones.
 
 If you cannot propose any rules, return an empty JSON array: [].
 """
@@ -297,6 +316,14 @@ class AISuggestionService:
                 continue
 
             name = str(proposal.get("name") or "AI suggestion")
+            # v1.12 — use the model's self-reported confidence + impact
+            # estimate (clamped) instead of hardcoding 0.5 / 0. This
+            # lets AI proposals rank against heuristic ones in the same
+            # review queue rather than all clustering at 50%.
+            confidence = _coerce_confidence(proposal.get("confidence"))
+            files_affected = _coerce_files_affected(
+                proposal.get("files_affected")
+            )
             evidence = {
                 "rationale": str(proposal.get("rationale") or ""),
                 "provider_kind": provider_kind,
@@ -342,9 +369,9 @@ class AISuggestionService:
                 definition=definition,
                 heuristic=f"ai_{provider_kind}",
                 evidence=evidence,
-                files_affected=0,
+                files_affected=files_affected,
                 est_runtime_s=None,
-                confidence=0.5,
+                confidence=confidence,
                 dedup_key=dedup_key,
                 status="pending",
             )
@@ -810,6 +837,32 @@ def _dedup_key_for_ai(
     return f"ai:{provider_kind}:{safe_name}:{digest}"
 
 
+def _coerce_confidence(raw: Any) -> float:
+    """Clamp the model's self-reported confidence into [0, 1].
+
+    Missing / non-numeric / NaN → :data:`DEFAULT_AI_CONFIDENCE` so a
+    model that omits the field still ranks sensibly in the review
+    queue. Pure function, exposed for testing."""
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return DEFAULT_AI_CONFIDENCE
+    if value != value:  # NaN
+        return DEFAULT_AI_CONFIDENCE
+    return max(0.0, min(1.0, value))
+
+
+def _coerce_files_affected(raw: Any) -> int:
+    """Non-negative integer estimate of matched files. Missing /
+    invalid → 0 (the UI reads 0 as "no estimate"). Pure function,
+    exposed for testing."""
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return 0
+    return max(0, value)
+
+
 def _contains_delete_action(definition: dict[str, Any]) -> bool:
     """v1.9 audit fix (AI-4) — detect ``delete`` actions in any
     proposed RuleDefinition.
@@ -903,9 +956,12 @@ def _compose_system_prompt(operator_ctx: OperatorContext | None) -> str:
 __all__ = [
     "AISuggestionService",
     "AISuggestResult",
+    "DEFAULT_AI_CONFIDENCE",
     "DEFAULT_DAILY_BUDGET",
     "SYSTEM_PROMPT",
     "_anonymize_path",
+    "_coerce_confidence",
+    "_coerce_files_affected",
     "_compose_system_prompt",
     "_contains_delete_action",
     "_dedup_key_for_ai",
