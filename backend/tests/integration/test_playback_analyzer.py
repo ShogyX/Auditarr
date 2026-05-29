@@ -18,6 +18,7 @@ from app.models.integration import Integration
 from app.models.library import Library
 from app.models.media import MediaFile
 from app.models.playback import PlaybackEvent
+from app.models.rule import Rule
 from app.models.rule_suggestion import RuleSuggestion
 from app.services.playback import PlaybackAnalyzer
 from app.storage.base import Base
@@ -697,3 +698,74 @@ async def test_analyzer_falls_back_to_unreconciled_events(
 
     assert outcome.examined_events_resolved == 20
     assert outcome.candidates_generated >= 1
+
+
+# ── Redundancy: don't re-suggest a rule the operator already has ──
+@pytest.mark.asyncio
+async def test_analyzer_skips_candidate_matching_existing_rule(
+    analyzer_env,
+) -> None:
+    """A candidate whose match + actions equal an existing rule is
+    suppressed (``skipped_redundant``) and not re-created — even after
+    the prior suggestion row is removed, so the dedup_key path can't be
+    what's hiding it."""
+    db = analyzer_env["db"]
+    iid = analyzer_env["integration_id"]
+    fids = analyzer_env["file_ids"]
+
+    async with db.session() as session:
+        for i in range(22):
+            session.add(
+                _make_event(
+                    integration_id=iid,
+                    file_id=fids[i],
+                    upstream_id=f"hevc-tc-{i}",
+                    decision="transcode",
+                    source_codec="hevc",
+                    source_bitrate_kbps=12_000,
+                    source_width=1920,
+                    source_height=1080,
+                    device_kind="Roku",
+                )
+            )
+        for i in range(3):
+            session.add(
+                _make_event(
+                    integration_id=iid,
+                    file_id=fids[22 + i],
+                    upstream_id=f"hevc-dp-{i}",
+                    decision="direct_play",
+                    source_codec="hevc",
+                )
+            )
+        await session.commit()
+
+    # First run produces at least one suggestion; capture a definition.
+    async with db.session() as session:
+        first = await PlaybackAnalyzer(session=session).analyze()
+    assert first.suggestions_created >= 1
+
+    async with db.session() as session:
+        rows = (await session.execute(select(RuleSuggestion))).scalars().all()
+        captured = rows[0].definition
+        # Promote that suggestion into a real rule, then clear the
+        # suggestion rows so only the *rule* can cause a skip.
+        session.add(
+            Rule(name="Operator already has this", definition=captured)
+        )
+        for row in rows:
+            await session.delete(row)
+        await session.commit()
+
+    # Second run: the same pattern is now redundant with the rule.
+    async with db.session() as session:
+        second = await PlaybackAnalyzer(session=session).analyze()
+
+    assert second.skipped_redundant >= 1
+    async with db.session() as session:
+        remaining = (
+            await session.execute(select(RuleSuggestion))
+        ).scalars().all()
+    # The redundant candidate must not have been re-created.
+    sigs_match = [r for r in remaining if r.definition == captured]
+    assert sigs_match == []

@@ -42,6 +42,10 @@ from app.models.operator_context import (
 )
 from app.models.rule import Rule
 from app.models.rule_suggestion import RuleSuggestion
+from app.rules.redundancy import (
+    load_existing_rule_signatures,
+    rule_signature,
+)
 from app.services.proactive.engine import (
     ProactiveSuggestion,
     ProactiveSuggestionEngine,
@@ -71,6 +75,8 @@ class AutoApprovalResult:
     suggestions_persisted: int = 0
     suggestions_skipped_existing: int = 0
     suggestions_skipped_dismissal: int = 0
+    # Skipped because the operator already has an equivalent rule.
+    suggestions_skipped_redundant: int = 0
     rules_auto_deployed: int = 0
     # Two distinct reasons a promotable suggestion didn't get a Rule:
     # ``concurrency_cap`` counts those blocked because the per-operator
@@ -140,9 +146,16 @@ class ProactiveAutoApprovalService:
         operator_ctx.last_analyzed_at = utcnow()
         await self._session.flush()
 
-        # Stage 1: persist.
+        # Stage 1: persist. Don't recommend a rule the operator already
+        # has — skip any suggestion whose match + actions equal an
+        # existing rule's (loaded once per tick).
+        existing_rule_sigs = await load_existing_rule_signatures(self._session)
         persisted: list[tuple[RuleSuggestion, ProactiveSuggestion]] = []
         for proactive in suggestions:
+            sig = rule_signature(proactive.definition)
+            if sig is not None and sig in existing_rule_sigs:
+                result.suggestions_skipped_redundant += 1
+                continue
             existing = await self._repo.get_by_dedup_key(proactive.dedup_key)
             if existing is not None:
                 result.suggestions_skipped_existing += 1
@@ -184,6 +197,7 @@ class ProactiveAutoApprovalService:
             persisted=result.suggestions_persisted,
             skipped_existing=result.suggestions_skipped_existing,
             skipped_dismissal=result.suggestions_skipped_dismissal,
+            skipped_redundant=result.suggestions_skipped_redundant,
             auto_deployed=result.rules_auto_deployed,
             blocked_by_concurrency_cap=result.rules_blocked_by_concurrency_cap,
             blocked_by_per_run_cap=result.rules_blocked_by_per_run_cap,

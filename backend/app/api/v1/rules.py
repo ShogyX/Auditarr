@@ -575,6 +575,7 @@ async def run_analyzer(
         skipped_deduped=outcome.skipped_deduped,
         skipped_dismissed=outcome.skipped_dismissed,
         skipped_deployed=outcome.skipped_deployed,
+        skipped_redundant=outcome.skipped_redundant,
         skipped_too_few_events=outcome.skipped_too_few_events,
         # Stage 09 (plan §482) — surface the count split so the
         # recommendation card shows the true total and a
