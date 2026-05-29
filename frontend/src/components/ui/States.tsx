@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 
 import { cn } from "@/lib/cn";
 import { Icon, type IconName } from "./Icon";
@@ -19,6 +19,67 @@ export function LoadingState({
     >
       <span className="inline-block h-3 w-3 rounded-full border-2 border-border-strong border-t-accent animate-spin" />
       {label}
+    </div>
+  );
+}
+
+/**
+ * Skeleton — a single pulsing placeholder bar. Compose into row/card
+ * skeletons so a loading view keeps the eventual layout's footprint
+ * instead of collapsing to a centered spinner (which causes a jump
+ * when the real content swaps in).
+ */
+export function Skeleton({
+  className,
+  style,
+}: {
+  className?: string;
+  style?: CSSProperties;
+}) {
+  return (
+    <div
+      className={cn("rounded bg-surface-sunk animate-pulse", className)}
+      style={style}
+    />
+  );
+}
+
+/**
+ * TableSkeleton — N placeholder rows sized like a data table, so the
+ * list keeps its height while the query is in flight. Use in place of
+ * <LoadingState> inside a table card.
+ */
+export function TableSkeleton({
+  rows = 6,
+  label = "Loading…",
+  className,
+}: {
+  rows?: number;
+  label?: string;
+  className?: string;
+}) {
+  return (
+    <div
+      className={cn("flex flex-col", className)}
+      role="status"
+      aria-busy="true"
+      aria-label={label}
+    >
+      <span className="sr-only">{label}</span>
+      {Array.from({ length: rows }).map((_, i) => (
+        <div
+          key={i}
+          aria-hidden="true"
+          className="flex items-center gap-3 px-4 py-3 border-b border-border last:border-b-0"
+        >
+          <Skeleton
+            className="h-3.5"
+            style={{ width: `${30 + ((i * 17) % 26)}%` }}
+          />
+          <Skeleton className="h-3.5 w-[14%]" />
+          <Skeleton className="ml-auto h-3.5 w-16" />
+        </div>
+      ))}
     </div>
   );
 }

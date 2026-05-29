@@ -1346,6 +1346,12 @@ tr[data-scanning="true"] {
   display: grid;
   gap: 16px;
   grid-template-columns: repeat(5, minmax(0, 1fr));
+  /* Size each tile to its own content. Without this, grid's default
+     ``stretch`` forces every card in a row to the tallest card's
+     height, leaving a dead gap between a short card's summary and its
+     bottom-pinned mapping/detail panel (which then reads as a detached,
+     floating block once integrations have discovered-library data). */
+  align-items: start;
 }
 @media (max-width: 1439px) {
   .integrations-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }

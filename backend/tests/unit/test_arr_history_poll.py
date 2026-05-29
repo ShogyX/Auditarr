@@ -140,6 +140,99 @@ async def test_radarr_event_map_diverges_from_sonarr() -> None:
 
 
 @pytest.mark.asyncio
+async def test_already_seen_id_before_newer_id_same_page_not_skipped() -> None:
+    """Regression: history is sorted by ``date`` but the cursor is an
+    ``id``, so an already-applied (low-id) event with a recent date can
+    sort *before* a newer-id event on the same page. The pre-fix ``break``
+    stopped at the first ``id <= last_history_id`` and silently dropped
+    every newer event after it. The poller must skip the seen event and
+    keep scanning."""
+    pages = [
+        {
+            "records": [
+                {
+                    "id": 105,
+                    "eventType": "episodeFileDeleted",
+                    "data": {"path": "/data/Show/new-delete.mkv"},
+                },
+                # Already-applied (<= last_history_id) but recent date →
+                # sorts ahead of id=104. Must NOT truncate the scan.
+                {
+                    "id": 98,
+                    "eventType": "downloadFolderImported",
+                    "data": {"importedPath": "/data/Show/seen.mkv"},
+                },
+                {
+                    "id": 104,
+                    "eventType": "downloadFolderImported",
+                    "data": {"importedPath": "/data/Show/new-import.mkv"},
+                },
+            ]
+        }
+    ]
+    batch = await _poll_arr_history(
+        client_factory=_factory(pages),
+        last_history_id=100,
+        kind="sonarr",
+    )
+    # 104 must survive (pre-fix it was dropped); 98 excluded; oldest-first.
+    assert [c.upstream_id for c in batch.changes] == [104, 105]
+    assert batch.cursor == 105
+
+
+@pytest.mark.asyncio
+async def test_old_id_midpage_does_not_truncate_remaining_new_events() -> None:
+    """Same divergence at scale + across a page boundary: an old id at
+    position 2 of a full page must not drop the other 98 new events on the
+    page, and pagination must continue to pick up the rest."""
+    page1 = [
+        {
+            "id": 300,
+            "eventType": "downloadFolderImported",
+            "data": {"importedPath": "/new/first.mkv"},
+        },
+        # Already-seen id with a recent date, early in the page.
+        {
+            "id": 50,
+            "eventType": "downloadFolderImported",
+            "data": {"importedPath": "/already/seen.mkv"},
+        },
+    ]
+    for i in range(299, 201, -1):  # 299..202 -> 98 new imports
+        page1.append(
+            {
+                "id": i,
+                "eventType": "downloadFolderImported",
+                "data": {"importedPath": f"/new/e{i}.mkv"},
+            }
+        )
+    assert len(page1) == 100  # full page → poller must fetch page 2
+    page2 = [
+        {
+            "id": 201,
+            "eventType": "downloadFolderImported",
+            "data": {"importedPath": "/new/last.mkv"},
+        },
+        {"id": 100, "eventType": "grabbed", "data": {}},  # == cursor, seen
+        {
+            "id": 99,
+            "eventType": "downloadFolderImported",
+            "data": {"importedPath": "/old.mkv"},
+        },
+    ]
+    batch = await _poll_arr_history(
+        client_factory=_factory([{"records": page1}, {"records": page2}]),
+        last_history_id=100,
+        kind="sonarr",
+    )
+    ids = [c.upstream_id for c in batch.changes]
+    # Every id in 201..300 captured (100 events); seen ids excluded.
+    assert ids == list(range(201, 301))  # oldest-first, none dropped
+    assert 50 not in ids and 100 not in ids and 99 not in ids
+    assert batch.cursor == 300
+
+
+@pytest.mark.asyncio
 async def test_unrecognised_event_types_are_skipped() -> None:
     pages = [
         {
