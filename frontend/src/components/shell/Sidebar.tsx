@@ -22,6 +22,7 @@ import { useSystemVersion } from "@/hooks/useSystem";
 import { useUpdaterStatus } from "@/hooks/useUpdater";
 import { useCommandPaletteStore } from "@/stores/commandPaletteStore";
 import { cn } from "@/lib/cn";
+import { formatBuildLabel } from "@/lib/format";
 
 import { CORE_NAV, NAV_GROUP_LABELS, NAV_GROUP_ORDER } from "./nav";
 
@@ -56,16 +57,17 @@ export function Sidebar({ stats, mobileOpen }: SidebarProps) {
   // 30 s so the rail picks up new commits without a reload.
   const updaterStatus = useUpdaterStatus();
   const hasUpdate = updaterStatus.data?.has_update === true;
-  const liveVersion =
-    systemVersion.data?.app_version ?? systemVersion.data?.sdk_version;
-  // While the version probe is in flight, render an em-dash so the
-  // chip never reads a fake version Auditarr never shipped (the
-  // old "v2.1.0" hardcoded fallback was misleading on slow boots).
-  const versionLabel = liveVersion
-    ? liveVersion.startsWith("v")
-      ? liveVersion
-      : `v${liveVersion}`
-    : "—";
+  // Show the installed build's commit + date when the build is
+  // commit-stamped (e.g. "5b06307 · 2026-05-29"); fall back to the
+  // image-stamped version string otherwise. While the probe is in
+  // flight ``data`` is undefined → the helper yields "—" so the chip
+  // never flashes a fake version.
+  const build = formatBuildLabel({
+    appVersion: systemVersion.data?.app_version,
+    sdkVersion: systemVersion.data?.sdk_version,
+    commitSha: systemVersion.data?.app_commit_sha,
+    commitDate: systemVersion.data?.app_commit_date,
+  });
 
   return (
     <aside className={cn("sidebar", mobileOpen && "is-mobile-open")}>
@@ -73,7 +75,9 @@ export function Sidebar({ stats, mobileOpen }: SidebarProps) {
         <Mascot size={32} />
         <div>
           <div className="sb-brand-name">Auditarr</div>
-          <div className="sb-brand-sub">{versionLabel} · home-lab</div>
+          <div className="sb-brand-sub" title={build.title}>
+            {build.label} · home-lab
+          </div>
         </div>
       </div>
 

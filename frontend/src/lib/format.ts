@@ -26,6 +26,51 @@ export const fmtDur = (s: number | null | undefined): string => {
   return `${sec}s`;
 };
 
+/** ``2026-05-29`` from an ISO timestamp, or null when unparseable. */
+function fmtShortDate(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toISOString().slice(0, 10);
+}
+
+/**
+ * Build-identity label for the sidebar version chip. When the build is
+ * commit-stamped, returns the short SHA + commit date (e.g.
+ * ``"5b06307 · 2026-05-29"``) plus a full-detail tooltip; otherwise it
+ * falls back to the image-stamped version string. A ``commitSha`` of
+ * ``"unknown"`` / empty counts as un-stamped.
+ */
+export function formatBuildLabel(opts: {
+  appVersion?: string | null;
+  sdkVersion?: string | null;
+  commitSha?: string | null;
+  commitDate?: string | null;
+}): { label: string; title: string } {
+  const rawVersion = (opts.appVersion || opts.sdkVersion || "").trim();
+  const versionLabel = rawVersion
+    ? rawVersion.startsWith("v")
+      ? rawVersion
+      : `v${rawVersion}`
+    : "";
+  const sha = (opts.commitSha || "").trim();
+  const hasSha = sha.length > 0 && sha.toLowerCase() !== "unknown";
+  const date = fmtShortDate(opts.commitDate);
+
+  if (hasSha) {
+    const short = sha.slice(0, 7);
+    const label = date ? `${short} · ${date}` : short;
+    const title = [versionLabel, sha, date].filter(Boolean).join(" · ");
+    return { label, title: title || label };
+  }
+  return {
+    label: versionLabel || "—",
+    title: versionLabel
+      ? `${versionLabel} · build commit not stamped`
+      : "Version unknown",
+  };
+}
+
 /** Compact relative-time formatter ("22s ago", "4m ago", "2h ago",
  *  "yesterday", "3d ago"). Returns ``—`` for null inputs. Output
  *  matches the design package's stat-tile vocabulary. */

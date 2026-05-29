@@ -62,6 +62,14 @@ async def version(settings: SettingsDep) -> dict[str, Any]:
     return {
         "app_version": settings.app_version,
         "sdk_version": __version__,
+        # v1.12 — surface the build's commit identity so the sidebar can
+        # show the installed commit + its date instead of a static
+        # version string. Both are build-stamped (Dockerfile / installer
+        # set AUDITARR_APP_COMMIT_SHA / _DATE); they fall back to
+        # ``"unknown"`` / ``""`` on un-stamped dev/e2e builds, and the
+        # UI degrades to the version string in that case.
+        "app_commit_sha": settings.app_commit_sha,
+        "app_commit_date": settings.app_commit_date,
     }
 
 
