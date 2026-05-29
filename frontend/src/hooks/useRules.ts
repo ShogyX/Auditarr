@@ -474,6 +474,9 @@ export interface AnalyzePlaybackOutcome {
   skipped_deduped: number;
   skipped_dismissed: number;
   skipped_deployed: number;
+  /** Suppressed because an equivalent rule already exists. Optional so
+   *  older backends without the field still parse. */
+  skipped_redundant?: number;
   skipped_too_few_events: boolean;
   // ── Stage 09 (v1.7) — playback-count fix ───────────────────
   // The recommendation card reads ``examined_events_total``

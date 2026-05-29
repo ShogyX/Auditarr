@@ -41,6 +41,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.logging import get_logger
 from app.models.playback import PlaybackEvent, PlaybackSession
 from app.models.rule_suggestion import RuleSuggestion
+from app.rules.redundancy import (
+    load_existing_rule_signatures,
+    rule_signature,
+)
 from app.services.repositories.rule_suggestion import (
     RuleSuggestionRepository,
 )
@@ -103,6 +107,9 @@ class AnalysisOutcome:
     skipped_deduped: int = 0
     skipped_dismissed: int = 0
     skipped_deployed: int = 0
+    # Candidates suppressed because the operator already has an
+    # equivalent rule (same match + actions) in the rules table.
+    skipped_redundant: int = 0
     skipped_too_few_events: bool = False
     # ── Stage 09 (v1.7) — playback-count fix per plan §482 ──
     # The recommendation card's "N playbacks in the last 30
@@ -256,8 +263,18 @@ class PlaybackAnalyzer:
                 )
         outcome.candidates_generated = len(candidates)
 
+        # Don't recommend a rule the operator already has. Signatures of
+        # every existing rule (enabled or not) are loaded once; a
+        # candidate whose match + actions equal an existing rule's is
+        # redundant and skipped before any suggestion bookkeeping.
+        existing_rule_sigs = await load_existing_rule_signatures(self._session)
+
         # Persist with dedup + sticky-dismissal filtering.
         for candidate in candidates:
+            sig = rule_signature(candidate.definition)
+            if sig is not None and sig in existing_rule_sigs:
+                outcome.skipped_redundant += 1
+                continue
             if await self._suggestions.has_deployed(candidate.dedup_key):
                 outcome.skipped_deployed += 1
                 continue

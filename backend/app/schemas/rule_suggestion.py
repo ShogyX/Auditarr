@@ -118,6 +118,8 @@ class AnalyzePlaybackRunResponse(BaseModel):
     skipped_deduped: int
     skipped_dismissed: int
     skipped_deployed: int
+    # Candidates suppressed because an equivalent rule already exists.
+    skipped_redundant: int = 0
     skipped_too_few_events: bool
     # ── Stage 09 (v1.7) — playback-count fix per plan §482 ──
     # The recommendation card's "N playbacks in 30 days" empty-

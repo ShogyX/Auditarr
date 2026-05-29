@@ -53,6 +53,10 @@ from app.models.playback import PlaybackEvent
 from app.models.playback_device import PlaybackDevice
 from app.models.rule import Rule
 from app.models.rule_suggestion import RuleSuggestion
+from app.rules.redundancy import (
+    load_existing_rule_signatures,
+    rule_signature,
+)
 from app.rules.schema import RuleDefinition
 from app.security.secrets import get_secret_box
 from app.services.ai.providers import (
@@ -71,6 +75,9 @@ log = get_logger("auditarr.ai.suggestions", category="ai")
 
 DEFAULT_DAILY_BUDGET = 50
 TOP_FILES_LIMIT = 50
+# Distinct recently-watched media surfaced to the model (recency, not
+# volume — complements TOP_FILES_LIMIT).
+RECENT_WATCHED_LIMIT = 30
 # Fallback confidence when the model omits / malforms the field.
 DEFAULT_AI_CONFIDENCE = 0.5
 SYSTEM_PROMPT = """\
@@ -121,6 +128,11 @@ Constraints — your proposals MUST follow these:
      propose rules that COMPLEMENT them, covering codecs, devices,
      or patterns the heuristics did not. Quality over quantity: a
      few specific, well-justified rules beat many speculative ones.
+  9. Ground every proposal in the supplied data: the operator's
+     ``devices``, ``top_files`` (most-played media), ``recently_watched``
+     (latest plays + whether they transcoded), ``library_summary``, and
+     ``active_rules``. Target real watch behaviour and don't invent
+     patterns the data doesn't show.
 
 If you cannot propose any rules, return an empty JSON array: [].
 """
@@ -272,6 +284,11 @@ class AISuggestionService:
         # equivalent definitions) don't both pass the repo lookup
         # and crash on the UNIQUE-constraint commit downstream.
         minted_keys: set[str] = set()
+        # Don't surface an AI proposal that duplicates a rule the
+        # operator already has. The system prompt asks the model to
+        # avoid this, but it can still emit one; this is the hard
+        # filter. Signatures loaded once per response.
+        existing_rule_sigs = await load_existing_rule_signatures(self._session)
 
         await self._record_call_audit(
             integration.id,
@@ -310,6 +327,16 @@ class AISuggestionService:
             if _contains_delete_action(definition):
                 log.info(
                     "ai.suggestions.delete_rejected",
+                    name=proposal.get("name"),
+                )
+                result.candidates_rejected += 1
+                continue
+
+            # Hard-reject proposals equivalent to an existing rule.
+            sig = rule_signature(definition)
+            if sig is not None and sig in existing_rule_sigs:
+                log.info(
+                    "ai.suggestions.redundant_rejected",
                     name=proposal.get("name"),
                 )
                 result.candidates_rejected += 1
@@ -609,6 +636,44 @@ class AISuggestionService:
                 }
             )
 
+        # v1.12 — recently-watched media (distinct paths by recency, not
+        # volume). ``top_files`` is volume-ranked; this adds the *history*
+        # dimension — what the operator actually watched lately and
+        # whether it direct-played or transcoded — so the model can
+        # target real watch behaviour, not the whole library.
+        recent_rows = await self._session.execute(
+            select(
+                PlaybackEvent.source_path,
+                func.max(PlaybackEvent.started_at).label("last_watched"),
+                func.count().label("plays"),
+                func.sum(
+                    sql_case(
+                        (PlaybackEvent.decision == "transcode", 1),
+                        else_=0,
+                    )
+                ).label("transcodes"),
+            )
+            .where(PlaybackEvent.started_at >= cutoff_events)
+            .group_by(PlaybackEvent.source_path)
+            .order_by(func.max(PlaybackEvent.started_at).desc())
+            .limit(RECENT_WATCHED_LIMIT)
+        )
+        recently_watched: list[dict[str, Any]] = []
+        for row in recent_rows.all():
+            path = str(row.source_path or "")
+            anon = (
+                _anonymize_path(path, path_subs) if send_paths else "<redacted>"
+            )
+            last = row.last_watched
+            recently_watched.append(
+                {
+                    "path": anon,
+                    "last_watched": last.isoformat() if last is not None else None,
+                    "plays": int(row.plays or 0),
+                    "transcodes": int(row.transcodes or 0),
+                }
+            )
+
         # Library size summary — count by kind.
         from app.models.media import MediaFile
 
@@ -658,6 +723,7 @@ class AISuggestionService:
             "rejected_suggestions": rejected,
             "devices": device_summary,
             "top_files": top_files,
+            "recently_watched": recently_watched,
             "library_summary": library_summary,
             "rule_dsl": vocabulary,
         }
