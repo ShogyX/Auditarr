@@ -29,7 +29,7 @@ import { Button } from "@/components/ui/Button";
 import { Card, CardBody, CardBodyFlush, CardHead } from "@/components/ui/Card";
 import { Icon } from "@/components/ui/Icon";
 import { Pill } from "@/components/ui/Pill";
-import { EmptyState, LoadingState } from "@/components/ui/States";
+import { EmptyState, TableSkeleton } from "@/components/ui/States";
 import { useDashboardLibraries } from "@/hooks/useDashboard";
 import { useHelpKey } from "@/hooks/useHelpKey";
 import {
@@ -107,9 +107,7 @@ export function LibrariesPage() {
         <Card>
           <CardBodyFlush>
             {libraries.isLoading ? (
-              <div className="px-4 py-12">
-                <LoadingState label="Loading libraries…" />
-              </div>
+              <TableSkeleton rows={4} label="Loading libraries…" />
             ) : rows.length === 0 ? (
               <div className="px-4 py-12">
                 <EmptyState

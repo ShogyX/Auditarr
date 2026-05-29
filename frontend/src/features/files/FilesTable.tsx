@@ -44,7 +44,7 @@ import { ResizableHeaderCell } from "@/components/ui/ResizableHeaderCell";
 import {
   EmptyState,
   ErrorState,
-  LoadingState,
+  TableSkeleton,
 } from "@/components/ui/States";
 import { CardBodyFlush } from "@/components/ui/Card";
 import type {
@@ -120,9 +120,7 @@ export function FilesTable({
   if (list.isLoading && !list.data) {
     return (
       <CardBodyFlush>
-        <div className="px-4 py-12">
-          <LoadingState label="Loading files…" />
-        </div>
+        <TableSkeleton rows={8} label="Loading files…" />
       </CardBodyFlush>
     );
   }
