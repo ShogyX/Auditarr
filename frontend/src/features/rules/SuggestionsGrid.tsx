@@ -38,13 +38,12 @@ import { cn } from "@/lib/cn";
 import { fmtNum } from "@/lib/format";
 import { toast } from "@/lib/toast";
 
-const HEURISTIC_LABEL: Record<string, string> = {
-  high_transcode_codec: "Transcode codec",
-  bitrate_ceiling: "Bitrate ceiling",
-  container_compat: "Container compat",
-  resolution_mismatch: "Resolution",
-  failed_playback: "Failed playback",
-};
+import {
+  describeSuggestion,
+  heuristicLabel,
+  SuggestionSourceBadge,
+  suggestionSource,
+} from "./suggestionDisplay";
 
 export interface SuggestionsGridProps {
   onReview: (s: RuleSuggestion) => void;
@@ -227,9 +226,7 @@ function SuggestionCard({
         ? "var(--sev-info)"
         : "var(--muted-2)";
 
-  const isAI = suggestion.heuristic.startsWith("ai_");
-  const heuristicLabel =
-    HEURISTIC_LABEL[suggestion.heuristic] ?? suggestion.heuristic;
+  const isBuiltin = suggestionSource(suggestion) === "builtin";
 
   return (
     <Card>
@@ -249,11 +246,9 @@ function SuggestionCard({
             flexWrap: "wrap",
           }}
         >
-          <Pill className="text-[11px]">{heuristicLabel}</Pill>
-          {isAI ? (
-            <Pill sev="info" className="text-[11px]">
-              AI
-            </Pill>
+          <SuggestionSourceBadge suggestion={suggestion} />
+          {isBuiltin ? (
+            <Pill className="text-[11px]">{heuristicLabel(suggestion)}</Pill>
           ) : null}
           <span
             style={{
@@ -424,44 +419,6 @@ function SuggestionCard({
       </div>
     </Card>
   );
-}
-
-/** Build a short human-readable rationale from a suggestion's
- *  heuristic + evidence payload. The backend doesn't emit a
- *  prose rationale field; we derive one so the card body has
- *  something concrete to read instead of just stats. */
-function describeSuggestion(s: RuleSuggestion): string | null {
-  const ev = s.evidence ?? {};
-  switch (s.heuristic) {
-    case "high_transcode_codec": {
-      const codec = (ev.source_codec as string) ?? "this codec";
-      const count = (ev.transcode_count as number) ?? s.files_affected;
-      return `Detected ${fmtNum(count)} transcodes from ${codec}. Re-encoding the source would let your clients direct-play.`;
-    }
-    case "bitrate_ceiling": {
-      const cap = (ev.bitrate_threshold_kbps as number) ?? null;
-      return cap
-        ? `Files above ${(cap / 1000).toFixed(1)} Mbps repeatedly trip the network ceiling — capping their bitrate reduces transcode load.`
-        : "Files above a high bitrate ceiling repeatedly trip the network — capping helps.";
-    }
-    case "container_compat": {
-      const fmt = (ev.container as string) ?? "an unsupported container";
-      return `Clients can't direct-play ${fmt}. Suggest remuxing into a friendlier container so transcoding isn't needed.`;
-    }
-    case "resolution_mismatch": {
-      return "Source resolution outpaces what clients can decode locally — downscaling cuts transcodes.";
-    }
-    case "failed_playback": {
-      const count = (ev.failure_count as number) ?? s.files_affected;
-      return `${fmtNum(count)} playback failures in window — re-encoding usually fixes the underlying decode issue.`;
-    }
-    default: {
-      if (s.heuristic.startsWith("ai_")) {
-        return "An LLM analyzed your playback log and proposed this rule. Review the definition before deploying.";
-      }
-      return null;
-    }
-  }
 }
 
 function fmtRuntime(seconds: number): string {

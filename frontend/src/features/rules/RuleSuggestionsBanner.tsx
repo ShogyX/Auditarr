@@ -22,6 +22,7 @@ import {
   useDismissSuggestion,
   type RuleSuggestion,
 } from "@/hooks/useRules";
+import { SuggestionSourceBadge } from "./suggestionDisplay";
 
 export interface RuleSuggestionsBannerProps {
   suggestions: RuleSuggestion[] | undefined;
@@ -138,7 +139,17 @@ export function RuleSuggestionsBanner({
                 >
                   {s.name}
                 </span>
-                <Pill sev={sev}>{sev}</Pill>
+                <span
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 4,
+                    flexShrink: 0,
+                  }}
+                >
+                  <SuggestionSourceBadge suggestion={s} />
+                  <Pill sev={sev}>{sev}</Pill>
+                </span>
               </div>
               <div
                 style={{

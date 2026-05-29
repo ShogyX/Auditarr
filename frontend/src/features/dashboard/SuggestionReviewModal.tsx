@@ -34,16 +34,14 @@ import { cn } from "@/lib/cn";
 import { fmtNum } from "@/lib/format";
 
 import { VisualRuleBuilder } from "../rules/VisualRuleBuilder";
+import {
+  describeSuggestion,
+  heuristicLabel,
+  SuggestionSourceBadge,
+  suggestionSource,
+} from "../rules/suggestionDisplay";
 
 type Tab = "visual" | "evidence" | "json";
-
-const HEURISTIC_LABEL: Record<string, string> = {
-  high_transcode_codec: "Transcode codec",
-  bitrate_ceiling: "Bitrate ceiling",
-  container_compat: "Container compatibility",
-  resolution_mismatch: "Resolution mismatch",
-  failed_playback: "Failed playback",
-};
 
 export function SuggestionReviewModal({
   suggestion,
@@ -147,9 +145,15 @@ export function SuggestionReviewModal({
         {/* Header */}
         <div className="flex items-center justify-between px-4 h-11 border-b border-border shrink-0">
           <div className="flex items-center gap-2 min-w-0">
-            <Pill className="text-[10px] text-muted-2 border-border bg-surface-2 shrink-0">
-              {HEURISTIC_LABEL[suggestion.heuristic] ?? suggestion.heuristic}
-            </Pill>
+            <SuggestionSourceBadge
+              suggestion={suggestion}
+              className="text-[10px] shrink-0"
+            />
+            {suggestionSource(suggestion) === "builtin" ? (
+              <Pill className="text-[10px] text-muted-2 border-border bg-surface-2 shrink-0">
+                {heuristicLabel(suggestion)}
+              </Pill>
+            ) : null}
             <h3 className="text-[13px] font-semibold m-0 truncate">Review suggestion</h3>
           </div>
           <button onClick={onClose} className="text-muted-2 hover:text-text" aria-label="Close">
@@ -159,6 +163,21 @@ export function SuggestionReviewModal({
 
         {/* Body */}
         <div className="p-4 flex flex-col gap-3 overflow-y-auto">
+          {/* Why this was suggested — the AI model's own rationale, or
+              a description derived from the built-in heuristic. */}
+          {(() => {
+            const why = describeSuggestion(suggestion);
+            if (!why) return null;
+            const isAi = suggestionSource(suggestion) === "ai";
+            return (
+              <div className="rounded-md border border-border bg-surface-sunk px-3 py-2 text-[12.5px] text-text-2 leading-relaxed">
+                <span className="text-muted-2 font-medium">
+                  {isAi ? "Why the AI suggested this" : "Why this was suggested"}:
+                </span>{" "}
+                {why}
+              </div>
+            );
+          })()}
           {/* Editable name + projection row */}
           <div className="flex flex-col gap-1.5">
             <span className="text-[10.5px] uppercase tracking-[0.06em] text-muted-2 font-semibold">
