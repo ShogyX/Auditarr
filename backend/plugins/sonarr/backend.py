@@ -436,7 +436,7 @@ async def _poll_arr_history(
             if not records:
                 break
 
-            stop = False
+            page_had_new = False
             for record in records:
                 rec_id = record.get("id")
                 if rec_id is None:
@@ -445,9 +445,15 @@ async def _poll_arr_history(
                 if head_id is None or rec_id_int > head_id:
                     head_id = rec_id_int
                 if last_history_id is not None and rec_id_int <= last_history_id:
-                    # We've reached events the poller already applied.
-                    stop = True
-                    break
+                    # Already-applied event. Skip it but keep scanning the
+                    # page — history is sorted by ``date`` while the cursor
+                    # is an ``id``, and the two aren't strictly co-monotonic
+                    # (re-processed / backfilled events carry a recent date
+                    # but a low id). The pre-fix ``break`` here stopped at
+                    # the first such record and permanently skipped any
+                    # newer-id events that sorted *after* it on the page.
+                    continue
+                page_had_new = True
                 event_type_raw = str(record.get("eventType") or "")
                 change_kind = event_map.get(event_type_raw)
                 if change_kind is None:
@@ -468,7 +474,11 @@ async def _poll_arr_history(
                         metadata={"event_type": event_type_raw},
                     )
                 )
-            if stop:
+            # Stop once a full page contains no unseen ids — we've paged
+            # past everything new. (On the first poll last_history_id is
+            # None, so every record counts as new and we page to the start
+            # of history via the short-page check below.)
+            if last_history_id is not None and not page_had_new:
                 break
             # If the page returned fewer records than requested we're
             # at the start of history; no further pages to fetch.
