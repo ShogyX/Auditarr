@@ -41,14 +41,11 @@ import { fmtNum } from "@/lib/format";
 import { toast } from "@/lib/toast";
 import { useUiStore } from "@/stores/uiStore";
 import { useDashboardCardDisabled } from "@/hooks/useDashboardCardDisabled";
-
-const HEURISTIC_LABEL: Record<string, string> = {
-  high_transcode_codec: "Transcode codec",
-  bitrate_ceiling: "Bitrate ceiling",
-  container_compat: "Container compat",
-  resolution_mismatch: "Resolution",
-  failed_playback: "Failed playback",
-};
+import {
+  heuristicLabel,
+  SuggestionSourceBadge,
+  suggestionSource,
+} from "@/features/rules/suggestionDisplay";
 
 export function SuggestionsCard({
   onReview,
@@ -232,25 +229,20 @@ function SuggestionRow({
   const confidenceTone =
     confidencePct >= 80 ? "text-sev-ok" : confidencePct >= 50 ? "text-sev-info" : "text-muted-2";
 
-  const isAI = suggestion.heuristic.startsWith("ai_");
+  const isBuiltin = suggestionSource(suggestion) === "builtin";
 
   return (
     <div className="px-4 py-3 border-b border-border last:border-b-0 flex items-start gap-3">
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2 flex-wrap">
-          <Pill className="text-[10px] text-muted-2 border-border bg-surface-2">
-            {HEURISTIC_LABEL[suggestion.heuristic] ?? suggestion.heuristic}
-          </Pill>
-          {/* v1.9 Stage 9.3 — AI-sourced suggestions get an extra
-              badge so operators see at a glance which suggestions
-              came from an LLM vs the data-driven heuristics. */}
-          {isAI ? (
-            <Pill
-              sev="info"
-              className="text-[10px]"
-              data-testid="ai-suggestion-badge"
-            >
-              AI
+          {/* Provenance first: operators see at a glance whether a
+              suggestion came from the built-in engine or the AI
+              integration. The heuristic category follows for built-in
+              ones (AI suggestions have no meaningful category). */}
+          <SuggestionSourceBadge suggestion={suggestion} className="text-[10px]" />
+          {isBuiltin ? (
+            <Pill className="text-[10px] text-muted-2 border-border bg-surface-2">
+              {heuristicLabel(suggestion)}
             </Pill>
           ) : null}
           <button

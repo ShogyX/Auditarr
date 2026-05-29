@@ -449,6 +449,14 @@ export interface RuleSuggestion {
   dismissed_at: string | null;
   dismissed_reason: string | null;
   created_at: string;
+  // Provenance, computed by the backend from ``heuristic``. Optional
+  // so older fixtures (and any cached payload) still satisfy the type;
+  // the display helpers fall back to the heuristic prefix when absent.
+  source?: "ai" | "builtin";
+  source_label?: string;
+  ai_provider?: string | null;
+  ai_model?: string | null;
+  rationale?: string | null;
 }
 
 export interface SuggestionDeployPayload {
