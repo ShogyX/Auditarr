@@ -34,6 +34,12 @@ export interface SystemInfo {
 export interface SystemVersion {
   app_version: string;
   sdk_version: string;
+  // Build-stamped commit identity. ``app_commit_sha`` is the installed
+  // commit (``"unknown"`` on un-stamped dev/e2e builds);
+  // ``app_commit_date`` is its ISO-8601 timestamp (``""`` when absent).
+  // Optional so older backends/payloads still satisfy the type.
+  app_commit_sha?: string;
+  app_commit_date?: string;
 }
 
 export interface PluginSummary {
