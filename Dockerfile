@@ -41,7 +41,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # command in the container then errors with "not found" even though
 # ``ls`` shows the file. Pin the runtime base to the SAME minor
 # Python as Stage 2.
-FROM python:3.12-slim-bookworm AS runtime
+FROM python:3.14-slim-bookworm AS runtime
 
 ARG APP_USER=auditarr
 ARG APP_UID=10001
